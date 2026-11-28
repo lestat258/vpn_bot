@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from referral_accrual import VALID, credited_units, table_exists
+from referral_accrual import valid_sql, credited_units, table_exists
 from referral_redemption import Redemption, award_request_id, eligible_keys, enabled, available, process, owner_pending, retry_authorized
 from auto_renewal import open_payment
 
@@ -39,7 +39,7 @@ def candidates(path,now):
             keys=eligible_keys(db,owner,now)
             if not keys:
                 continue
-            row=db.execute(f"SELECT a.payment_id,{units} "+VALID+linked+
+            row=db.execute(f"SELECT a.payment_id,{units} "+valid_sql(db)+linked+
                 " ORDER BY a.created_at,a.payment_id LIMIT 1",(owner,)).fetchone()
             if not row:
                 continue

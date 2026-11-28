@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 
-from referral_accrual import enabled, table_exists, VALID, credited_units
+from referral_accrual import enabled, table_exists, valid_sql, credited_units
 
 LOG = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ def claim(path):
         if not row:
             return None
         pid,promoted,recipient,name,rate,units,action,target_ms=row
-        valid=db.execute("SELECT 1 "+VALID+" AND a.payment_id=?",(recipient,pid)).fetchone()
+        valid=db.execute("SELECT 1 "+valid_sql(db)+" AND a.payment_id=?",(recipient,pid)).fetchone()
         available=db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",
                              (recipient,)).fetchone()
         state="attempting" if valid and available else "skipped"

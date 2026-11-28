@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from referral_accrual import VALID, credited_units, table_exists, setting, enabled as accrual_enabled
+from referral_accrual import valid_sql, credited_units, table_exists, setting, enabled as accrual_enabled
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def spent(db,owner):
 
 
 def available(db,owner):
-    earned=db.execute(f"SELECT COALESCE(SUM({credited_units(db)}),0) "+VALID,(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
+    earned=db.execute(f"SELECT COALESCE(SUM({credited_units(db)}),0) "+valid_sql(db),(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
     # Preserve signed deficits after a refund; do not erase consumed awards.
     return earned-spent(db,owner)
 
@@ -209,7 +209,7 @@ def reserve(path,c,*,now=None,target_ms,server_id,uid,subid,email,url,token,inbo
                     raise ValueError("Award already linked")
             elif c.previous_request_id is not None:
                 raise ValueError("Previous attempt missing")
-            award=db.execute(f"SELECT {credited_units(db)} "+VALID+" AND a.payment_id=?",(c.owner,c.payment_id)).fetchone()
+            award=db.execute(f"SELECT {credited_units(db)} "+valid_sql(db)+" AND a.payment_id=?",(c.owner,c.payment_id)).fetchone()
             if not award or award[0]!=c.days*100 or not before["enable"] or before["expiryTime"]<=now:
                 raise ValueError("Award or active remote key changed")
             if owner_pending(db,c.owner):

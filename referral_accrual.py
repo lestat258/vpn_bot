@@ -84,6 +84,10 @@ def ensure_schema(db):
     if "credited_centidays" not in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
         db.execute("""ALTER TABLE referral_purchase_awards ADD COLUMN credited_centidays INTEGER
             CHECK(credited_centidays IS NULL OR credited_centidays=((duration_days*rate_percent+99)/100)*100)""")
+    if "auto_operation_id" not in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
+        db.execute("ALTER TABLE referral_purchase_awards ADD COLUMN auto_operation_id TEXT")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_auto_operation
+        ON referral_purchase_awards(auto_operation_id) WHERE auto_operation_id IS NOT NULL""")
     db.execute("""CREATE INDEX IF NOT EXISTS idx_referral_award_recipient
         ON referral_purchase_awards(recipient_id,created_at)""")
     db.execute("""CREATE TABLE IF NOT EXISTS referral_accrual_reviews(
@@ -91,18 +95,30 @@ def ensure_schema(db):
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
 
 
-VALID="""FROM referral_purchase_awards a
-    JOIN payments p ON p.payment_id=a.payment_id AND p.telegram_id=a.payer_id
-    JOIN payment_processing j ON j.payment_id=a.payment_id
-    WHERE a.recipient_id=? AND p.status='paid' AND p.tariff_id>0 AND p.amount_rub>0
-    AND j.payment_state='verified' AND j.vpn_state='done'
-    AND j.is_legacy=0 AND j.refund_state='none'"""
+def valid_predicate(db):
+    direct="""EXISTS(SELECT 1 FROM payments p JOIN payment_processing j USING(payment_id)
+        WHERE p.payment_id=a.payment_id AND p.telegram_id=a.payer_id
+        AND p.status='paid' AND p.tariff_id>0 AND p.amount_rub>0
+        AND j.payment_state='verified' AND j.vpn_state='done'
+        AND j.is_legacy=0 AND j.refund_state='none')"""
+    if "auto_operation_id" not in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
+        return direct
+    direct="(a.auto_operation_id IS NULL AND "+direct+")"
+    if not all(table_exists(db,t) for t in (
+        "auto_renewal_operations","auto_renewal_cash_sources","balance_operations","balance_deposit_orders")):
+        return direct
+    from auto_renewal_cash import valid_award_sql
+    return "("+direct+" OR "+valid_award_sql()+")"
+
+
+def valid_sql(db):
+    return "FROM referral_purchase_awards a WHERE a.recipient_id=? AND "+valid_predicate(db)
 
 
 def qualified(db,recipient):
     if not table_exists(db,"referral_purchase_awards"):
         return set()
-    return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+VALID,(recipient,))}
+    return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,))}
 
 
 def record_completed_purchase(db,payment_id,duration_days,action):
@@ -118,6 +134,26 @@ def record_completed_purchase(db,payment_id,duration_days,action):
     if not (tariff>0 and amount>0 and status=="paid" and verified=="verified"
             and vpn=="done" and not legacy and type(sid) is int and sid>0):
         return "ineligible"
+    if payment_id.startswith("auto-renew:"):
+        return "ineligible"
+    return record_award(db,payment_id,payer,sid,duration_days,action,refund)
+
+
+def record_completed_auto(db,operation_id):
+    if not enabled(db) or not table_exists(db,"auto_renewal_cash_sources"):
+        return "disabled"
+    row=db.execute("""SELECT telegram_id,subscription_id,tariff_id,duration_days,amount_kopecks,state
+        FROM auto_renewal_operations WHERE operation_id=?""",(operation_id,)).fetchone()
+    if not row or not operation_id.startswith("auto-renew:"):
+        return "ineligible"
+    payer,sid,tariff,duration,amount,state=tuple(row)
+    from auto_renewal_cash import confirmed_cash
+    if state!="done" or tariff<=0 or not confirmed_cash(db,operation_id,payer,amount):
+        return "ineligible"
+    return record_award(db,operation_id,payer,sid,duration,"renew","none",auto_operation_id=operation_id)
+
+
+def record_award(db,payment_id,payer,sid,duration_days,action,refund,*,auto_operation_id=None):
     ensure_schema(db)
     if db.execute("SELECT 1 FROM referral_purchase_awards WHERE payment_id=?",(payment_id,)).fetchone():
         return "already_recorded"
@@ -152,8 +188,8 @@ def record_completed_purchase(db,payment_id,duration_days,action):
     promoted=target>tier(rows,len(prior))[0]
     db.execute("""INSERT INTO referral_purchase_awards
         (payment_id,payer_id,recipient_id,subscription_id,duration_days,qualifying_count,
-        level_name,rate_percent,centidays,action,credited_centidays) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-        (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action,rounded_centidays(duration_days,rate)))
+        level_name,rate_percent,centidays,action,credited_centidays,auto_operation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action,rounded_centidays(duration_days,rate),auto_operation_id))
     from referral_notifications import enqueue
     enqueue(db,payment_id,promoted)
     return "awarded"
@@ -171,13 +207,11 @@ def snapshot(path,recipient):
         history=[]
         if table_exists(db,"referral_purchase_awards"):
             units=credited_units(db)
-            total=db.execute(f"SELECT COALESCE(SUM({units}),0) "+VALID,(recipient,)).fetchone()[0]
-            month=db.execute(f"SELECT COALESCE(SUM({units}),0) "+VALID+" AND a.created_at>=datetime('now','start of month')",(recipient,)).fetchone()[0]
+            total=db.execute(f"SELECT COALESCE(SUM({units}),0) "+valid_sql(db),(recipient,)).fetchone()[0]
+            month=db.execute(f"SELECT COALESCE(SUM({units}),0) "+valid_sql(db)+" AND a.created_at>=datetime('now','start of month')",(recipient,)).fetchone()[0]
             history=db.execute(f"""SELECT a.created_at,a.action,a.duration_days,a.rate_percent,{units},
-                CASE WHEN p.status='paid' AND j.payment_state='verified' AND j.vpn_state='done'
-                  AND j.is_legacy=0 AND j.refund_state='none' THEN 1 ELSE 0 END
-                FROM referral_purchase_awards a LEFT JOIN payments p ON p.payment_id=a.payment_id
-                LEFT JOIN payment_processing j ON j.payment_id=a.payment_id
+                CASE WHEN {valid_predicate(db)} THEN 1 ELSE 0 END
+                FROM referral_purchase_awards a
                 WHERE a.recipient_id=? ORDER BY a.created_at DESC,a.payment_id DESC LIMIT 10""",(recipient,)).fetchall()
         from referral_redemption import spent, enabled as application_enabled
         available_centidays=total-spent(db,recipient)

@@ -226,6 +226,8 @@ def complete(db, operation_id, subscription_id, server_id, inbounds):
         WHERE operation_id=? AND state='reserved'""",(operation_id,))
     if row.rowcount != 1:
         raise ValueError("Auto renewal reservation missing")
+    from referral_accrual import record_completed_auto
+    record_completed_auto(db,operation_id)
 
 
 def review(path, operation_id):
