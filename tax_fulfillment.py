@@ -250,8 +250,10 @@ class TaxReviewRequired(RuntimeError):
 
 
 def verified_fiscal_time(obj):
-    """Require affirmative RUB zero-refund evidence and a verified capture time."""
+    """Require live payment, RUB zero-refund evidence and a verified capture time."""
     try:
+        if obj.get("test") is not False:
+            raise ValueError("Live payment not confirmed")
         refunded = obj.get("refunded_amount")
         if refunded is None or refunded.currency != "RUB":
             raise ValueError("Refund evidence missing or wrong currency")

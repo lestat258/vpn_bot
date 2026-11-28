@@ -287,7 +287,7 @@ class FiscalEvidenceTests(unittest.TestCase):
         from tax_fulfillment import verified_fiscal_time
         time = "2026-11-26T12:30:00Z"
         self.assertEqual(verified_fiscal_time({
-            "captured_at":time,
+            "test":False,"captured_at":time,
             "refunded_amount":SimpleNamespace(currency="RUB",value="0.00")
         }),validated_operation_time(time))
 
@@ -303,11 +303,50 @@ class FiscalEvidenceTests(unittest.TestCase):
                        SimpleNamespace(currency="RUB",value=None)):
             with self.subTest(refund=refund):
                 with self.assertRaises(TaxReviewRequired):
-                    verified_fiscal_time({"captured_at":"2026-11-26T12:30:00Z","refunded_amount":refund})
+                    verified_fiscal_time({"test":False,"captured_at":"2026-11-26T12:30:00Z","refunded_amount":refund})
 
     def test_refuse_missing_or_naive_capture_time(self):
         from types import SimpleNamespace
         from tax_fulfillment import verified_fiscal_time
         for time in (None,"2026-11-26T12:30:00","invalid"):
             with self.assertRaises(TaxReviewRequired):
-                verified_fiscal_time({"captured_at":time,"refunded_amount":SimpleNamespace(currency="RUB",value="0")})
+                verified_fiscal_time({"test":False,"captured_at":time,"refunded_amount":SimpleNamespace(currency="RUB",value="0")})
+
+
+    def test_refuse_test_or_unknown_payment_mode(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        obj={"captured_at":"2026-11-26T12:30:00Z",
+             "refunded_amount":SimpleNamespace(currency="RUB",value="0")}
+        with self.assertRaises(TaxReviewRequired):
+            verified_fiscal_time(obj)
+        for mode in (True,None,"false",0,1):
+            with self.subTest(mode=mode):
+                with self.assertRaises(TaxReviewRequired):
+                    verified_fiscal_time(dict(obj,test=mode))
+
+
+class FiscalAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_adapter_builds_one_income_request_without_network(self):
+        from decimal import Decimal
+        from unittest.mock import Mock
+        from tax_fulfillment import issue
+        income=Mock()
+        income.http=Mock()
+        income.http._handle_401_response=AsyncMock()
+        income.create=AsyncMock(return_value={"approvedReceiptUuid":"test-receipt"})
+        client=Mock()
+        client.create_new_access_token=AsyncMock(return_value="fake-token")
+        client.authenticate=AsyncMock()
+        client.income.return_value=income
+        time=validated_operation_time("2026-11-26T12:30:00Z")
+        with patch("nalogo.Client",return_value=client), patch(
+            "tax_fulfillment.credentials",return_value=("123456789012","fake-password")
+        ):
+            result=await issue("unused",Decimal("120.00"),"Тест услуги",time)
+        client.create_new_access_token.assert_awaited_once_with("123456789012","fake-password")
+        client.authenticate.assert_awaited_once_with("fake-token")
+        income.create.assert_awaited_once_with(name="Тест услуги",
+            amount=Decimal("120.00"),quantity=1,operation_time=time)
+        self.assertIsNone(await income.http._handle_401_response())
+        self.assertEqual(result,("test-receipt","https://lknpd.nalog.ru/api/v1/receipt/123456789012/test-receipt/print"))
