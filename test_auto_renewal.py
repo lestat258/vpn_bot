@@ -432,3 +432,38 @@ class AutoRenewalTests(unittest.TestCase):
         resolve(self.path,rid,"refunded",99,"Independent finality confirms request was never applied",self.factory,verified_finality=True)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
         self.assertEqual(self.balance(),400)
+
+    def test_optional_cash_capture_failure_does_not_prevent_renewal(self):
+        self.referral_ready()
+        with patch("auto_renewal_cash.capture",side_effect=RuntimeError("synthetic")):
+            self.run_one()
+        self.assertEqual(self.state(),[("done",)])
+        self.assertEqual(self.balance(),249.75)
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.sql("SELECT phase,error_type FROM referral_accrual_failures"),[("cash_capture","RuntimeError")])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+
+    def test_optional_award_failure_keeps_confirmed_auto_renewal(self):
+        self.referral_ready()
+        with patch("referral_notifications.enqueue",side_effect=RuntimeError("synthetic")):
+            self.run_one()
+        self.assertEqual(self.state(),[("done",)])
+        self.assertEqual(self.balance(),249.75)
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.sql("SELECT phase,error_type FROM referral_accrual_failures"),[("accrual","RuntimeError")])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+
+    def test_optional_award_failure_keeps_operator_confirmation(self):
+        from auto_renewal_review import pending_ids,resolve
+        self.referral_ready()
+        self.panel.fail=True
+        with self.assertRaises(ValueError):
+            self.run_one()
+        self.panel.fail=False
+        rid=pending_ids(self.path)[0]
+        with patch("referral_notifications.enqueue",side_effect=RuntimeError("synthetic")):
+            resolve(self.path,rid,"confirmed",99,"Independent finality confirms exact expiry",self.factory,verified_finality=True)
+        self.assertEqual(self.state(),[("done",)])
+        self.assertEqual(pending_ids(self.path),[])
+        self.assertEqual(self.sql("SELECT phase,error_type FROM referral_accrual_failures"),[("accrual","RuntimeError")])
+        self.assertEqual(len(self.panel.writes),1)
