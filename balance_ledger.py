@@ -122,6 +122,9 @@ def deposit_row(db,payment_id):
         p.status,p.tariff_id,p.amount_rub,p.telegram_id AS payer
         FROM balance_deposit_orders d JOIN payments p USING(payment_id)
         WHERE d.payment_id=?""",(payment_id,)).fetchone()
+    from payment_origin import historical
+    if historical(db,payment_id):
+        raise ValueError("Historical deposit cannot be processed automatically")
     if not row or row["tariff_id"]!=0 or row["payer"]!=row["telegram_id"] or kopecks(row["amount_rub"])!=row["amount_kopecks"]:
         raise ValueError("Deposit order mismatch")
     return row
