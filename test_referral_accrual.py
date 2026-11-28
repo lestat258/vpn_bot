@@ -83,10 +83,13 @@ class ReferralAccrualTests(unittest.TestCase):
         self.finish("second",41,30,"renew")
         self.assertEqual(snapshot(self.path,3)["centidays"],2400)
 
-    def test_fractional_days_preserved(self):
+    def test_fractional_award_rounds_up(self):
         self.finish(duration=365)
-        self.assertEqual(snapshot(self.path,3)["centidays"],3650)
-        self.assertEqual(days(3650),"36,5")
+        self.assertEqual(snapshot(self.path,3)["centidays"],3700)
+        self.assertEqual(days(3700),"37")
+        self.assertEqual(self.sql("SELECT centidays,credited_centidays FROM referral_purchase_awards"),[(3650,3700)])
+        from referral_notifications import claim
+        self.assertIn("+37 бонусных",claim(self.path)[2])
         self.assertEqual(days(1),"0,01")
         self.assertEqual(days(0),"0")
 
@@ -290,3 +293,17 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT status FROM payments WHERE payment_id='first'"),[("pending",)])
         self.assertEqual(self.sql("SELECT vpn_state FROM payment_processing WHERE payment_id='first'"),[("processing",)])
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+
+    def test_rounding_per_payment_and_legacy_awards_unchanged(self):
+        self.finish(duration=1)
+        self.finish("second",41,1,"renew")
+        self.assertEqual(snapshot(self.path,3)["centidays"],200)
+        self.sql("UPDATE referral_purchase_awards SET credited_centidays=NULL WHERE payment_id='first'")
+        self.assertEqual(snapshot(self.path,3)["centidays"],110)
+
+    def test_rounding_all_tiers_and_exact_values(self):
+        from referral_accrual import rounded_centidays
+        self.assertEqual([rounded_centidays(31,r) for r in (10,20,30,40,50)],
+                         [400,700,1000,1300,1600])
+        self.assertEqual(rounded_centidays(30,10),300)
+        self.assertEqual(rounded_centidays(1,1),100)
