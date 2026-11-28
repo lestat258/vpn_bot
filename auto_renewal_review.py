@@ -133,8 +133,8 @@ def resolve(path, operation_id, outcome, actor, evidence, api_factory, *, verifi
                 db.execute("UPDATE subscriptions SET end_date=? WHERE id=?",(new_end,sid))
                 db.execute("UPDATE auto_renewal_operations SET state='done',updated_at=CURRENT_TIMESTAMP WHERE operation_id=?",
                            (operation_id,))
-                from referral_accrual import record_completed_auto
-                record_completed_auto(db,operation_id)
+                from referral_accrual import record_completed_auto, record_safely
+                record_safely(db,operation_id,"accrual",record_completed_auto)
             else:
                 _,changed=apply_operation(db,"auto-refund:"+operation_id,op["telegram_id"],
                                          "auto_renew_refund",op["amount_kopecks"],actor=actor)
