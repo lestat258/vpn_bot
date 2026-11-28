@@ -1,4 +1,4 @@
-"""Direct-referral achievement tiers; integer hundredths of a day.
+"""Direct-referral achievement tiers; new awards rounded up to whole days.
 
 Only freshly completed, verified cash subscription orders can earn awards.
 No cash, VPN or receipt side effects. Redemption is deliberately disabled.
@@ -60,6 +60,16 @@ def tier(rows,count):
     return next((r for r in reversed(rows) if count>=r[0]),(0,"Без уровня",0))
 
 
+def credited_units(db):
+    """SQL expression for alias a; preserve pre-policy awards without repricing."""
+    columns={r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}
+    return "COALESCE(a.credited_centidays,a.centidays)" if "credited_centidays" in columns else "a.centidays"
+
+
+def rounded_centidays(duration,rate):
+    return ((duration*rate+99)//100)*100
+
+
 def ensure_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS referral_purchase_awards(
         payment_id TEXT PRIMARY KEY, payer_id INTEGER NOT NULL,
@@ -71,6 +81,9 @@ def ensure_schema(db):
         action TEXT NOT NULL CHECK(action IN ('new_key','renew')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CHECK(payer_id<>recipient_id))""")
+    if "credited_centidays" not in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
+        db.execute("""ALTER TABLE referral_purchase_awards ADD COLUMN credited_centidays INTEGER
+            CHECK(credited_centidays IS NULL OR credited_centidays=((duration_days*rate_percent+99)/100)*100)""")
     db.execute("""CREATE INDEX IF NOT EXISTS idx_referral_award_recipient
         ON referral_purchase_awards(recipient_id,created_at)""")
     db.execute("""CREATE TABLE IF NOT EXISTS referral_accrual_reviews(
@@ -139,8 +152,8 @@ def record_completed_purchase(db,payment_id,duration_days,action):
     promoted=target>tier(rows,len(prior))[0]
     db.execute("""INSERT INTO referral_purchase_awards
         (payment_id,payer_id,recipient_id,subscription_id,duration_days,qualifying_count,
-        level_name,rate_percent,centidays,action) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-        (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action))
+        level_name,rate_percent,centidays,action,credited_centidays) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action,rounded_centidays(duration_days,rate)))
     from referral_notifications import enqueue
     enqueue(db,payment_id,promoted)
     return "awarded"
@@ -157,9 +170,10 @@ def snapshot(path,recipient):
         total=month=0
         history=[]
         if table_exists(db,"referral_purchase_awards"):
-            total=db.execute("SELECT COALESCE(SUM(a.centidays),0) "+VALID,(recipient,)).fetchone()[0]
-            month=db.execute("SELECT COALESCE(SUM(a.centidays),0) "+VALID+" AND a.created_at>=datetime('now','start of month')",(recipient,)).fetchone()[0]
-            history=db.execute("""SELECT a.created_at,a.action,a.duration_days,a.rate_percent,a.centidays,
+            units=credited_units(db)
+            total=db.execute(f"SELECT COALESCE(SUM({units}),0) "+VALID,(recipient,)).fetchone()[0]
+            month=db.execute(f"SELECT COALESCE(SUM({units}),0) "+VALID+" AND a.created_at>=datetime('now','start of month')",(recipient,)).fetchone()[0]
+            history=db.execute(f"""SELECT a.created_at,a.action,a.duration_days,a.rate_percent,{units},
                 CASE WHEN p.status='paid' AND j.payment_state='verified' AND j.vpn_state='done'
                   AND j.is_legacy=0 AND j.refund_state='none' THEN 1 ELSE 0 END
                 FROM referral_purchase_awards a LEFT JOIN payments p ON p.payment_id=a.payment_id
