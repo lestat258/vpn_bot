@@ -208,6 +208,8 @@ def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, ur
             server_hash,inbounds,total_gb,enabled) VALUES(?,?,?,?,?,?,?)""",
             (operation_id,before["expiryTime"],email,sha256(url.encode()).hexdigest(),
              json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
+        from auto_renewal_cash import capture
+        capture(db,operation_id,c.owner,c.price)
         _,changed = apply_operation(db,operation_id,c.owner,"auto_renew_reserve",-c.price)
         if not changed:
             raise ValueError("Duplicate auto renewal reservation")
