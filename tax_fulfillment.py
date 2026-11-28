@@ -250,12 +250,15 @@ class TaxReviewRequired(RuntimeError):
 
 
 def queued_ids(path):
+    from payment_origin import columns
     with sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True) as db:
+        origin = " AND p.origin='native'" if "origin" in columns(db,"payments") else ""
         return [row[0] for row in db.execute("""
             SELECT j.payment_id FROM payment_processing j JOIN payments p USING(payment_id)
             WHERE j.tax_state='queued' AND j.payment_state='verified'
               AND j.is_legacy=0 AND j.refund_state='none'
               AND p.status IN ('paid','pending') AND p.amount_rub>0
+            """+origin+"""
             ORDER BY j.created_at, j.payment_id
         """)]
 
