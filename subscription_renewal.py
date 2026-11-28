@@ -47,10 +47,17 @@ def renewal_lock(path, subscription_id):
         yield
 
 
-def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None):
+def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None, bonus=None):
     if type(subscription_id) is not int or subscription_id<=0 or type(paid_days) is not int or paid_days<=0:
         raise ValueError("Invalid subscription or duration")
     from auto_renewal import pending, reserve, complete, review
+    if auto is not None and bonus is not None:
+        raise ValueError("Conflicting renewal modes")
+    if bonus is not None:
+        from referral_redemption import validate, reserve as bonus_reserve, complete as bonus_complete, review as bonus_review
+        validate(bonus)
+        if (bonus.subscription_id,bonus.days,tariff_id)!=(subscription_id,paid_days,None):
+            raise ValueError("Bonus renewal identity mismatch")
     now_ms=clock or (lambda: time.time_ns()//1000000)
     with renewal_lock(path,subscription_id), closing(sqlite3.connect(path,timeout=15)) as db:
         if pending(db,subscription_id):
@@ -69,6 +76,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         end,email,uid,subid,url,token,active,managed,blocked,server_active,server_id,owner=row
         if auto is not None and (owner,end)!=(auto.owner,auto.end_date):
             raise ValueError("Automatic renewal candidate changed")
+        if bonus is not None and (owner,end)!=(bonus.owner,bonus.original_end):
+            raise ValueError("Bonus renewal candidate changed")
         if (active,managed,blocked,server_active)!=(1,1,0,1):
             raise ValueError("Subscription or owner administratively unavailable")
         expected=tuple(r[0] for r in db.execute("""
@@ -95,6 +104,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             operation_id=reserve(path,auto,now=now,target_ms=target_ms,
                                  server_id=server_id,uid=uid,subid=subid,email=email,
                                  url=url,token=token,inbounds=inbounds,before=before)
+        if bonus is not None:
+            operation_id=bonus_reserve(path,bonus,target_ms=target_ms,server_id=server_id,
+                uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
             reply=api._request("POST","/panel/api/clients/bulkAdjust",
                                {"emails":[email],"addDays":adjustment},retries=1)
@@ -117,11 +129,11 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                 if updated.rowcount!=1:
                     raise ValueError("Subscription changed during renewal; reconciliation required")
                 if operation_id is not None:
-                    complete(db,operation_id,subscription_id,server_id,inbounds)
+                    (bonus_complete if bonus is not None else complete)(db,operation_id,subscription_id,server_id,inbounds)
         except Exception:
             if operation_id is not None:
                 try:
-                    review(path,operation_id)
+                    (bonus_review if bonus is not None else review)(path,operation_id)
                 except Exception:
                     # The durable reserved row already blocks retries.
                     pass
