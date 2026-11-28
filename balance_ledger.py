@@ -127,14 +127,44 @@ def deposit_row(db,payment_id):
     return row
 
 
+def settled_refund(db,payment_id,owner):
+    """Verify each local adjustment against its immutable balance operation."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deposit_refund_settlements'").fetchone():
+        return 0
+    total=0
+    for cumulative,delta,actor,oid,actual_owner,kind,actual_delta,before,after,actual_actor,actual_payment in db.execute("""
+        SELECT s.cumulative_kopecks,s.delta_kopecks,s.actor_id,s.operation_id,
+            b.telegram_id,b.kind,b.delta_kopecks,b.before_kopecks,b.after_kopecks,b.actor_id,b.payment_id
+        FROM deposit_refund_settlements s LEFT JOIN balance_operations b USING(operation_id)
+        WHERE s.payment_id=? ORDER BY s.cumulative_kopecks""",(payment_id,)):
+        if (type(delta) is not int or delta<=0 or cumulative!=total+delta
+                or oid!=f"deposit-refund:{payment_id}:{cumulative}"
+                or type(actor) is not int or actor<=0
+                or (actual_owner,kind,actual_delta,actual_actor,actual_payment)!=(owner,"deposit_refund_adjust",-delta,actor,payment_id)
+                or type(before) is not int or type(after) is not int or after<0 or before-delta!=after):
+            raise ValueError("Refund settlement journal inconsistent")
+        total=cumulative
+    return total
+
+
 def balance_held(db,owner):
-    return bool(db.execute("""SELECT 1 FROM balance_deposit_orders d
-      JOIN payment_processing j USING(payment_id)
-      WHERE d.telegram_id=? AND d.refunded_kopecks>0
-        AND j.refund_state IN ('partial_review','full_review') LIMIT 1""",(owner,)).fetchone())
+    # Fiscal cancellation is independent of recovery of refunded cash.
+    if not has_deposit_table(db):
+        return False
+    for pid,amount in db.execute("""SELECT payment_id,refunded_kopecks FROM balance_deposit_orders
+        WHERE telegram_id=? AND refunded_kopecks>0""",(owner,)):
+        if settled_refund(db,pid,owner)!=amount:
+            return True
+    return False
 
 
 def apply_operation(db,operation_id,owner,kind,delta,*,actor=None,payment_id=None):
+    if kind=="deposit_refund_adjust":
+        raise ValueError("Use explicit deposit refund reconciliation")
+    return _apply_operation(db,operation_id,owner,kind,delta,actor=actor,payment_id=payment_id)
+
+
+def _apply_operation(db,operation_id,owner,kind,delta,*,actor=None,payment_id=None,allow_held=False):
     old=db.execute("SELECT * FROM balance_operations WHERE operation_id=?",(operation_id,)).fetchone()
     if old:
         if (old["telegram_id"],old["kind"],old["delta_kopecks"],old["actor_id"],old["payment_id"])!=(owner,kind,delta,actor,payment_id):
@@ -145,7 +175,7 @@ def apply_operation(db,operation_id,owner,kind,delta,*,actor=None,payment_id=Non
         raise ValueError("User not found")
     before=kopecks(row[0])
     after=before+delta
-    if after<0 or (delta<0 and balance_held(db,owner)):
+    if after<0 or (delta<0 and not allow_held and balance_held(db,owner)):
         raise ValueError("Insufficient or held balance")
     db.execute("UPDATE users SET balance=? WHERE telegram_id=?",(str(rubles(after)),owner))
     db.execute("""INSERT INTO balance_operations(operation_id,telegram_id,kind,delta_kopecks,
@@ -223,3 +253,59 @@ def record_deposit_change(path,payment_id,metadata,*,refund=None,canceled=False)
                 tax_state=CASE WHEN tax_state='queued' THEN 'needs_review' ELSE tax_state END,
                 updated_at=CURRENT_TIMESTAMP WHERE payment_id=?""",(state,payment_id))
         return "review"
+
+
+def settle_deposit_refund(path,payment_id,confirmed_amount,actor,evidence,*,verified=False):
+    """Account locally for an already verified external refund, never request one.
+
+    The operator must independently confirm the cumulative provider amount and
+    examine prior debits. Only credited orders with sufficient available balance
+    can be settled; fiscal correction is independent and is not performed here.
+    """
+    if (type(actor) is not int or actor<=0 or verified is not True
+            or not isinstance(evidence,str) or not 20<=len(evidence.strip())<=500):
+        raise ValueError("Explicit operator verification and evidence required")
+    amount=kopecks(confirmed_amount,positive=True)
+    with transaction(path) as db:
+        admin=db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
+        if not admin or admin[0]!=str(actor):
+            raise ValueError("Operator mismatch")
+        row=deposit_row(db,payment_id)
+        owner,total=row["telegram_id"],row["amount_kopecks"]
+        if row["status"]!="paid" or row["refunded_kopecks"]!=amount or amount>total:
+            raise ValueError("Deposit or confirmed cumulative refund mismatch")
+        j=db.execute("SELECT * FROM payment_processing WHERE payment_id=?",(payment_id,)).fetchone()
+        if (not j or j["is_legacy"] or j["payment_state"]!="verified" or j["vpn_state"]!="done"
+                or j["refund_state"] not in ("partial_review","full_review","full_done","full_queued","full_processing")):
+            raise ValueError("Deposit refund requires independent review")
+        credit=db.execute("SELECT * FROM balance_operations WHERE operation_id=?",("deposit:"+payment_id,)).fetchone()
+        if (not credit or (credit["telegram_id"],credit["kind"],credit["delta_kopecks"],credit["actor_id"],credit["payment_id"])
+                !=(owner,"deposit",total,None,payment_id)
+                or credit["before_kopecks"]+total!=credit["after_kopecks"]):
+            raise ValueError("Original credit inconsistent")
+        previous=settled_refund(db,payment_id,owner)
+        if previous>amount:
+            raise ValueError("Refund settlement exceeds verified refund")
+        if previous==amount:
+            return "already_settled"
+        # Do not interfere with any unresolved auto-renewal debit for the owner.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auto_renewal_operations'").fetchone():
+            from auto_renewal import resolution_filter
+            if db.execute("SELECT 1 FROM auto_renewal_operations WHERE telegram_id=? AND state IN ('reserved','needs_review')"+resolution_filter(db)+" LIMIT 1",(owner,)).fetchone():
+                raise ValueError("Automatic renewal awaits reconciliation")
+        delta=amount-previous
+        oid=f"deposit-refund:{payment_id}:{amount}"
+        _,changed=_apply_operation(db,oid,owner,"deposit_refund_adjust",-delta,actor=actor,
+                                   payment_id=payment_id,allow_held=True)
+        if not changed:
+            raise ValueError("Existing debit without matching settlement")
+        db.execute("""CREATE TABLE IF NOT EXISTS deposit_refund_settlements(
+            payment_id TEXT NOT NULL,cumulative_kopecks INTEGER NOT NULL CHECK(cumulative_kopecks>0),
+            delta_kopecks INTEGER NOT NULL CHECK(delta_kopecks>0),
+            actor_id INTEGER NOT NULL,evidence TEXT NOT NULL,operation_id TEXT UNIQUE NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(payment_id,cumulative_kopecks))""")
+        db.execute("""INSERT INTO deposit_refund_settlements(payment_id,cumulative_kopecks,delta_kopecks,
+            actor_id,evidence,operation_id) VALUES(?,?,?,?,?,?)""",
+            (payment_id,amount,delta,actor,evidence.strip(),oid))
+    return "settled"
