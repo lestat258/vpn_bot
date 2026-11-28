@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from referral_accrual import VALID, credited_units, table_exists
-from referral_redemption import Redemption, award_request_id, eligible_keys, enabled, available, process
+from referral_redemption import Redemption, award_request_id, eligible_keys, enabled, available, process, owner_pending, retry_authorized
 from auto_renewal import open_payment
 
 LOG=logging.getLogger(__name__)
@@ -19,15 +19,22 @@ def candidates(path,now):
         if not enabled(db) or not table_exists(db,"referral_purchase_awards"):
             return []
         units=credited_units(db)
-        linked=(" AND NOT EXISTS(SELECT 1 FROM referral_redemption_links l WHERE l.payment_id=a.payment_id)"
-                if table_exists(db,"referral_redemption_links") else "")
+        has_links=table_exists(db,"referral_redemption_links")
+        if has_links and table_exists(db,"referral_redemption_resolutions"):
+            linked=""" AND NOT EXISTS(SELECT 1 FROM referral_redemption_links l
+                WHERE l.payment_id=a.payment_id AND NOT EXISTS(
+                    SELECT 1 FROM referral_redemption_resolutions rr WHERE rr.request_id=l.request_id
+                    AND rr.payment_id=l.payment_id AND rr.outcome='retry_authorized'))"""
+        elif has_links:
+            linked=" AND NOT EXISTS(SELECT 1 FROM referral_redemption_links l WHERE l.payment_id=a.payment_id)"
+        else:
+            linked=""
         # VALID is parameterized by owner. Enumerate owners first, then recheck eligibility.
         result=[]
         for (owner,) in db.execute("SELECT DISTINCT recipient_id FROM referral_purchase_awards ORDER BY recipient_id").fetchall():
             if open_payment(db,owner):
                 continue
-            if table_exists(db,"referral_redemptions") and db.execute(
-                "SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')",(owner,)).fetchone():
+            if owner_pending(db,owner):
                 continue
             keys=eligible_keys(db,owner,now)
             if not keys:
@@ -40,7 +47,11 @@ def candidates(path,now):
             if type(amount) is not int or amount<=0 or amount%100 or amount>available(db,owner):
                 continue
             sid,end=keys[0]
-            result.append(Redemption(award_request_id(pid),owner,sid,end,amount//100,pid))
+            link=db.execute("SELECT request_id FROM referral_redemption_links WHERE payment_id=?",(pid,)).fetchone() if has_links else None
+            previous=link[0] if link else None
+            if previous is not None and not retry_authorized(db,pid,previous):
+                continue
+            result.append(Redemption(award_request_id(pid,previous),owner,sid,end,amount//100,pid,previous))
         return result
 
 
