@@ -56,7 +56,11 @@ def candidates(path,now):
 
 
 async def cycle(path,api_factory,*,clock=None):
+    from referral_redemption_review import pending_ids
     now=clock or (lambda:time.time_ns()//1000000)
+    count=len(await asyncio.to_thread(pending_ids,path))
+    if count:
+        LOG.warning("Referral extensions awaiting operator reconciliation: %d",count)
     for item in await asyncio.to_thread(candidates,path,now()):
         try:
             await asyncio.to_thread(process,path,item,api_factory,clock=now)
