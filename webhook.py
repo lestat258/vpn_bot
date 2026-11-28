@@ -181,6 +181,12 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
     except Exception:
         secret = stored_secret
 
+    from payment_mode import require_key, require_provider_mode
+    try:
+        require_key(secret)
+    except ValueError:
+        return None, web.Response(status=503,text="Payment mode unavailable")
+
     def verify_payment():
         from yookassa import Configuration, Payment
         Configuration.account_id = str(shop_id)
@@ -195,6 +201,11 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
             type(exc).__name__
         )
         return None, web.Response(status=503, text="Unavailable")
+
+    try:
+        require_provider_mode(getattr(verified,"test",None))
+    except ValueError:
+        return None, web.Response(status=403,text="Payment mode mismatch")
 
     if (
         str(getattr(verified, "id", "")) != payment_id
@@ -280,6 +291,8 @@ async def fetch_verified_refund(refund_id):
     except Exception:
         secret = stored_secret
 
+    from payment_mode import require_key
+    require_key(secret)
     def lookup():
         from yookassa import Configuration, Refund
         Configuration.account_id = str(shop_id)
@@ -292,7 +305,7 @@ async def fetch_verified_refund(refund_id):
 async def verify_full_refund(payment_id):
     from refund_fulfillment import money
     verified, error = await verify_provider_payment(payment_id)
-    if error is not None:
+    if error is not None or verified['object'].get('test') is not False:
         return False
     rows = await async_get_db_query("SELECT amount_rub FROM payments WHERE payment_id=?", (payment_id,))
     refunded = verified["object"].get("refunded_amount")
