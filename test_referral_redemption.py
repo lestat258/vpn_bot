@@ -287,3 +287,94 @@ class RedemptionTests(unittest.TestCase):
             self.assertEqual([r[0].callback_data for r in kb.inline_keyboard],
                              ["referral_primary_set:1","referral_primary_set:9","referral_spend"])
             self.assertTrue(kb.inline_keyboard[0][0].text.startswith("✅"))
+
+    def hold_for_review(self,applied=True):
+        from referral_redemption_review import pending_ids
+        self.sql("INSERT INTO settings VALUES('admin_id','99')")
+        self.enqueue_notification()
+        if applied:
+            self.panel.fail=True
+            self.auto_cycle()
+            self.panel.fail=False
+        else:
+            request=self.panel._request
+            def fail(method,*args,**kwargs):
+                if method=="POST":
+                    return None
+                return request(method,*args,**kwargs)
+            with patch.object(self.panel,"_request",side_effect=fail):
+                self.auto_cycle()
+        return pending_ids(self.path)[0]
+
+    def decision(self,rid,outcome,actor=99,final=True):
+        from referral_redemption_review import resolve
+        return resolve(self.path,rid,outcome,actor,"Independent audit verified final panel outcome",
+                       self.factory,verified_finality=final)
+
+    def test_review_confirm_no_second_post_and_notification(self):
+        from referral_redemption_review import inspect,pending_ids
+        from referral_notifications import claim
+        rid=self.hold_for_review()
+        self.assertEqual(inspect(self.path,rid,self.factory)["status"],"target_observed")
+        self.assertIsNone(claim(self.path))
+        with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_REDEEM":"0"}):
+            self.assertEqual(self.decision(rid,"confirmed"),"confirmed")
+        self.assertEqual(pending_ids(self.path),[])
+        self.auto_cycle()
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.balance(),0)
+        self.assertEqual(claim(self.path)[1],42)
+        with self.assertRaises(ValueError):
+            self.decision(rid,"confirmed")
+
+    def test_review_old_expiry_requires_independent_finality(self):
+        from referral_redemption_review import inspect,pending_ids
+        rid=self.hold_for_review(False)
+        self.assertEqual(inspect(self.path,rid,self.factory)["status"],"original_observed")
+        with self.assertRaises(ValueError):
+            self.decision(rid,"retry_authorized",final=False)
+        self.auto_cycle()
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(pending_ids(self.path),[rid])
+
+    def test_review_explicit_retry_releases_once_and_new_attempt_links(self):
+        from referral_redemption_review import pending_ids
+        from referral_notifications import claim
+        rid=self.hold_for_review(False)
+        self.assertEqual(self.decision(rid,"retry_authorized"),"retry_authorized")
+        self.assertEqual(self.balance(),400)
+        self.assertEqual(pending_ids(self.path),[])
+        self.assertIsNone(claim(self.path))
+        self.auto_cycle()
+        self.auto_cycle()
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.balance(),0)
+        current=self.sql("SELECT request_id FROM referral_redemption_links")[0][0]
+        self.assertNotEqual(current,rid)
+        self.assertEqual(self.sql("SELECT state FROM referral_redemptions WHERE request_id=?",current),[("done",)])
+        self.assertEqual(claim(self.path)[1],42)
+
+    def test_review_wrong_actor_or_wrong_result_rejected(self):
+        from referral_redemption_review import pending_ids
+        rid=self.hold_for_review()
+        with self.assertRaises(ValueError):
+            self.decision(rid,"confirmed",actor=98)
+        with self.assertRaises(ValueError):
+            self.decision(rid,"retry_authorized")
+        self.assertEqual(pending_ids(self.path),[rid])
+
+    def test_review_changed_identity_or_quota_rejected(self):
+        rid=self.hold_for_review()
+        self.panel.client["totalGB"]=100
+        with self.assertRaises(ValueError):
+            self.decision(rid,"confirmed")
+        self.assertEqual(self.balance(),0)
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_review_released_refunded_award_never_reapplied(self):
+        rid=self.hold_for_review(False)
+        self.sql("UPDATE payment_processing SET refund_state='full_review'")
+        self.decision(rid,"retry_authorized")
+        self.auto_cycle()
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(self.balance(),0)
