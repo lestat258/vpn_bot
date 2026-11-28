@@ -133,12 +133,16 @@ def record_completed_purchase(db,payment_id,duration_days,action):
         rows=levels(db)
     except (TypeError,ValueError):
         return hold("invalid_level_policy")
-    count=len(qualified(db,recipient)|{payer})
-    _,name,rate=tier(rows,count)
+    prior=qualified(db,recipient)
+    count=len(prior|{payer})
+    target,name,rate=tier(rows,count)
+    promoted=target>tier(rows,len(prior))[0]
     db.execute("""INSERT INTO referral_purchase_awards
         (payment_id,payer_id,recipient_id,subscription_id,duration_days,qualifying_count,
         level_name,rate_percent,centidays,action) VALUES(?,?,?,?,?,?,?,?,?,?)""",
         (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action))
+    from referral_notifications import enqueue
+    enqueue(db,payment_id,promoted)
     return "awarded"
 
 
