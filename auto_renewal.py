@@ -80,6 +80,9 @@ def resolution_filter(db):
 
 
 def pending(db, subscription_id):
+    from referral_redemption import pending as bonus_pending
+    if bonus_pending(db,subscription_id):
+        return True
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auto_renewal_operations'").fetchone():
         return False
     return bool(db.execute("""SELECT 1 FROM auto_renewal_operations
