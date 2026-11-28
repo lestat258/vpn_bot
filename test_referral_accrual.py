@@ -362,3 +362,69 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertEqual(self.awards(),[(3,1,10,300)])
         self.assertEqual(self.sql("SELECT status FROM payments WHERE payment_id='second'"),[("paid",)])
         self.assertEqual(self.sql("SELECT event_id,phase,error_type FROM referral_accrual_failures"),[("second","accrual","OperationalError")])
+
+    def frozen_failure(self):
+        self.sql("INSERT INTO settings VALUES('admin_id','99')")
+        with patch("referral_notifications.enqueue",side_effect=sqlite3.OperationalError("synthetic")):
+            self.finish(duration=31)
+        from referral_accrual_review import inspect
+        return inspect(self.path,"first")
+
+    def restore_frozen(self,actor=99,verified=True):
+        from referral_accrual_review import restore
+        return restore(self.path,"first",actor,"Independent payment and original award evidence checked",verified=verified)
+
+    def test_restore_frozen_award_uses_original_policy_only(self):
+        from referral_accrual_review import pending
+        original=self.frozen_failure()
+        self.assertEqual(original["credited_centidays"],400)
+        self.sql("INSERT INTO settings VALUES('referral_levels','[[1,\"Changed\",50]]')")
+        self.assertEqual(self.restore_frozen(),"restored")
+        self.assertEqual(self.awards(),[(3,1,10,310)])
+        self.assertEqual(self.sql("SELECT credited_centidays,created_at FROM referral_purchase_awards"),[(400,original["created_at"])])
+        self.assertEqual(self.sql("SELECT promoted,state FROM referral_notification_outbox"),[(1,"queued")])
+        self.assertEqual(pending(self.path),[])
+        self.assertEqual(self.ledger.claim("first"),"done")
+        with self.assertRaises(ValueError):
+            self.restore_frozen()
+
+    def test_restore_rejects_refunded_source(self):
+        self.frozen_failure()
+        self.sql("UPDATE payment_processing SET refund_state='full_review' WHERE payment_id='first'")
+        with self.assertRaises(ValueError):
+            self.restore_frozen()
+        self.assertEqual(snapshot(self.path,3)["centidays"],0)
+
+    def test_restore_requires_operator_and_evidence(self):
+        self.frozen_failure()
+        for actor,verified in ((98,True),(99,False)):
+            with self.assertRaises(ValueError):
+                self.restore_frozen(actor,verified)
+        self.assertEqual(snapshot(self.path,3)["centidays"],0)
+
+    def test_restore_rejects_changed_referrer(self):
+        self.frozen_failure()
+        self.sql("UPDATE users SET referrer_id=2 WHERE telegram_id=4")
+        with self.assertRaises(ValueError):
+            self.restore_frozen()
+
+    def test_failure_before_award_has_no_recoverable_snapshot(self):
+        from referral_accrual_review import pending,inspect
+        self.sql("INSERT INTO settings VALUES('admin_id','99')")
+        with patch("referral_accrual.record_award",side_effect=RuntimeError("synthetic")):
+            self.finish()
+        self.assertFalse(inspect(self.path,"first")["frozen"])
+        self.assertFalse(pending(self.path)[0]["frozen"])
+        with self.assertRaises(ValueError):
+            self.restore_frozen()
+        self.assertEqual(self.ledger.claim("first"),"done")
+
+    def test_restore_failure_rolls_back_award_and_resolution(self):
+        from referral_accrual_review import pending
+        self.frozen_failure()
+        with patch("referral_notifications.enqueue",side_effect=sqlite3.OperationalError("synthetic")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.restore_frozen()
+        self.assertEqual(snapshot(self.path,3)["centidays"],0)
+        self.assertEqual(len(pending(self.path)),1)
+        self.assertEqual(self.restore_frozen(),"restored")
