@@ -185,8 +185,86 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await reconcile_refund(self.path,"old",self.verifier,checker=checker))
         self.assertEqual(checker.await_count,2)
 
-    async def test_date_boundary(self):
+    async def test_native_origin_independent_of_date_and_id(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE payments SET id=2,created_at='2000-01-01' WHERE payment_id='new'")
         self.assertEqual(scope(self.path,"new"),"new")
 
+
+    async def test_imported_recent_order_cannot_be_replayed(self):
+        from payment_ledger import PaymentLedger
+        from tax_fulfillment import queue_verified, claim, queued_ids
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payments SET origin='historical',id=99,created_at='2099-01-01' WHERE payment_id='new'")
+        self.assertEqual(scope(self.path,"new"),"historical")
+        self.assertEqual(PaymentLedger(self.path).claim("new"),"legacy")
+        queue_verified(self.path,"new")
+        self.assertEqual(queued_ids(self.path),[])
+        self.assertEqual(record_refund(self.path,"new",1),"ignored")
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM payment_processing WHERE payment_id='new'").fetchone())
+            db.execute("INSERT INTO payment_processing(payment_id,payment_state,tax_state) VALUES('new','verified','queued')")
+        self.assertIsNone(claim(self.path,"new"))
+        self.assertEqual(queued_ids(self.path),[])
+
+    async def test_explicit_legacy_marker_overrides_native(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing(payment_id,is_legacy) VALUES('new',1)")
+        self.assertEqual(scope(self.path,"new"),"historical")
+
+
+class PaymentOriginUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path=str(Path(self.tmp.name)/"origin.db")
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                CREATE TABLE payments(id INTEGER PRIMARY KEY,payment_id TEXT UNIQUE,tariff_id INTEGER,amount_rub REAL,status TEXT,created_at TEXT);
+                CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,is_legacy INTEGER,vpn_state TEXT,tax_state TEXT,refund_state TEXT);
+            """)
+
+    def upgrade(self):
+        from payment_origin import ensure_schema
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            ensure_schema(db)
+
+    def test_clean_install_low_id_and_explicit_import(self):
+        self.upgrade()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payments(id,payment_id,tariff_id,amount_rub,status,created_at) VALUES(1,'native',1,10,'pending','2000-01-01')")
+            db.execute("INSERT INTO payments VALUES(2,'import',1,10,'paid','2099-01-01','historical')")
+        self.assertEqual(scope(self.path,"native"),"new")
+        self.assertEqual(scope(self.path,"import"),"historical")
+        self.upgrade()
+        self.assertEqual(scope(self.path,"native"),"new")
+
+    def test_upgrade_preserves_registered_deposit_and_quarantines_unknown_history(self):
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                INSERT INTO payments VALUES(1,'old',1,10,'paid','2099-01-01'),(2,'deposit',0,10,'paid','2000-01-01');
+                CREATE TABLE balance_deposit_orders(payment_id TEXT PRIMARY KEY);
+                INSERT INTO balance_deposit_orders VALUES('deposit');
+            """)
+        self.upgrade()
+        self.assertEqual(scope(self.path,"old"),"historical")
+        self.assertEqual(scope(self.path,"deposit"),"new")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM payments").fetchone()[0],2)
+
+    def test_upgrade_refuses_unknown_pending(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payments VALUES(1,'open',1,10,'pending','2099-01-01')")
+        with self.assertRaises(RuntimeError):
+            self.upgrade()
+        with sqlite3.connect(self.path) as db:
+            self.assertNotIn("origin",{r[1] for r in db.execute("PRAGMA table_info(payments)")})
+        self.assertEqual(scope(self.path,"open"),"historical")
+
+    def test_upgrade_refuses_unclassified_queued_receipt(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payments VALUES(1,'open',1,10,'paid','2099-01-01')")
+            db.execute("INSERT INTO payment_processing VALUES('open',0,'done','queued','none')")
+        with self.assertRaises(RuntimeError):
+            self.upgrade()
