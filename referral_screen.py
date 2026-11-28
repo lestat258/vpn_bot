@@ -31,7 +31,7 @@ def screen(path,user_id,username,page):
         lines.extend(["","<b>Как это работает?</b>",
                       "Приглашайте друзей и получайте бонусные дни за каждую их платную покупку и продление.",
                       "Чем больше платящих друзей, тем выше уровень и вознаграждение.",
-                      "Бонус округляется вверх до целого дня."])
+                      "Дни автоматически добавляются к действующему ключу. Бонус округляется вверх."])
         return "\n".join(lines),keyboard(back)
     if page=="history":
         lines=["📊 <b>История начислений</b>","Последние 10 операций:"]
@@ -43,8 +43,14 @@ def screen(path,user_id,username,page):
             lines.append("\nНачислений пока нет.")
         return "\n".join(lines),keyboard(back)
     if page=="spend":
-        return (f"🎁 <b>Бонусные дни</b>\n\nПодтверждено: {days(s['centidays'])} дн.\n"
-                "Использование бонусных дней пока не активировано."),keyboard(back)
+        text=(f"🎁 <b>Бонусные дни</b>\n\nВсего заработано: {days(s['centidays'])} дн.\n"
+              f"Добавлено к ключам: {days(s['applied_centidays'])} дн.\n"
+              f"Ожидают добавления: {days(max(0,s['centidays']-s['applied_centidays']))} дн.")
+        if not s["application_enabled"]:
+            text+="\n\nАвтоматическое продление пока не активировано."
+        else:
+            text+="\n\nДни добавляются автоматически к действующему ключу."
+        return text,keyboard(back)
     lines=["🎁 <b>Реферальная программа</b>","",
            f"🏅 Ваш уровень: <b>{escape(name)}</b>",
            f"Вознаграждение: <b>{rate}%</b>","",
