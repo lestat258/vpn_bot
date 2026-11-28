@@ -260,6 +260,7 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
             "metadata": metadata,
             "amount_rub": str(actual),
             "captured_at": getattr(verified, "captured_at", None),
+            "test": getattr(verified, "test", None),
             "refunded_amount": getattr(verified, "refunded_amount", None)
         }
     }
