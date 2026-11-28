@@ -335,6 +335,11 @@ def init_db():
         run_migrations()
         
         _init_vpn_issue_schema()
+        from payment_origin import ensure_schema as ensure_payment_origin
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            ensure_payment_origin(conn)
+            conn.commit()
 
         logger.info("✅ База данных инициализирована")
         return True
