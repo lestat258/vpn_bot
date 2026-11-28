@@ -97,8 +97,8 @@ class PaymentLedger:
                 "UPDATE payments SET status='paid' WHERE payment_id=?",
                 (payment_id,)
             )
-            from referral_accrual import record_completed_purchase
-            record_completed_purchase(db, payment_id, duration_days, action)
+            from referral_accrual import record_completed_purchase, record_safely
+            record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
 
     def mark_review(self, payment_id, reason):
         """Retain uncertain outcome for manual reconciliation. No auto-retry."""
