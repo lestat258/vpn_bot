@@ -49,6 +49,8 @@ class AlertTests(unittest.IsolatedAsyncioTestCase):
                     ('free',0,'verified','needs_review','needs_review','full_review',CURRENT_TIMESTAMP),
                     ('past',0,'verified','needs_review','needs_review','full_review',CURRENT_TIMESTAMP);
                 ALTER TABLE payments ADD COLUMN tariff_id INTEGER DEFAULT 1;
+                ALTER TABLE payments ADD COLUMN origin TEXT DEFAULT 'native';
+                UPDATE payments SET origin='historical' WHERE payment_id IN ('old','past');
             """)
 
     def test_receipt_switch(self):
