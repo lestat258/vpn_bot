@@ -388,6 +388,7 @@ async def tax_worker_context(app):
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
     from referral_notifications import notification_worker
+    from referral_application import application_worker
 
     async def worker():
         while True:
@@ -407,6 +408,7 @@ async def tax_worker_context(app):
     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
     referral_delivery = asyncio.create_task(notification_worker(DB_PATH))
+    referral_application = asyncio.create_task(application_worker(DB_PATH))
     try:
         yield
     finally:
@@ -416,7 +418,8 @@ async def tax_worker_context(app):
         monitor_delivery.cancel()
         renewal.cancel()
         referral_delivery.cancel()
-        for pending in (task, alerts, monitoring, monitor_delivery, renewal, referral_delivery):
+        referral_application.cancel()
+        for pending in (task, alerts, monitoring, monitor_delivery, renewal, referral_delivery, referral_application):
             with suppress(asyncio.CancelledError):
                 await pending
 
