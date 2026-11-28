@@ -187,7 +187,7 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_origin_independent_of_date_and_id(self):
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE payments SET id=2,created_at='2000-01-01' WHERE payment_id='new'")
+            db.execute("UPDATE payments SET id=1,created_at='2000-01-01' WHERE payment_id='new'")
         self.assertEqual(scope(self.path,"new"),"new")
 
 
