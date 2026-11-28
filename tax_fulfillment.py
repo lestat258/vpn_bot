@@ -34,15 +34,23 @@ def transaction(path):
         db.close()
 
 
+def initial_tax_state(db):
+    """Capture policy at first verified registration, not at worker execution."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+        return "skipped"
+    row=db.execute("SELECT value FROM settings WHERE key='tax_enabled'").fetchone()
+    return "queued" if row and row[0]=="true" else "skipped"
+
+
 def queue_verified(path, payment_id):
     """Only call following independent provider verification; never queue history."""
     with transaction(path) as db:
         db.execute("""
             INSERT OR IGNORE INTO payment_processing
               (payment_id, payment_state, vpn_state, tax_state)
-            SELECT payment_id, 'verified', 'not_started', 'queued'
+            SELECT payment_id, 'verified', 'not_started', ?
             FROM payments WHERE payment_id=? AND status='pending' AND amount_rub>0 AND tariff_id<>0
-        """, (payment_id,))
+        """, (initial_tax_state(db), payment_id))
 
 
 def claim(path, payment_id):

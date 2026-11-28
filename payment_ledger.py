@@ -49,11 +49,12 @@ class PaymentLedger:
             if pay['status'] != 'pending':
                 return 'held'
 
+            from tax_fulfillment import initial_tax_state
             db.execute('''
                 INSERT OR IGNORE INTO payment_processing
                   (payment_id, payment_state, vpn_state, tax_state)
-                VALUES (?, 'verified', 'not_started', 'queued')
-            ''', (payment_id,))
+                VALUES (?, 'verified', 'not_started', ?)
+            ''', (payment_id, initial_tax_state(db)))
             state = db.execute('''
                 SELECT is_legacy, vpn_state, refund_state
                 FROM payment_processing WHERE payment_id=?

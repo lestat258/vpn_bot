@@ -244,5 +244,38 @@ class TaxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, 0)
 
 
+
+    async def test_payment_verified_while_disabled_never_queued_after_activation(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='false' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.assertEqual(self.state(),"skipped")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='true' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.queue()
+        verifier=AsyncMock(return_value=validated_operation_time("2026-11-26T11:30:00Z"))
+        await self.drain(verifier)
+        verifier.assert_not_awaited()
+        self.assertEqual(self.state(),"skipped")
+        self.assertEqual(self.calls,0)
+
+    async def test_fallback_claim_while_disabled_never_queued_after_activation(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='false' WHERE key='tax_enabled'")
+        self.queue()
+        self.assertEqual(self.state(),"skipped")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='true' WHERE key='tax_enabled'")
+        self.assertFalse(await self.run_tax())
+        self.assertEqual(self.calls,0)
+
+    async def test_unrecognized_setting_defaults_to_skipped(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='on' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.assertEqual(self.state(),"skipped")
+
+
 if __name__ == "__main__":
     unittest.main()
