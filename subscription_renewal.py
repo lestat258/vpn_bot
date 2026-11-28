@@ -105,7 +105,7 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                                  server_id=server_id,uid=uid,subid=subid,email=email,
                                  url=url,token=token,inbounds=inbounds,before=before)
         if bonus is not None:
-            operation_id=bonus_reserve(path,bonus,target_ms=target_ms,server_id=server_id,
+            operation_id=bonus_reserve(path,bonus,now=now,target_ms=target_ms,server_id=server_id,
                 uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
             reply=api._request("POST","/panel/api/clients/bulkAdjust",
