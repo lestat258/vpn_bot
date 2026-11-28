@@ -273,3 +273,93 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertEqual(self.balance(),49.75)
         self.assertEqual(len(self.panel.writes),1)
         self.assertEqual(self.state(),[("done",)])
+
+    def enable_referral_cash_proof(self):
+        self.sql("INSERT INTO settings VALUES('referral_accrual_enabled','true')")
+        self.sql("ALTER TABLE payments ADD COLUMN amount_rub REAL")
+        self.sql("ALTER TABLE payment_processing ADD COLUMN payment_state TEXT")
+        self.sql("ALTER TABLE payment_processing ADD COLUMN is_legacy INTEGER DEFAULT 0")
+        env=patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"1"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def deposit(self,pid,amount):
+        from balance_ledger import transaction,apply_operation
+        with transaction(self.path) as db:
+            db.execute("INSERT INTO payments(payment_id,telegram_id,tariff_id,status,amount_rub) VALUES(?,42,0,'paid',?)",(pid,amount/100))
+            db.execute("INSERT INTO payment_processing(payment_id,vpn_state,refund_state,payment_state,is_legacy) VALUES(?,'done','none','verified',0)",(pid,))
+            db.execute("INSERT INTO balance_deposit_orders(payment_id,telegram_id,amount_kopecks) VALUES(?,42,?)",(pid,amount))
+            apply_operation(db,"deposit:"+pid,42,"deposit",amount,payment_id=pid)
+
+    def cash_sources(self,cost=15025):
+        from auto_renewal_cash import cash_sources
+        with closing(sqlite3.connect(self.path)) as db:
+            return cash_sources(db,42,cost)
+
+    def test_cash_provenance_full_verified_deposit_capture(self):
+        from auto_renewal_cash import confirmed_cash
+        self.enable_referral_cash_proof()
+        self.deposit("cash",20000)
+        self.run_one()
+        rows=self.sql("SELECT operation_id,payment_id,deposit_kopecks,allocated_kopecks FROM auto_renewal_cash_sources")
+        self.assertEqual(len(rows),1)
+        rid,pid,total,allocated=rows[0]
+        self.assertEqual((pid,total,allocated),("cash",20000,15025))
+        self.assertEqual(self.balance(),249.75)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertTrue(confirmed_cash(db,rid,42,15025))
+        self.assertEqual(self.cash_sources(4975),[("cash",20000,4975)])
+        self.assertEqual(self.cash_sources(4976),[])
+
+    def test_cash_provenance_unknown_balance_and_admin_credit_excluded(self):
+        from balance_ledger import admin_adjust
+        self.enable_referral_cash_proof()
+        admin_adjust(self.path,"gift",42,99,200)
+        self.deposit("small",5000)
+        self.assertEqual(self.cash_sources(),[])
+        self.run_one()
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='auto_renewal_cash_sources'"),[])
+        self.assertEqual(self.state(),[("done",)])
+
+    def test_cash_provenance_prior_debit_consumes_cash_first(self):
+        from balance_ledger import admin_adjust
+        self.enable_referral_cash_proof()
+        self.deposit("first",10000)
+        self.deposit("second",10000)
+        admin_adjust(self.path,"withdrawal",42,99,60,withdraw=True)
+        self.assertEqual(self.cash_sources(14000),[("first",10000,4000),("second",10000,10000)])
+        self.assertEqual(self.cash_sources(),[])
+
+    def test_cash_provenance_missing_ledger_continuity_excluded(self):
+        from balance_ledger import admin_adjust
+        self.enable_referral_cash_proof()
+        self.deposit("cash",20000)
+        self.sql("UPDATE users SET balance=balance+1 WHERE telegram_id=42")
+        self.assertEqual(self.cash_sources(),[])
+        admin_adjust(self.path,"later",42,99,1)
+        self.assertEqual(self.cash_sources(),[])
+
+    def test_cash_provenance_refund_invalidates_captured_source(self):
+        from auto_renewal_cash import confirmed_cash
+        self.enable_referral_cash_proof()
+        self.deposit("cash",20000)
+        self.run_one()
+        rid=self.sql("SELECT operation_id FROM auto_renewal_cash_sources")[0][0]
+        self.sql("UPDATE balance_deposit_orders SET refunded_kopecks=100 WHERE payment_id='cash'")
+        self.sql("UPDATE payment_processing SET refund_state='partial_review' WHERE payment_id='cash'")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertFalse(confirmed_cash(db,rid,42,15025))
+        self.assertEqual(self.cash_sources(1),[])
+
+    def test_cash_provenance_verified_deposit_but_legacy_processing_excluded(self):
+        self.enable_referral_cash_proof()
+        self.deposit("cash",20000)
+        self.sql("UPDATE payment_processing SET is_legacy=1 WHERE payment_id='cash'")
+        self.assertEqual(self.cash_sources(),[])
+
+    def test_cash_provenance_disabled_never_captures(self):
+        self.enable_referral_cash_proof()
+        self.deposit("cash",20000)
+        with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"0"}):
+            self.run_one()
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='auto_renewal_cash_sources'"),[])
