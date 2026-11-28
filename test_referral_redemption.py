@@ -1,0 +1,142 @@
+"""Offline bonus renewal: fake panel and isolated database."""
+import os
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from referral_accrual import ensure_schema, snapshot
+from referral_redemption import Redemption, process, available
+from subscription_renewal import DAY_MS, renew_subscription, renewable_subscriptions
+from test_subscription_renewal import FakePanel, NOW
+
+
+class RedemptionTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=str(Path(tmp.name)/"test.db")
+        env=patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"1",
+                                   "VPN4US_SAFE_REFERRAL_REDEEM":"1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.end=datetime.fromtimestamp((NOW+DAY_MS)/1000,timezone.utc).isoformat()
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.executescript("""
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('referral_accrual_enabled','true'),('referral_redeem_enabled','true');
+                CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,referrer_id INTEGER,is_blocked INTEGER,balance REAL);
+                INSERT INTO users VALUES(42,0,0,200),(43,42,0,100);
+                CREATE TABLE servers(id INTEGER PRIMARY KEY,url TEXT,api_token TEXT,is_active INTEGER);
+                INSERT INTO servers VALUES(2,'https://correct.invalid','synthetic',1);
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT);
+                INSERT INTO tariffs VALUES(3,'Test');
+                CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,server_id INTEGER,
+                    tariff_id INTEGER,end_date TEXT,xui_email TEXT,xui_client_uid TEXT,xui_subid TEXT,
+                    is_active INTEGER,managed_by_vpn4us INTEGER);
+                CREATE TABLE subscription_inbound_memberships(subscription_id INTEGER,server_id INTEGER,inbound_id INTEGER);
+                INSERT INTO subscription_inbound_memberships VALUES(1,2,5),(1,2,8);
+                CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
+                INSERT INTO payments VALUES('earn',43,3,120,'paid');
+                CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,payment_state TEXT,vpn_state TEXT,
+                    refund_state TEXT,is_legacy INTEGER);
+                INSERT INTO payment_processing VALUES('earn','verified','done','none',0);
+            """)
+            db.execute("INSERT INTO subscriptions VALUES(1,42,2,3,?,'test@example.invalid','uid','sid',1,1)",(self.end,))
+            ensure_schema(db)
+            db.execute("""INSERT INTO referral_purchase_awards(payment_id,payer_id,recipient_id,subscription_id,
+                duration_days,qualifying_count,level_name,rate_percent,centidays,action,credited_centidays)
+                VALUES('earn',43,42,2,35,1,'Новичок',10,350,'new_key',400)""")
+        self.panel=FakePanel(NOW+DAY_MS)
+        self.factory=Mock(return_value=self.panel)
+        self.c=Redemption("a"*32,42,1,self.end,2)
+
+    def sql(self,q,*params):
+        with closing(sqlite3.connect(self.path)) as db,db:
+            return db.execute(q,params).fetchall()
+
+    def run_one(self,c=None):
+        return process(self.path,c or self.c,self.factory,clock=lambda:NOW)
+
+    def balance(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return available(db,42)
+
+    def test_exact_spend_preserves_money_and_remaining_days(self):
+        end=self.run_one()
+        self.assertEqual(self.balance(),200)
+        self.assertEqual(snapshot(self.path,42)["available_centidays"],200)
+        self.assertEqual(self.sql("SELECT balance FROM users WHERE telegram_id=42"),[(200,)])
+        self.assertEqual(self.sql("SELECT end_date,tariff_id FROM subscriptions"),[(end.isoformat(),3)])
+        self.assertEqual(self.sql("SELECT state,centidays FROM referral_redemptions"),[("done",200)])
+        self.assertEqual(self.panel.writes[0][1]["addDays"],2)
+        self.assertEqual(self.panel.writes[0][2],1)
+
+    def test_disabled_gate_no_network(self):
+        with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_REDEEM":"0"}):
+            with self.assertRaises(ValueError): self.run_one()
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+
+    def test_disabled_setting_no_network(self):
+        self.sql("UPDATE settings SET value='false' WHERE key='referral_redeem_enabled'")
+        with self.assertRaises(ValueError): self.run_one()
+        self.factory.assert_not_called()
+
+    def test_wrong_owner_no_mutation(self):
+        with self.assertRaises(ValueError): self.run_one(replace(self.c,owner=43))
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+
+    def test_insufficient_days_no_post(self):
+        with self.assertRaises(ValueError): self.run_one(replace(self.c,days=5))
+        self.assertEqual(self.balance(),400)
+        self.assertEqual(self.panel.writes,[])
+
+    def test_repeat_and_stale_confirmation_no_post(self):
+        self.run_one()
+        for c in (self.c,replace(self.c,request_id="b"*32)):
+            with self.assertRaises(ValueError): self.run_one(c)
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.balance(),200)
+
+    def test_pending_payment_blocks_redemption(self):
+        self.sql("INSERT INTO payments VALUES('pending',42,3,120,'pending')")
+        with self.assertRaises(ValueError): self.run_one()
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(self.balance(),400)
+
+    def test_timeout_keeps_reserve_and_blocks_other_renewals(self):
+        self.panel.fail=True
+        with self.assertRaises(ValueError): self.run_one()
+        self.assertEqual(self.balance(),200)
+        self.assertEqual(self.sql("SELECT state FROM referral_redemptions"),[("needs_review",)])
+        self.assertEqual(renewable_subscriptions(self.path,42),[])
+        with self.assertRaises(ValueError): self.run_one(replace(self.c,request_id="b"*32))
+        with self.assertRaises(ValueError): renew_subscription(self.path,1,2,3,self.factory,clock=lambda:NOW)
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_refund_after_spend_deficit_blocks_future_spend(self):
+        self.run_one()
+        self.sql("UPDATE payment_processing SET refund_state='full_review'")
+        self.assertEqual(self.balance(),-200)
+        new_end=self.sql("SELECT end_date FROM subscriptions")[0][0]
+        with self.assertRaises(ValueError): self.run_one(replace(self.c,request_id="b"*32,original_end=new_end,days=1))
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_concurrent_duplicate_one_post(self):
+        def attempt(_):
+            try:
+                self.run_one()
+                return True
+            except ValueError:
+                return False
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(attempt,range(2))),[False,True])
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.balance(),200)

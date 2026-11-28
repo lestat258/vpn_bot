@@ -7,7 +7,7 @@ from decimal import Decimal
 from html import escape
 from pathlib import Path
 
-from referral_accrual import enabled, table_exists, VALID
+from referral_accrual import enabled, table_exists, VALID, credited_units
 
 LOG = logging.getLogger(__name__)
 
@@ -40,8 +40,9 @@ def claim(path):
         if not enabled(db) or not table_exists(db,"referral_notification_outbox"):
             return None
         # One row at a time, with a durable claim before any Telegram call.
-        row=db.execute("""SELECT n.payment_id,n.promoted,a.recipient_id,a.level_name,
-            a.rate_percent,a.centidays,a.action FROM referral_notification_outbox n
+        units_expr=credited_units(db)
+        row=db.execute(f"""SELECT n.payment_id,n.promoted,a.recipient_id,a.level_name,
+            a.rate_percent,{units_expr},a.action FROM referral_notification_outbox n
             LEFT JOIN referral_purchase_awards a USING(payment_id)
             WHERE n.state='queued' ORDER BY n.created_at,n.payment_id LIMIT 1""").fetchone()
         if not row:
