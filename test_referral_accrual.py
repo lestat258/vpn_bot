@@ -192,3 +192,101 @@ class ReferralAccrualTests(unittest.TestCase):
             self.assertIn(expected,text)
             self.assertEqual(kb.inline_keyboard[0][0].callback_data,"referral_main")
         self.assertEqual(self.awards(),[(3,1,10,300)])
+
+    def test_notification_first_purchase_and_renewal(self):
+        from referral_notifications import claim, finish
+        self.finish()
+        self.finish("second",41,90,"renew")
+        pid,recipient,text=claim(self.path)
+        self.assertEqual((pid,recipient),("first",3))
+        self.assertIn("+3 бонусных",text)
+        self.assertIn("Новый уровень: Новичок",text)
+        finish(self.path,pid,"sent")
+        pid,recipient,text=claim(self.path)
+        self.assertEqual((pid,recipient),("second",3))
+        self.assertIn("+9 бонусных",text)
+        self.assertIn("продлил",text)
+        self.assertNotIn("Новый уровень",text)
+        finish(self.path,pid,"sent")
+        self.assertIsNone(claim(self.path))
+        self.assertEqual(self.awards(),[(3,1,10,300),(3,1,10,900)])
+
+    def test_notification_fifth_friend_promoted(self):
+        self.finish()
+        for uid in range(11,15):
+            self.add_friend(uid)
+            self.finish(str(uid),uid*10)
+        self.assertEqual(self.sql("SELECT payment_id,promoted FROM referral_notification_outbox ORDER BY payment_id"),
+            [("11",0),("12",0),("13",0),("14",1),("first",1)])
+
+    def test_notification_no_backfill_or_duplicate(self):
+        self.finish()
+        self.assertEqual(self.ledger.claim("first"),"done")
+        self.sql("INSERT INTO payments VALUES('historical',4,1,120,'paid')")
+        self.assertEqual(self.sql("SELECT payment_id FROM referral_notification_outbox"),[("first",)])
+
+    def test_notification_refund_and_block_skip(self):
+        from referral_notifications import claim
+        self.finish()
+        self.finish("second",41)
+        self.sql("UPDATE payment_processing SET refund_state='full_review' WHERE payment_id='first'")
+        self.assertEqual(claim(self.path),("first",None,None))
+        self.sql("UPDATE users SET is_blocked=1 WHERE telegram_id=3")
+        self.assertEqual(claim(self.path),("second",None,None))
+        self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("skipped",),("skipped",)])
+
+    def test_notification_gate_pauses_delivery(self):
+        from referral_notifications import claim
+        self.finish()
+        with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"0"}):
+            self.assertIsNone(claim(self.path))
+        self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("queued",)])
+        self.assertEqual(claim(self.path)[1],3)
+
+    def test_notification_concurrent_claim_and_interrupted_no_replay(self):
+        from referral_notifications import claim
+        self.finish()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:claim(self.path),range(2)))
+        self.assertEqual(sum(x is not None for x in results),1)
+        self.assertIsNone(claim(self.path))
+        self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("attempting",)])
+
+    def test_notification_send_timeout_does_not_repeat_or_change_award(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from referral_notifications import drain
+        self.finish()
+        sender=AsyncMock(side_effect=TimeoutError)
+        asyncio.run(drain(self.path,sender=sender))
+        asyncio.run(drain(self.path,sender=sender))
+        self.assertEqual(sender.await_count,1)
+        self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("unconfirmed",)])
+        self.assertEqual(self.awards(),[(3,1,10,300)])
+
+    def test_notification_delivery_success(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from referral_notifications import drain
+        self.finish()
+        sender=AsyncMock()
+        asyncio.run(drain(self.path,sender=sender))
+        asyncio.run(drain(self.path,sender=sender))
+        self.assertEqual(sender.await_count,1)
+        self.assertEqual(sender.await_args.args[0],3)
+        self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("sent",)])
+
+    def test_notification_escapes_custom_level_name(self):
+        from referral_notifications import message
+        text=message("<b>Тест</b>",15,45,"new_key",True)
+        self.assertIn("&lt;b&gt;Тест&lt;/b&gt;",text)
+        self.assertIn("+0,45",text)
+
+    def test_notification_award_and_outbox_rollback_together(self):
+        self.assertEqual(self.ledger.claim("first"),"claimed")
+        with patch("referral_notifications.enqueue",side_effect=sqlite3.OperationalError):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.ledger.complete("first",40,duration_days=30,action="new_key")
+        self.assertEqual(self.sql("SELECT status FROM payments WHERE payment_id='first'"),[("pending",)])
+        self.assertEqual(self.sql("SELECT vpn_state FROM payment_processing WHERE payment_id='first'"),[("processing",)])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
