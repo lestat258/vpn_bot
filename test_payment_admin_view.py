@@ -24,6 +24,8 @@ class JournalTests(unittest.TestCase):
                   (10,'canceled',2,1,1,'canceled','2026-11-26 12:34:00'),
                   (11,'review',1,1,120,'paid','2026-11-26 12:35:00'),
                   (12,'free',1,1,0,'paid','2026-11-26 12:36:00');
+                ALTER TABLE payments ADD COLUMN origin TEXT DEFAULT 'native';
+                UPDATE payments SET origin='historical' WHERE payment_id='old';
                 INSERT INTO payment_processing VALUES
                   ('refund','verified','done','canceled','full_done',3,'receipt1','https://lknpd.nalog.ru/api/v1/receipt/123456789012/receipt1/print'),
                   ('review','verified','done','needs_review','none',4,NULL,NULL),
@@ -44,7 +46,7 @@ class JournalTests(unittest.TestCase):
 
     def test_pagination(self):
         with sqlite3.connect(self.path) as db:
-            db.executemany("INSERT INTO payments VALUES (?, ?,1,1,1,'pending','2026-11-26 12:40:00')",[(i,str(i)) for i in range(20,125)])
+            db.executemany("INSERT INTO payments(id,payment_id,telegram_id,tariff_id,amount_rub,status,created_at) VALUES (?, ?,1,1,1,'pending','2026-11-26 12:40:00')",[(i,str(i)) for i in range(20,125)])
         d=load_journal(self.path,page=2)
         self.assertEqual(d["pages"],3)
         self.assertEqual(len(d["payments"]),50)
