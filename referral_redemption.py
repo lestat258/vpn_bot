@@ -1,0 +1,140 @@
+"""Reserved whole-day bonus redemptions, no monetary or fiscal effects.
+
+No public caller until a separate UI and reconciliation release.
+"""
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+
+from referral_accrual import VALID, table_exists, setting, enabled as accrual_enabled
+
+
+@dataclass(frozen=True)
+class Redemption:
+    request_id: str
+    owner: int
+    subscription_id: int
+    original_end: str
+    days: int
+
+
+def enabled(db):
+    return (os.environ.get("VPN4US_SAFE_REFERRAL_REDEEM")=="1"
+            and setting(db,"referral_redeem_enabled")=="true" and accrual_enabled(db))
+
+
+def pending(db,sid):
+    if not table_exists(db,"referral_redemptions"):
+        return False
+    return bool(db.execute("""SELECT 1 FROM referral_redemptions
+        WHERE subscription_id=? AND state IN ('reserved','needs_review') LIMIT 1""",(sid,)).fetchone())
+
+
+def spent(db,owner):
+    if not table_exists(db,"referral_redemptions"):
+        return 0
+    return db.execute("""SELECT COALESCE(SUM(centidays),0) FROM referral_redemptions
+         WHERE owner=? AND state IN ('reserved','needs_review','done')""",(owner,)).fetchone()[0]
+
+
+def available(db,owner):
+    earned=db.execute("SELECT COALESCE(SUM(a.centidays),0) "+VALID,(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
+    # Preserve signed deficits after a refund; do not erase consumed awards.
+    return earned-spent(db,owner)
+
+
+@contextmanager
+def transaction(path):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=rw",uri=True,timeout=15)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def ensure_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS referral_redemptions(
+        request_id TEXT PRIMARY KEY, owner INTEGER NOT NULL, subscription_id INTEGER NOT NULL,
+        original_end TEXT NOT NULL, original_ms INTEGER NOT NULL,target_ms INTEGER NOT NULL,
+        days INTEGER NOT NULL CHECK(days BETWEEN 1 AND 3660),
+        centidays INTEGER NOT NULL CHECK(centidays=days*100),
+        server_id INTEGER NOT NULL, email TEXT NOT NULL, client_uid TEXT NOT NULL,
+        client_subid TEXT NOT NULL, server_hash TEXT NOT NULL, inbounds TEXT NOT NULL,
+        total_gb INTEGER NOT NULL, original_enabled INTEGER NOT NULL CHECK(original_enabled IN (0,1)),
+        state TEXT NOT NULL CHECK(state IN ('reserved','needs_review','done')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS idx_referral_redemption_owner
+        ON referral_redemptions(owner,state)""")
+
+
+def validate(c):
+    if (not isinstance(c,Redemption) or not isinstance(c.request_id,str)
+        or not re.fullmatch(r"[0-9a-f]{32}",c.request_id)
+        or type(c.owner) is not int or c.owner<=0
+        or type(c.subscription_id) is not int or c.subscription_id<=0
+        or type(c.days) is not int or not 1<=c.days<=3660
+        or not isinstance(c.original_end,str)):
+        raise ValueError("Invalid redemption")
+
+
+def reserve(path,c,*,target_ms,server_id,uid,subid,email,url,token,inbounds,before):
+    from auto_renewal import pending as any_pending, open_payment
+    validate(c)
+    with transaction(path) as db:
+        if not enabled(db) or any_pending(db,c.subscription_id) or open_payment(db,c.owner):
+            raise ValueError("Redemption unavailable or competing renewal")
+        ensure_schema(db)
+        if db.execute("SELECT 1 FROM referral_redemptions WHERE request_id=?",(c.request_id,)).fetchone():
+            raise ValueError("Redemption already attempted")
+        row=db.execute("""SELECT s.telegram_id,s.end_date,s.server_id,s.xui_client_uid,
+            s.xui_subid,s.xui_email,v.url,v.api_token
+            FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
+            JOIN servers v ON v.id=s.server_id
+            WHERE s.id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
+              AND u.is_blocked=0 AND v.is_active=1""",(c.subscription_id,)).fetchone()
+        if row!=(c.owner,c.original_end,server_id,uid,subid,email,url,token):
+            raise ValueError("Redemption facts changed")
+        actual=tuple(r[0] for r in db.execute("""SELECT inbound_id FROM subscription_inbound_memberships
+            WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(c.subscription_id,server_id)))
+        if actual!=inbounds or available(db,c.owner)<c.days*100:
+            raise ValueError("Membership changed or insufficient bonus days")
+        db.execute("""INSERT INTO referral_redemptions(request_id,owner,subscription_id,original_end,
+            original_ms,target_ms,days,centidays,server_id,email,client_uid,client_subid,server_hash,
+            inbounds,total_gb,original_enabled,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'reserved')""",
+            (c.request_id,c.owner,c.subscription_id,c.original_end,before["expiryTime"],target_ms,
+             c.days,c.days*100,server_id,email,uid,subid,sha256(url.encode()).hexdigest(),
+             json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
+        return c.request_id
+
+
+def complete(db,request_id,sid,server_id,inbounds):
+    actual=tuple(r[0] for r in db.execute("""SELECT inbound_id FROM subscription_inbound_memberships
+        WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(sid,server_id)))
+    if actual!=inbounds:
+        raise ValueError("Membership changed after redemption")
+    cur=db.execute("""UPDATE referral_redemptions SET state='done',updated_at=CURRENT_TIMESTAMP
+        WHERE request_id=? AND subscription_id=? AND server_id=? AND state='reserved'""",(request_id,sid,server_id))
+    if cur.rowcount!=1:
+        raise ValueError("Redemption reservation missing")
+
+
+def review(path,request_id):
+    with transaction(path) as db:
+        db.execute("""UPDATE referral_redemptions SET state='needs_review',updated_at=CURRENT_TIMESTAMP
+            WHERE request_id=? AND state='reserved'""",(request_id,))
+
+
+def process(path,c,api_factory,*,clock=None):
+    validate(c)
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        if not enabled(db):
+            raise ValueError("Redemption disabled")
+        if table_exists(db,"referral_redemptions") and db.execute(
+            "SELECT 1 FROM referral_redemptions WHERE request_id=?",(c.request_id,)).fetchone():
+            raise ValueError("Redemption already attempted")
+    from subscription_renewal import renew_subscription
+    return renew_subscription(path,c.subscription_id,c.days,None,api_factory,clock=clock,bonus=c)
