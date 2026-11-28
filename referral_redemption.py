@@ -58,7 +58,7 @@ def spent(db,owner):
 
 
 def available(db,owner):
-    earned=db.execute(f"SELECT COALESCE(SUM({credited_units(db)}),0) "+valid_sql,(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
+    earned=db.execute(f"SELECT COALESCE(SUM({credited_units(db)}),0) "+valid_sql(db),(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
     # Preserve signed deficits after a refund; do not erase consumed awards.
     return earned-spent(db,owner)
 
