@@ -315,11 +315,12 @@ class ReferralAccrualTests(unittest.TestCase):
     def test_notification_award_and_outbox_rollback_together(self):
         self.assertEqual(self.ledger.claim("first"),"claimed")
         with patch("referral_notifications.enqueue",side_effect=sqlite3.OperationalError):
-            with self.assertRaises(sqlite3.OperationalError):
-                self.ledger.complete("first",40,duration_days=30,action="new_key")
-        self.assertEqual(self.sql("SELECT status FROM payments WHERE payment_id='first'"),[("pending",)])
-        self.assertEqual(self.sql("SELECT vpn_state FROM payment_processing WHERE payment_id='first'"),[("processing",)])
-        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+            self.ledger.complete("first",40,duration_days=30,action="new_key")
+        self.assertEqual(self.sql("SELECT status FROM payments WHERE payment_id='first'"),[("paid",)])
+        self.assertEqual(self.sql("SELECT vpn_state FROM payment_processing WHERE payment_id='first'"),[("done",)])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name IN ('referral_purchase_awards','referral_notification_outbox')"),[])
+        self.assertEqual(self.sql("SELECT event_id,phase,error_type FROM referral_accrual_failures"),[("first","accrual","OperationalError")])
+        self.assertEqual(self.ledger.claim("first"),"done")
 
     def test_rounding_per_payment_and_legacy_awards_unchanged(self):
         self.finish(duration=1)
