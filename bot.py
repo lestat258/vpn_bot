@@ -139,6 +139,13 @@ if not BOT_TOKEN:
 
 # Настройка ЮKassa
 if SHOP_ID and SECRET_KEY:
+    from payment_mode import require_key
+    try:
+        require_key(SECRET_KEY)
+    except ValueError:
+        logger.error("YooKassa key does not match deployment payment mode")
+        Config.cleanup()
+        sys.exit(1)
     Configuration.account_id = SHOP_ID
     Configuration.secret_key = SECRET_KEY
     logger.info("✅ ЮKassa настроена")
