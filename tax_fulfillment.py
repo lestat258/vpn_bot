@@ -44,7 +44,10 @@ def initial_tax_state(db):
 
 def queue_verified(path, payment_id):
     """Only call following independent provider verification; never queue history."""
+    from payment_origin import historical
     with transaction(path) as db:
+        if historical(db,payment_id):
+            return
         db.execute("""
             INSERT OR IGNORE INTO payment_processing
               (payment_id, payment_state, vpn_state, tax_state)
@@ -54,7 +57,10 @@ def queue_verified(path, payment_id):
 
 
 def claim(path, payment_id):
+    from payment_origin import historical
     with transaction(path) as db:
+        if historical(db,payment_id):
+            return None
         row = db.execute("""
             SELECT p.telegram_id, p.amount_rub, p.status, p.tariff_id, j.vpn_state,
                    j.tax_state, j.receipt_uuid, j.payment_state,
