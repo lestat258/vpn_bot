@@ -1,0 +1,39 @@
+name: vpn4us full offline regressions
+on:
+  pull_request:
+    branches: [feature/installer-https]
+permissions:
+  contents: read
+jobs:
+  full-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run isolated full regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest \
+            test_admin_form_navigation test_promo_archive test_promo_checkout \
+            test_promo_reservations test_promo_form_navigation test_deposit_form_navigation \
+            test_referral_schema test_persistent_navigation test_install_navigation \
+            test_screen_navigation test_admin_balance_navigation test_balance_ledger \
+            test_renewal_checkout test_subscription_renewal test_credential_formats \
+            test_system_monitor test_dashboard_metrics test_admin_pwa_alerts \
+            test_payment_receipt_resend test_payment_admin_check test_payment_admin_view \
+            test_refund_fulfillment test_tax_fulfillment test_payment_ledger \
+            test_payment_fulfillment test_release_invariants test_callback_navigation \
+            test_auto_renewal test_auto_renewal_review test_tax_settings_policy \
+            test_deposit_fiscalization test_referral_accrual test_referral_settings_policy
