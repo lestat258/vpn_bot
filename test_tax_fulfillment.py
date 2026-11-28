@@ -279,3 +279,35 @@ class TaxTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FiscalEvidenceTests(unittest.TestCase):
+    def test_explicit_zero_refund_rub_and_verified_time(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        time = "2026-11-26T12:30:00Z"
+        self.assertEqual(verified_fiscal_time({
+            "captured_at":time,
+            "refunded_amount":SimpleNamespace(currency="RUB",value="0.00")
+        }),validated_operation_time(time))
+
+    def test_refuse_incomplete_or_nonzero_refund_evidence(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        for refund in (None, {}, SimpleNamespace(value="0"),
+                       SimpleNamespace(currency="USD",value="0"),
+                       SimpleNamespace(currency="RUB",value="0.01"),
+                       SimpleNamespace(currency="RUB",value="-1"),
+                       SimpleNamespace(currency="RUB",value="NaN"),
+                       SimpleNamespace(currency="RUB",value="Infinity"),
+                       SimpleNamespace(currency="RUB",value=None)):
+            with self.subTest(refund=refund):
+                with self.assertRaises(TaxReviewRequired):
+                    verified_fiscal_time({"captured_at":"2026-11-26T12:30:00Z","refunded_amount":refund})
+
+    def test_refuse_missing_or_naive_capture_time(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        for time in (None,"2026-11-26T12:30:00","invalid"):
+            with self.assertRaises(TaxReviewRequired):
+                verified_fiscal_time({"captured_at":time,"refunded_amount":SimpleNamespace(currency="RUB",value="0")})

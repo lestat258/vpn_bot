@@ -74,6 +74,23 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
         await drain_refunds(self.path,self.verifier,canceler=self.canceler)
         self.assertEqual(self.cancels,0)
 
+    async def test_refund_of_queued_receipt_requires_review(self):
+        from tax_fulfillment import queue_verified, queued_ids, claim
+        queue_verified(self.path,"new")
+        self.assertEqual(queued_ids(self.path),["new"])
+        self.assertEqual(record_refund(self.path,"new",1),"full_review")
+        self.assertEqual(self.state(),("full_review","needs_review"))
+        self.assertEqual(queued_ids(self.path),[])
+        self.assertIsNone(claim(self.path,"new"))
+        self.assertEqual(record_refund(self.path,"new",1),"full_review")
+
+    async def test_partial_refund_of_queued_receipt_requires_review(self):
+        from tax_fulfillment import queue_verified, queued_ids
+        queue_verified(self.path,"new")
+        self.assertEqual(record_refund(self.path,"new","0.50"),"partial_review")
+        self.assertEqual(self.state(),("partial_review","needs_review"))
+        self.assertEqual(queued_ids(self.path),[])
+
     async def test_refund_before_receipt(self):
         self.assertEqual(record_refund(self.path,"new",1),"full_review")
         from payment_ledger import PaymentLedger

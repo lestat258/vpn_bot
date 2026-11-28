@@ -80,6 +80,8 @@ def record_refund(path, payment_id, aggregate):
         state = j["refund_state"]
         if j["is_legacy"] or j["payment_state"] != "verified":
             return "needs_review"
+        if j['tax_state'] == 'queued':
+            db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?", (payment_id,))
         if state != "none":
             # Any prior partial/manual handling is ambiguous; no automated second effect.
             if state == "partial_review" and aggregate == amount:

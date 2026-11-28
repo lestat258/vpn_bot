@@ -249,6 +249,20 @@ class TaxReviewRequired(RuntimeError):
     """Provider data needs manual reconciliation before a receipt is issued."""
 
 
+def verified_fiscal_time(obj):
+    """Require affirmative RUB zero-refund evidence and a verified capture time."""
+    try:
+        refunded = obj.get("refunded_amount")
+        if refunded is None or refunded.currency != "RUB":
+            raise ValueError("Refund evidence missing or wrong currency")
+        value = Decimal(str(refunded.value))
+        if not value.is_finite() or value != 0:
+            raise ValueError("Refund amount is not zero")
+        return validated_operation_time(obj.get("captured_at"))
+    except Exception:
+        raise TaxReviewRequired("Payment refund or capture evidence invalid") from None
+
+
 def queued_ids(path):
     from payment_origin import columns
     with sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True) as db:
