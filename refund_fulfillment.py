@@ -13,8 +13,7 @@ from balance_ledger import deposit_exists
 from promo_reservations import registered as promo_registered, settle as settle_promo
 
 LOG = logging.getLogger(__name__)
-CUTOFF = "2026-11-26T12:15:00Z"
-LAST_HISTORICAL_ID = 7
+from payment_origin import native_sql
 
 
 def money(value):
@@ -25,14 +24,7 @@ def money(value):
 
 
 def eligible_row(db, payment_id):
-    if deposit_exists(db,payment_id):
-        return db.execute("SELECT * FROM payments WHERE payment_id=? AND tariff_id=0 AND amount_rub>0",(payment_id,)).fetchone()
-    if promo_registered(db,payment_id):
-        return db.execute("SELECT * FROM payments WHERE payment_id=? AND tariff_id>0 AND amount_rub>0",(payment_id,)).fetchone()
-    return db.execute("""
-        SELECT * FROM payments WHERE payment_id=? AND id>?
-          AND datetime(created_at)>=datetime(?) AND amount_rub>0 AND tariff_id<>0
-    """, (payment_id, LAST_HISTORICAL_ID, CUTOFF)).fetchone()
+    return db.execute("SELECT p.* FROM payments p WHERE p.payment_id=? AND "+native_sql(db),(payment_id,)).fetchone()
 
 
 def scope(path, payment_id):
@@ -116,9 +108,9 @@ def pending_ids(path):
         return [r[0] for r in db.execute("""
             SELECT j.payment_id FROM payment_processing j JOIN payments p USING(payment_id)
             WHERE j.refund_state='full_queued' AND j.is_legacy=0
-              AND p.id>? AND datetime(p.created_at)>=datetime(?)
+              AND """+native_sql(db)+"""
             ORDER BY p.id
-        """, (LAST_HISTORICAL_ID, CUTOFF))]
+        """)]
 
 
 def claim_cancel(path, payment_id):

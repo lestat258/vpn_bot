@@ -169,6 +169,9 @@ def record_safely(db,event_id,phase,operation,*args):
 
 
 def record_completed_purchase(db,payment_id,duration_days,action):
+    from payment_origin import historical
+    if historical(db,payment_id):
+        return "ineligible"
     if not enabled(db):
         return "disabled"
     row=db.execute("""SELECT p.telegram_id,p.tariff_id,p.amount_rub,p.status,
