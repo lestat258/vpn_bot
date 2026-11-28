@@ -4,11 +4,14 @@ Only freshly completed, verified cash subscription orders can earn awards.
 No cash, VPN or receipt side effects. Redemption is deliberately disabled.
 """
 import os
+import logging
 import sqlite3
 import json
 from contextlib import closing
 from pathlib import Path
 from referral import ReferralManager
+
+LOG=logging.getLogger(__name__)
 
 DEFAULT_LEVELS=((1,"Новичок",10),(5,"Партнёр",20),(10,"Амбассадор",30),
                 (25,"Эксперт",40),(50,"Легенда",50))
@@ -119,6 +122,38 @@ def qualified(db,recipient):
     if not table_exists(db,"referral_purchase_awards"):
         return set()
     return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,))}
+
+
+def record_safely(db,event_id,phase,operation,*args):
+    """Isolate optional referral writes, but keep a durable review marker.
+
+    Caller owns the surrounding payment/renewal transaction. A broken
+    savepoint or inability to persist the failure must still fail closed.
+    No replay or recalculation of a previously failed award is permitted.
+    """
+    if phase not in ("accrual","cash_capture"):
+        raise ValueError("Invalid referral phase")
+    if table_exists(db,"referral_accrual_failures") and db.execute(
+        "SELECT 1 FROM referral_accrual_failures WHERE event_id=? AND phase=?",
+        (event_id,phase)).fetchone():
+        return "needs_review"
+    db.execute("SAVEPOINT referral_optional")
+    try:
+        result=operation(db,event_id,*args)
+    except Exception as exc:
+        db.execute("ROLLBACK TO referral_optional")
+        db.execute("RELEASE referral_optional")
+        db.execute("""CREATE TABLE IF NOT EXISTS referral_accrual_failures(
+            event_id TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('accrual','cash_capture')),
+            error_type TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(event_id,phase))""")
+        db.execute("INSERT INTO referral_accrual_failures(event_id,phase,error_type) VALUES(?,?,?)",
+                   (event_id,phase,type(exc).__name__[:80]))
+        LOG.error("Optional referral phase requires reconciliation: %s / %s",phase,type(exc).__name__)
+        return "needs_review"
+    else:
+        db.execute("RELEASE referral_optional")
+        return result
 
 
 def record_completed_purchase(db,payment_id,duration_days,action):
