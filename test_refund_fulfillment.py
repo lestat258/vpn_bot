@@ -17,7 +17,8 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
         await test_tax_fulfillment.TaxTests.asyncSetUp(self)
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE payments SET id=8,created_at='2026-11-26 12:16:00' WHERE payment_id='new'")
-            db.execute("UPDATE payments SET created_at='2026-11-26 12:14:00' WHERE payment_id='old'")
+            db.execute("ALTER TABLE payments ADD COLUMN origin TEXT DEFAULT 'native'")
+            db.execute("UPDATE payments SET origin='historical' WHERE payment_id='old'")
         self.cancels = 0
 
     async def cleanup(self):
@@ -186,6 +187,6 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_date_boundary(self):
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE payments SET created_at='2026-11-26 12:14:59' WHERE payment_id='new'")
-        self.assertEqual(scope(self.path,"new"),"historical")
+            db.execute("UPDATE payments SET id=2,created_at='2000-01-01' WHERE payment_id='new'")
+        self.assertEqual(scope(self.path,"new"),"new")
 
