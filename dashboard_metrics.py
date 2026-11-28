@@ -13,7 +13,6 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from refund_fulfillment import CUTOFF, LAST_HISTORICAL_ID
 
 UNKNOWN = "Нет данных"
 MSK = timezone(timedelta(hours=3))
@@ -111,11 +110,10 @@ def dashboard_data(path, now=None):
         for label, days in (("Сегодня",0),("7 дней",6),("30 дней",29)):
             row = db.execute("""
                 SELECT COALESCE(SUM(CASE WHEN p.status='paid' THEN p.amount_rub ELSE 0 END),0) AS gross,
-                       COALESCE(SUM(CASE WHEN p.id>? AND datetime(p.created_at)>=datetime(?)
-                         AND j.is_legacy=0 AND j.refund_state='full_done' THEN p.amount_rub ELSE 0 END),0) AS refunded
+                       COALESCE(SUM(CASE WHEN j.refund_state='full_done' THEN p.amount_rub ELSE 0 END),0) AS refunded
                 FROM payments p LEFT JOIN payment_processing j USING(payment_id)
                 WHERE p.amount_rub>0 AND date(p.created_at,'+3 hours') BETWEEN ? AND ?
-            """,(LAST_HISTORICAL_ID,CUTOFF,date_ago(days),today.isoformat())).fetchone()
+            """,(date_ago(days),today.isoformat())).fetchone()
             result["finance"].append({"label":label,"gross":f"{row['gross']:.2f}","refunded":f"{row['refunded']:.2f}"})
         counts = dict(db.execute("""
             SELECT date(created_at,'+3 hours'), COUNT(*) FROM payments
