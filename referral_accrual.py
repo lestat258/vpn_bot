@@ -124,6 +124,14 @@ def qualified(db,recipient):
     return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,))}
 
 
+class AwardEnqueueError(RuntimeError):
+    """An award was calculated, but its notification could not be queued."""
+    def __init__(self,original,frozen):
+        super().__init__("Award enqueue failed")
+        self.error_type=type(original).__name__
+        self.frozen=frozen
+
+
 def record_safely(db,event_id,phase,operation,*args):
     """Isolate optional referral writes, but keep a durable review marker.
 
@@ -147,9 +155,13 @@ def record_safely(db,event_id,phase,operation,*args):
             event_id TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('accrual','cash_capture')),
             error_type TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(event_id,phase))""")
+        error_type=exc.error_type if isinstance(exc,AwardEnqueueError) else type(exc).__name__
         db.execute("INSERT INTO referral_accrual_failures(event_id,phase,error_type) VALUES(?,?,?)",
-                   (event_id,phase,type(exc).__name__[:80]))
-        LOG.error("Optional referral phase requires reconciliation: %s / %s",phase,type(exc).__name__)
+                   (event_id,phase,error_type[:80]))
+        if phase=="accrual" and isinstance(exc,AwardEnqueueError):
+            from referral_accrual_review import save_frozen
+            save_frozen(db,event_id,exc.frozen)
+        LOG.error("Optional referral phase requires reconciliation: %s / %s",phase,error_type)
         return "needs_review"
     else:
         db.execute("RELEASE referral_optional")
@@ -226,7 +238,13 @@ def record_award(db,payment_id,payer,sid,duration_days,action,refund,*,auto_oper
         level_name,rate_percent,centidays,action,credited_centidays,auto_operation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (payment_id,payer,recipient,sid,duration_days,count,name,rate,duration_days*rate,action,rounded_centidays(duration_days,rate),auto_operation_id))
     from referral_notifications import enqueue
-    enqueue(db,payment_id,promoted)
+    frozen=tuple(db.execute("""SELECT payment_id,payer_id,recipient_id,subscription_id,duration_days,
+        qualifying_count,level_name,rate_percent,centidays,action,credited_centidays,auto_operation_id,created_at
+        FROM referral_purchase_awards WHERE payment_id=?""",(payment_id,)).fetchone())+(int(promoted),)
+    try:
+        enqueue(db,payment_id,promoted)
+    except Exception as exc:
+        raise AwardEnqueueError(exc,frozen) from exc
     return "awarded"
 
 
