@@ -355,29 +355,14 @@ async def handle_payment_change(event, obj):
 
 
 async def verify_for_tax(payment_id):
-    from decimal import Decimal
-    from tax_fulfillment import TaxReviewRequired, validated_operation_time
+    from tax_fulfillment import TaxReviewRequired, verified_fiscal_time
 
     verified, error = await verify_provider_payment(payment_id)
     if error is not None:
         if error.status >= 500:
             raise RuntimeError("Provider unavailable")
         raise TaxReviewRequired("Provider payment mismatch")
-    obj = verified["object"]
-    refunded = obj.get("refunded_amount")
-    if refunded is not None:
-        try:
-            value = Decimal(str(refunded.value))
-            if not value.is_finite() or value < 0:
-                raise ValueError()
-        except Exception:
-            raise TaxReviewRequired("Invalid refunded amount") from None
-        if value > 0:
-            raise TaxReviewRequired("Payment has a refund")
-    try:
-        return validated_operation_time(obj.get("captured_at"))
-    except (ValueError, TypeError):
-        raise TaxReviewRequired("Capture timestamp unavailable") from None
+    return verified_fiscal_time(verified['object'])
 
 
 async def tax_worker_context(app):
