@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from referral_accrual import VALID, table_exists, setting, enabled as accrual_enabled
+from referral_accrual import VALID, credited_units, table_exists, setting, enabled as accrual_enabled
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ def spent(db,owner):
 
 
 def available(db,owner):
-    earned=db.execute("SELECT COALESCE(SUM(a.centidays),0) "+VALID,(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
+    earned=db.execute(f"SELECT COALESCE(SUM({credited_units(db)}),0) "+VALID,(owner,)).fetchone()[0] if table_exists(db,"referral_purchase_awards") else 0
     # Preserve signed deficits after a refund; do not erase consumed awards.
     return earned-spent(db,owner)
 
