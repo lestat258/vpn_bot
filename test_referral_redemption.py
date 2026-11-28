@@ -50,8 +50,8 @@ class RedemptionTests(unittest.TestCase):
             db.execute("INSERT INTO subscriptions VALUES(1,42,2,3,?,'test@example.invalid','uid','sid',1,1)",(self.end,))
             ensure_schema(db)
             db.execute("""INSERT INTO referral_purchase_awards(payment_id,payer_id,recipient_id,subscription_id,
-                duration_days,qualifying_count,level_name,rate_percent,centidays,action)
-                VALUES('earn',43,42,2,35,1,'Новичок',10,350,'new_key')""")
+                duration_days,qualifying_count,level_name,rate_percent,centidays,action,credited_centidays)
+                VALUES('earn',43,42,2,35,1,'Новичок',10,350,'new_key',400)""")
         self.panel=FakePanel(NOW+DAY_MS)
         self.factory=Mock(return_value=self.panel)
         self.c=Redemption("a"*32,42,1,self.end,2)
@@ -67,10 +67,10 @@ class RedemptionTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             return available(db,42)
 
-    def test_exact_spend_preserves_money_and_fraction(self):
+    def test_exact_spend_preserves_money_and_remaining_days(self):
         end=self.run_one()
-        self.assertEqual(self.balance(),150)
-        self.assertEqual(snapshot(self.path,42)["available_centidays"],150)
+        self.assertEqual(self.balance(),200)
+        self.assertEqual(snapshot(self.path,42)["available_centidays"],200)
         self.assertEqual(self.sql("SELECT balance FROM users WHERE telegram_id=42"),[(200,)])
         self.assertEqual(self.sql("SELECT end_date,tariff_id FROM subscriptions"),[(end.isoformat(),3)])
         self.assertEqual(self.sql("SELECT state,centidays FROM referral_redemptions"),[("done",200)])
@@ -81,7 +81,7 @@ class RedemptionTests(unittest.TestCase):
         with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_REDEEM":"0"}):
             with self.assertRaises(ValueError): self.run_one()
         self.factory.assert_not_called()
-        self.assertEqual(self.balance(),350)
+        self.assertEqual(self.balance(),400)
 
     def test_disabled_setting_no_network(self):
         self.sql("UPDATE settings SET value='false' WHERE key='referral_redeem_enabled'")
@@ -91,11 +91,11 @@ class RedemptionTests(unittest.TestCase):
     def test_wrong_owner_no_mutation(self):
         with self.assertRaises(ValueError): self.run_one(replace(self.c,owner=43))
         self.factory.assert_not_called()
-        self.assertEqual(self.balance(),350)
+        self.assertEqual(self.balance(),400)
 
     def test_insufficient_days_no_post(self):
-        with self.assertRaises(ValueError): self.run_one(replace(self.c,days=4))
-        self.assertEqual(self.balance(),350)
+        with self.assertRaises(ValueError): self.run_one(replace(self.c,days=5))
+        self.assertEqual(self.balance(),400)
         self.assertEqual(self.panel.writes,[])
 
     def test_repeat_and_stale_confirmation_no_post(self):
@@ -103,18 +103,18 @@ class RedemptionTests(unittest.TestCase):
         for c in (self.c,replace(self.c,request_id="b"*32)):
             with self.assertRaises(ValueError): self.run_one(c)
         self.assertEqual(len(self.panel.writes),1)
-        self.assertEqual(self.balance(),150)
+        self.assertEqual(self.balance(),200)
 
     def test_pending_payment_blocks_redemption(self):
         self.sql("INSERT INTO payments VALUES('pending',42,3,120,'pending')")
         with self.assertRaises(ValueError): self.run_one()
         self.assertEqual(self.panel.writes,[])
-        self.assertEqual(self.balance(),350)
+        self.assertEqual(self.balance(),400)
 
     def test_timeout_keeps_reserve_and_blocks_other_renewals(self):
         self.panel.fail=True
         with self.assertRaises(ValueError): self.run_one()
-        self.assertEqual(self.balance(),150)
+        self.assertEqual(self.balance(),200)
         self.assertEqual(self.sql("SELECT state FROM referral_redemptions"),[("needs_review",)])
         self.assertEqual(renewable_subscriptions(self.path,42),[])
         with self.assertRaises(ValueError): self.run_one(replace(self.c,request_id="b"*32))
@@ -139,4 +139,4 @@ class RedemptionTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sorted(pool.map(attempt,range(2))),[False,True])
         self.assertEqual(len(self.panel.writes),1)
-        self.assertEqual(self.balance(),150)
+        self.assertEqual(self.balance(),200)
