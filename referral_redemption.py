@@ -22,6 +22,7 @@ class Redemption:
     original_end: str
     days: int
     payment_id: str | None = None
+    previous_request_id: str | None = None
 
 
 def enabled(db):
@@ -29,18 +30,31 @@ def enabled(db):
             and setting(db,"referral_redeem_enabled")=="true" and accrual_enabled(db))
 
 
+def unresolved_filter(db):
+    if not table_exists(db,"referral_redemption_resolutions"):
+        return ""
+    return """ AND NOT EXISTS(SELECT 1 FROM referral_redemption_resolutions rr
+        WHERE rr.request_id=referral_redemptions.request_id AND rr.outcome='retry_authorized')"""
+
+
+def owner_pending(db,owner):
+    return table_exists(db,"referral_redemptions") and bool(db.execute(
+        "SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')"
+        +unresolved_filter(db)+" LIMIT 1",(owner,)).fetchone())
+
+
 def pending(db,sid):
     if not table_exists(db,"referral_redemptions"):
         return False
     return bool(db.execute("""SELECT 1 FROM referral_redemptions
-        WHERE subscription_id=? AND state IN ('reserved','needs_review') LIMIT 1""",(sid,)).fetchone())
+        WHERE subscription_id=? AND state IN ('reserved','needs_review')"""+unresolved_filter(db)+" LIMIT 1",(sid,)).fetchone())
 
 
 def spent(db,owner):
     if not table_exists(db,"referral_redemptions"):
         return 0
     return db.execute("""SELECT COALESCE(SUM(centidays),0) FROM referral_redemptions
-         WHERE owner=? AND state IN ('reserved','needs_review','done')""",(owner,)).fetchone()[0]
+         WHERE owner=? AND state IN ('reserved','needs_review','done')"""+unresolved_filter(db),(owner,)).fetchone()[0]
 
 
 def available(db,owner):
@@ -77,8 +91,17 @@ def ensure_link_schema(db):
         payment_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE)""")
 
 
-def award_request_id(payment_id):
-    return sha256(("referral-award:"+payment_id).encode()).hexdigest()[:32]
+def award_request_id(payment_id,previous_request_id=None):
+    seed="referral-award:"+payment_id
+    if previous_request_id is not None:
+        seed+=":retry:"+previous_request_id
+    return sha256(seed.encode()).hexdigest()[:32]
+
+
+def retry_authorized(db,pid,previous):
+    return table_exists(db,"referral_redemption_resolutions") and bool(db.execute(
+        """SELECT 1 FROM referral_redemption_resolutions
+        WHERE request_id=? AND payment_id=? AND outcome='retry_authorized'""",(previous,pid)).fetchone())
 
 
 def active_keys(db,owner,now):
@@ -125,8 +148,7 @@ def select_primary(path,owner,sid,now):
     with transaction(path) as db:
         if sid not in {row[0] for row in active_keys(db,owner,now)} or any_pending(db,sid):
             raise ValueError("Key no longer available")
-        if table_exists(db,"referral_redemptions") and db.execute(
-            "SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')",(owner,)).fetchone():
+        if owner_pending(db,owner):
             raise ValueError("Bonus operation awaits reconciliation")
         db.execute("""CREATE TABLE IF NOT EXISTS referral_primary_keys(
             owner INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
@@ -153,7 +175,10 @@ def validate(c):
         or type(c.days) is not int or not 1<=c.days<=3660
         or not isinstance(c.original_end,str)):
         raise ValueError("Invalid redemption")
-    if c.payment_id is not None and (not isinstance(c.payment_id,str) or not c.payment_id or c.request_id!=award_request_id(c.payment_id)):
+    if c.previous_request_id is not None and (c.payment_id is None or not isinstance(c.previous_request_id,str)
+        or not re.fullmatch(r"[0-9a-f]{32}",c.previous_request_id)):
+        raise ValueError("Invalid previous attempt")
+    if c.payment_id is not None and (not isinstance(c.payment_id,str) or not c.payment_id or c.request_id!=award_request_id(c.payment_id,c.previous_request_id)):
         raise ValueError("Invalid linked award")
 
 
@@ -178,12 +203,16 @@ def reserve(path,c,*,now=None,target_ms,server_id,uid,subid,email,url,token,inbo
             ensure_link_schema(db)
             if now is None or eligible_keys(db,c.owner,now)!=[(c.subscription_id,c.original_end)]:
                 raise ValueError("No unique active bonus key")
-            if db.execute("SELECT 1 FROM referral_redemption_links WHERE payment_id=?",(c.payment_id,)).fetchone():
-                raise ValueError("Award already linked")
+            link=db.execute("SELECT request_id FROM referral_redemption_links WHERE payment_id=?",(c.payment_id,)).fetchone()
+            if link:
+                if link[0]!=c.previous_request_id or not retry_authorized(db,c.payment_id,link[0]):
+                    raise ValueError("Award already linked")
+            elif c.previous_request_id is not None:
+                raise ValueError("Previous attempt missing")
             award=db.execute(f"SELECT {credited_units(db)} "+VALID+" AND a.payment_id=?",(c.owner,c.payment_id)).fetchone()
             if not award or award[0]!=c.days*100 or not before["enable"] or before["expiryTime"]<=now:
                 raise ValueError("Award or active remote key changed")
-            if db.execute("SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')",(c.owner,)).fetchone():
+            if owner_pending(db,c.owner):
                 raise ValueError("Owner has unresolved bonus extension")
         actual=tuple(r[0] for r in db.execute("""SELECT inbound_id FROM subscription_inbound_memberships
             WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(c.subscription_id,server_id)))
@@ -196,8 +225,14 @@ def reserve(path,c,*,now=None,target_ms,server_id,uid,subid,email,url,token,inbo
              c.days,c.days*100,server_id,email,uid,subid,sha256(url.encode()).hexdigest(),
              json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
         if c.payment_id is not None:
-            db.execute("INSERT INTO referral_redemption_links(payment_id,request_id) VALUES(?,?)",
-                       (c.payment_id,c.request_id))
+            if c.previous_request_id is None:
+                db.execute("INSERT INTO referral_redemption_links(payment_id,request_id) VALUES(?,?)",
+                           (c.payment_id,c.request_id))
+            else:
+                cur=db.execute("UPDATE referral_redemption_links SET request_id=? WHERE payment_id=? AND request_id=?",
+                               (c.request_id,c.payment_id,c.previous_request_id))
+                if cur.rowcount!=1:
+                    raise ValueError("Previous link changed")
         return c.request_id
 
 
