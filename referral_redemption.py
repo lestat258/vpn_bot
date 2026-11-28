@@ -81,8 +81,7 @@ def award_request_id(payment_id):
     return sha256(("referral-award:"+payment_id).encode()).hexdigest()[:32]
 
 
-def eligible_keys(db,owner,now):
-    from auto_renewal import pending as any_pending
+def active_keys(db,owner,now):
     from datetime import datetime
     rows=db.execute("""SELECT s.id,s.end_date FROM subscriptions s
         JOIN users u ON u.telegram_id=s.telegram_id
@@ -97,9 +96,53 @@ def eligible_keys(db,owner,now):
                 active.append((sid,end))
         except (TypeError,ValueError,OverflowError):
             return []
+    return active
+
+
+def primary_key(db,owner):
+    if not table_exists(db,"referral_primary_keys"):
+        return None
+    row=db.execute("SELECT subscription_id FROM referral_primary_keys WHERE owner=?",(owner,)).fetchone()
+    return row[0] if row else None
+
+
+def eligible_keys(db,owner,now):
+    from auto_renewal import pending as any_pending
+    active=active_keys(db,owner,now)
+    selected=primary_key(db,owner)
+    # A saved preference is never silently redirected to another key.
+    if selected is not None:
+        active=[row for row in active if row[0]==selected]
     if len(active)!=1 or any_pending(db,active[0][0]):
         return []
     return active
+
+
+def select_primary(path,owner,sid,now):
+    if type(owner) is not int or owner<=0 or type(sid) is not int or sid<=0:
+        raise ValueError("Invalid key choice")
+    from auto_renewal import pending as any_pending
+    with transaction(path) as db:
+        if sid not in {row[0] for row in active_keys(db,owner,now)} or any_pending(db,sid):
+            raise ValueError("Key no longer available")
+        if table_exists(db,"referral_redemptions") and db.execute(
+            "SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')",(owner,)).fetchone():
+            raise ValueError("Bonus operation awaits reconciliation")
+        db.execute("""CREATE TABLE IF NOT EXISTS referral_primary_keys(
+            owner INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""INSERT INTO referral_primary_keys(owner,subscription_id) VALUES(?,?)
+            ON CONFLICT(owner) DO UPDATE SET subscription_id=excluded.subscription_id,
+            updated_at=CURRENT_TIMESTAMP""",(owner,sid))
+
+
+def key_choices(path,owner,now):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        # Minimal legacy schemas may lack managed subscription fields.
+        if not {"managed_by_vpn4us","server_id","end_date","is_active"}<={r[1] for r in db.execute("PRAGMA table_info(subscriptions)")}:
+            return [],None
+        return active_keys(db,owner,now),primary_key(db,owner)
 
 
 def validate(c):
