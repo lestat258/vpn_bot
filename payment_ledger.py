@@ -36,6 +36,9 @@ class PaymentLedger:
             ).fetchone()
             if pay is None:
                 return 'missing'
+            from payment_origin import historical
+            if historical(db,payment_id):
+                return 'legacy'
             if pay['amount_rub'] is None or pay['amount_rub'] <= 0:
                 return 'held'  # Free trials do not pass through YooKassa.
             existing = db.execute('''
