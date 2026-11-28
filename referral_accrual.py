@@ -165,7 +165,10 @@ def snapshot(path,recipient):
                 FROM referral_purchase_awards a LEFT JOIN payments p ON p.payment_id=a.payment_id
                 LEFT JOIN payment_processing j ON j.payment_id=a.payment_id
                 WHERE a.recipient_id=? ORDER BY a.created_at DESC,a.payment_id DESC LIMIT 10""",(recipient,)).fetchall()
+        from referral_redemption import spent
+        available_centidays=total-spent(db,recipient)
         return dict(invited=invited,paid=count,current=current,next=next_level,levels=rows,
+                    available_centidays=available_centidays,
                     centidays=total,month_centidays=month,history=history,enabled=enabled(db))
 
 
