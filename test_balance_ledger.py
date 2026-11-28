@@ -184,3 +184,84 @@ class BalanceTests(unittest.TestCase):
         record_deposit_change(self.path,"new",self.meta,refund="10.50")
         self.assertEqual(claim_alerts(self.path),(99,[(2,"refund")]))
         self.assertEqual(claim_alerts(self.path),(99,[]))
+
+    def prepare_refund_review(self,amount="2.00"):
+        self.credit()
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO settings VALUES('admin_id','99')")
+        record_deposit_change(self.path,"new",self.meta,refund=amount)
+
+    def settle_refund(self,amount="2.00",actor=99,verified=True):
+        from balance_ledger import settle_deposit_refund
+        return settle_deposit_refund(self.path,"new",amount,actor,
+            "Independent provider refund and prior balance operations confirmed",verified=verified)
+
+    def test_fiscal_cancellation_alone_does_not_release_balance(self):
+        self.prepare_refund_review("10.50")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("UPDATE payment_processing SET refund_state='full_done',tax_state='canceled'")
+        with self.assertRaises(ValueError):
+            admin_adjust(self.path,"w",42,99,"1",withdraw=True)
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(10.5,)])
+
+    def test_explicit_refund_settlement_debits_once_without_fiscal_change(self):
+        from deposit_refund_review import pending
+        self.prepare_refund_review()
+        self.assertEqual(len(pending(self.path)),1)
+        self.assertEqual(self.settle_refund(),"settled")
+        self.assertEqual(self.settle_refund(),"already_settled")
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(8.5,)])
+        self.assertEqual(self.read("SELECT delta_kopecks FROM balance_operations ORDER BY rowid"),[(1050,),(-200,)])
+        self.assertEqual(self.read("SELECT refund_state,tax_state FROM payment_processing"),[("partial_review","skipped")])
+        self.assertEqual(pending(self.path),[])
+        self.assertEqual(admin_adjust(self.path,"w",42,99,"1",withdraw=True),(750,True))
+
+    def test_increased_refund_reholds_and_debits_difference_only(self):
+        self.prepare_refund_review()
+        self.settle_refund()
+        record_deposit_change(self.path,"new",self.meta,refund="10.50")
+        with self.assertRaises(ValueError):
+            admin_adjust(self.path,"w",42,99,"1",withdraw=True)
+        with self.assertRaises(ValueError):
+            self.settle_refund()
+        self.assertEqual(self.settle_refund("10.50"),"settled")
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(0,)])
+        self.assertEqual(self.read("SELECT delta_kopecks FROM balance_operations ORDER BY rowid"),[(1050,),(-200,),(-850,)])
+        self.assertEqual(self.settle_refund("10.50"),"already_settled")
+
+    def test_refund_insufficient_balance_remains_held(self):
+        self.credit()
+        admin_adjust(self.path,"w",42,99,"10",withdraw=True)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO settings VALUES('admin_id','99')")
+        record_deposit_change(self.path,"new",self.meta,refund="2.00")
+        with self.assertRaises(ValueError):
+            self.settle_refund()
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(0.5,)])
+        self.assertEqual(self.read("SELECT count(*) FROM balance_operations"),[(2,)])
+        from deposit_refund_review import pending
+        self.assertEqual(len(pending(self.path)),1)
+
+    def test_refund_settlement_requires_correct_operator_and_evidence(self):
+        self.prepare_refund_review()
+        for actor,verified in ((98,True),(99,False)):
+            with self.assertRaises(ValueError):
+                self.settle_refund(actor=actor,verified=verified)
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(10.5,)])
+
+    def test_refund_before_credit_cannot_debit_unrelated_money(self):
+        admin_adjust(self.path,"gift",42,99,"20")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO settings VALUES('admin_id','99')")
+        record_deposit_change(self.path,"new",self.meta,refund="2.00")
+        with self.assertRaises(ValueError):
+            self.settle_refund()
+        self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(20,)])
+
+    def test_inconsistent_settlement_journal_blocks_spending(self):
+        self.prepare_refund_review()
+        self.settle_refund()
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM balance_operations WHERE kind='deposit_refund_adjust'")
+        with self.assertRaises(ValueError):
+            admin_adjust(self.path,"w",42,99,"1",withdraw=True)
