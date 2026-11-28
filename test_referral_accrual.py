@@ -298,6 +298,7 @@ class ReferralAccrualTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         from referral_notifications import drain
         self.finish()
+        self.confirm_extension("first")
         sender=AsyncMock()
         asyncio.run(drain(self.path,sender=sender))
         asyncio.run(drain(self.path,sender=sender))
