@@ -4,6 +4,7 @@ import logging
 import sqlite3
 from contextlib import closing, contextmanager
 from decimal import Decimal
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 
@@ -37,33 +38,38 @@ def transaction(path):
 
 def claim(path):
     with transaction(path) as db:
-        if not enabled(db) or not table_exists(db,"referral_notification_outbox"):
+        if not enabled(db) or not all(table_exists(db,t) for t in (
+            "referral_notification_outbox","referral_redemption_links","referral_redemptions")):
             return None
         # One row at a time, with a durable claim before any Telegram call.
         units_expr=credited_units(db)
         row=db.execute(f"""SELECT n.payment_id,n.promoted,a.recipient_id,a.level_name,
-            a.rate_percent,{units_expr},a.action FROM referral_notification_outbox n
-            LEFT JOIN referral_purchase_awards a USING(payment_id)
+            a.rate_percent,{units_expr},a.action,r.target_ms FROM referral_notification_outbox n
+            JOIN referral_purchase_awards a USING(payment_id)
+            JOIN referral_redemption_links l USING(payment_id)
+            JOIN referral_redemptions r ON r.request_id=l.request_id AND r.owner=a.recipient_id
+                 AND r.centidays={units_expr} AND r.state='done'
             WHERE n.state='queued' ORDER BY n.created_at,n.payment_id LIMIT 1""").fetchone()
         if not row:
             return None
-        pid,promoted,recipient,name,rate,units,action=row
+        pid,promoted,recipient,name,rate,units,action,target_ms=row
         valid=db.execute("SELECT 1 "+VALID+" AND a.payment_id=?",(recipient,pid)).fetchone()
         available=db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",
                              (recipient,)).fetchone()
         state="attempting" if valid and available else "skipped"
         db.execute("""UPDATE referral_notification_outbox SET state=?,updated_at=CURRENT_TIMESTAMP
                       WHERE payment_id=? AND state='queued'""",(state,pid))
-        return (pid,recipient,message(name,rate,units,action,promoted)) if state=="attempting" else (pid,None,None)
+        return (pid,recipient,message(name,rate,units,action,promoted,target_ms)) if state=="attempting" else (pid,None,None)
 
 
-def message(name,rate,units,action,promoted):
+def message(name,rate,units,action,promoted,target_ms):
     days=format(Decimal(units)/100,".2f").rstrip("0").rstrip(".").replace(".",",")
     text=f"🎁 <b>+{days} бонусных дн.</b>\n\n"
     text+="Ваш друг продлил подписку." if action=="renew" else "Ваш друг оплатил подписку."
     if promoted:
         text+=f"\n\n🏆 <b>Новый уровень: {escape(name)}!</b>\nВознаграждение за покупки друзей: {rate}%."
-    return text+"\n\nБонусы доступны в разделе «Реферальная программа»."
+    expiry=datetime.fromtimestamp(target_ms/1000,timezone.utc).strftime("%d.%m.%Y")
+    return text+f"\n\nСрок действия вашего VPN-ключа увеличен на {days} дн.\n📅 Действует до: {expiry} (UTC)."
 
 
 def finish(path,pid,state):

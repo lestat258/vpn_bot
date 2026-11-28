@@ -46,6 +46,21 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertEqual(self.ledger.claim(pid),"claimed")
         self.ledger.complete(pid,sid,duration_days=duration,action=action)
 
+    def confirm_extension(self,pid):
+        # Isolated notification fixture; remote extension is covered by redemption tests.
+        from referral_redemption import ensure_schema, ensure_link_schema, award_request_id
+        with closing(sqlite3.connect(self.path)) as db,db:
+            ensure_schema(db)
+            ensure_link_schema(db)
+            owner,units=db.execute("SELECT recipient_id,credited_centidays FROM referral_purchase_awards WHERE payment_id=?",(pid,)).fetchone()
+            rid=award_request_id(pid)
+            db.execute("""INSERT INTO referral_redemptions(request_id,owner,subscription_id,original_end,
+                original_ms,target_ms,days,centidays,server_id,email,client_uid,client_subid,server_hash,
+                inbounds,total_gb,original_enabled,state)
+                VALUES(?,?,99,'2030-01-01T00:00:00+00:00',1893456000000,?, ?,?,1,'example','uid','sid','hash','[5]',0,1,'done')""",
+                (rid,owner,1893456000000+units//100*86400000,units//100,units))
+            db.execute("INSERT INTO referral_redemption_links VALUES(?,?)",(pid,rid))
+
     def awards(self):
         return self.sql("SELECT recipient_id,qualifying_count,rate_percent,centidays FROM referral_purchase_awards ORDER BY payment_id")
 
@@ -89,6 +104,8 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertEqual(days(3700),"37")
         self.assertEqual(self.sql("SELECT centidays,credited_centidays FROM referral_purchase_awards"),[(3650,3700)])
         from referral_notifications import claim
+        self.assertIsNone(claim(self.path))
+        self.confirm_extension("first")
         self.assertIn("+37 бонусных",claim(self.path)[2])
         self.assertEqual(days(1),"0,01")
         self.assertEqual(days(0),"0")
@@ -200,8 +217,12 @@ class ReferralAccrualTests(unittest.TestCase):
         from referral_notifications import claim, finish
         self.finish()
         self.finish("second",41,90,"renew")
+        self.assertIsNone(claim(self.path))
+        self.confirm_extension("first")
+        self.confirm_extension("second")
         pid,recipient,text=claim(self.path)
         self.assertEqual((pid,recipient),("first",3))
+        self.assertIn("Действует до:",text)
         self.assertIn("+3 бонусных",text)
         self.assertIn("Новый уровень: Новичок",text)
         finish(self.path,pid,"sent")
@@ -232,6 +253,8 @@ class ReferralAccrualTests(unittest.TestCase):
         from referral_notifications import claim
         self.finish()
         self.finish("second",41)
+        self.confirm_extension("first")
+        self.confirm_extension("second")
         self.sql("UPDATE payment_processing SET refund_state='full_review' WHERE payment_id='first'")
         self.assertEqual(claim(self.path),("first",None,None))
         self.sql("UPDATE users SET is_blocked=1 WHERE telegram_id=3")
@@ -244,11 +267,13 @@ class ReferralAccrualTests(unittest.TestCase):
         with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"0"}):
             self.assertIsNone(claim(self.path))
         self.assertEqual(self.sql("SELECT state FROM referral_notification_outbox"),[("queued",)])
+        self.confirm_extension("first")
         self.assertEqual(claim(self.path)[1],3)
 
     def test_notification_concurrent_claim_and_interrupted_no_replay(self):
         from referral_notifications import claim
         self.finish()
+        self.confirm_extension("first")
         with ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(lambda _:claim(self.path),range(2)))
         self.assertEqual(sum(x is not None for x in results),1)
@@ -260,6 +285,7 @@ class ReferralAccrualTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         from referral_notifications import drain
         self.finish()
+        self.confirm_extension("first")
         sender=AsyncMock(side_effect=TimeoutError)
         asyncio.run(drain(self.path,sender=sender))
         asyncio.run(drain(self.path,sender=sender))
@@ -272,6 +298,7 @@ class ReferralAccrualTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         from referral_notifications import drain
         self.finish()
+        self.confirm_extension("first")
         sender=AsyncMock()
         asyncio.run(drain(self.path,sender=sender))
         asyncio.run(drain(self.path,sender=sender))
@@ -281,7 +308,7 @@ class ReferralAccrualTests(unittest.TestCase):
 
     def test_notification_escapes_custom_level_name(self):
         from referral_notifications import message
-        text=message("<b>Тест</b>",15,45,"new_key",True)
+        text=message("<b>Тест</b>",15,45,"new_key",True,1893456000000)
         self.assertIn("&lt;b&gt;Тест&lt;/b&gt;",text)
         self.assertIn("+0,45",text)
 

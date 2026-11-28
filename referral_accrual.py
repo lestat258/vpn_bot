@@ -179,10 +179,12 @@ def snapshot(path,recipient):
                 FROM referral_purchase_awards a LEFT JOIN payments p ON p.payment_id=a.payment_id
                 LEFT JOIN payment_processing j ON j.payment_id=a.payment_id
                 WHERE a.recipient_id=? ORDER BY a.created_at DESC,a.payment_id DESC LIMIT 10""",(recipient,)).fetchall()
-        from referral_redemption import spent
+        from referral_redemption import spent, enabled as application_enabled
         available_centidays=total-spent(db,recipient)
+        applied=db.execute("SELECT COALESCE(SUM(centidays),0) FROM referral_redemptions WHERE owner=? AND state='done'",(recipient,)).fetchone()[0] if table_exists(db,"referral_redemptions") else 0
         return dict(invited=invited,paid=count,current=current,next=next_level,levels=rows,
-                    available_centidays=available_centidays,
+                    available_centidays=available_centidays,applied_centidays=applied,
+                    application_enabled=application_enabled(db),
                     centidays=total,month_centidays=month,history=history,enabled=enabled(db))
 
 

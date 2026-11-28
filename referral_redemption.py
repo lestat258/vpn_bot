@@ -21,6 +21,7 @@ class Redemption:
     subscription_id: int
     original_end: str
     days: int
+    payment_id: str | None = None
 
 
 def enabled(db):
@@ -71,6 +72,36 @@ def ensure_schema(db):
         ON referral_redemptions(owner,state)""")
 
 
+def ensure_link_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS referral_redemption_links(
+        payment_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE)""")
+
+
+def award_request_id(payment_id):
+    return sha256(("referral-award:"+payment_id).encode()).hexdigest()[:32]
+
+
+def eligible_keys(db,owner,now):
+    from auto_renewal import pending as any_pending
+    from datetime import datetime
+    rows=db.execute("""SELECT s.id,s.end_date FROM subscriptions s
+        JOIN users u ON u.telegram_id=s.telegram_id
+        JOIN servers v ON v.id=s.server_id
+        WHERE s.telegram_id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
+          AND u.is_blocked=0 AND v.is_active=1 ORDER BY s.id""",(owner,)).fetchall()
+    # Do not select a different key simply because one is under review.
+    active=[]
+    for sid,end in rows:
+        try:
+            if int(datetime.fromisoformat(end).timestamp()*1000)>now:
+                active.append((sid,end))
+        except (TypeError,ValueError,OverflowError):
+            return []
+    if len(active)!=1 or any_pending(db,active[0][0]):
+        return []
+    return active
+
+
 def validate(c):
     if (not isinstance(c,Redemption) or not isinstance(c.request_id,str)
         or not re.fullmatch(r"[0-9a-f]{32}",c.request_id)
@@ -79,9 +110,11 @@ def validate(c):
         or type(c.days) is not int or not 1<=c.days<=3660
         or not isinstance(c.original_end,str)):
         raise ValueError("Invalid redemption")
+    if c.payment_id is not None and (not isinstance(c.payment_id,str) or not c.payment_id or c.request_id!=award_request_id(c.payment_id)):
+        raise ValueError("Invalid linked award")
 
 
-def reserve(path,c,*,target_ms,server_id,uid,subid,email,url,token,inbounds,before):
+def reserve(path,c,*,now=None,target_ms,server_id,uid,subid,email,url,token,inbounds,before):
     from auto_renewal import pending as any_pending, open_payment
     validate(c)
     with transaction(path) as db:
@@ -98,6 +131,17 @@ def reserve(path,c,*,target_ms,server_id,uid,subid,email,url,token,inbounds,befo
               AND u.is_blocked=0 AND v.is_active=1""",(c.subscription_id,)).fetchone()
         if row!=(c.owner,c.original_end,server_id,uid,subid,email,url,token):
             raise ValueError("Redemption facts changed")
+        if c.payment_id is not None:
+            ensure_link_schema(db)
+            if now is None or eligible_keys(db,c.owner,now)!=[(c.subscription_id,c.original_end)]:
+                raise ValueError("No unique active bonus key")
+            if db.execute("SELECT 1 FROM referral_redemption_links WHERE payment_id=?",(c.payment_id,)).fetchone():
+                raise ValueError("Award already linked")
+            award=db.execute(f"SELECT {credited_units(db)} "+VALID+" AND a.payment_id=?",(c.owner,c.payment_id)).fetchone()
+            if not award or award[0]!=c.days*100 or not before["enable"] or before["expiryTime"]<=now:
+                raise ValueError("Award or active remote key changed")
+            if db.execute("SELECT 1 FROM referral_redemptions WHERE owner=? AND state IN ('reserved','needs_review')",(c.owner,)).fetchone():
+                raise ValueError("Owner has unresolved bonus extension")
         actual=tuple(r[0] for r in db.execute("""SELECT inbound_id FROM subscription_inbound_memberships
             WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(c.subscription_id,server_id)))
         if actual!=inbounds or available(db,c.owner)<c.days*100:
@@ -108,6 +152,9 @@ def reserve(path,c,*,target_ms,server_id,uid,subid,email,url,token,inbounds,befo
             (c.request_id,c.owner,c.subscription_id,c.original_end,before["expiryTime"],target_ms,
              c.days,c.days*100,server_id,email,uid,subid,sha256(url.encode()).hexdigest(),
              json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
+        if c.payment_id is not None:
+            db.execute("INSERT INTO referral_redemption_links(payment_id,request_id) VALUES(?,?)",
+                       (c.payment_id,c.request_id))
         return c.request_id
 
 

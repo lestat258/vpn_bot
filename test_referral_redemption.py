@@ -140,3 +140,83 @@ class RedemptionTests(unittest.TestCase):
             self.assertEqual(sorted(pool.map(attempt,range(2))),[False,True])
         self.assertEqual(len(self.panel.writes),1)
         self.assertEqual(self.balance(),200)
+
+    def auto_cycle(self):
+        import asyncio
+        from referral_application import cycle
+        asyncio.run(cycle(self.path,self.factory,clock=lambda:NOW))
+
+    def enqueue_notification(self):
+        from referral_notifications import enqueue
+        with closing(sqlite3.connect(self.path)) as db,db:
+            enqueue(db,"earn",True)
+
+    def test_auto_applies_full_rounded_award_and_notifies_inviter_once(self):
+        from referral_notifications import claim,finish
+        self.enqueue_notification()
+        self.assertIsNone(claim(self.path))
+        self.auto_cycle()
+        self.auto_cycle()
+        self.assertEqual(self.balance(),0)
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.panel.writes[0][1]["addDays"],4)
+        self.assertEqual(self.sql("SELECT owner,state,days FROM referral_redemptions"),[(42,"done",4)])
+        pid,recipient,text=claim(self.path)
+        self.assertEqual((pid,recipient),("earn",42))
+        self.assertIn("+4 бонусных",text)
+        self.assertIn("Новый уровень: Новичок",text)
+        self.assertIn("Действует до:",text)
+        finish(self.path,pid,"sent")
+        self.assertIsNone(claim(self.path))
+
+    def test_auto_no_eligible_key_holds_award(self):
+        self.sql("UPDATE subscriptions SET is_active=0")
+        self.enqueue_notification()
+        self.auto_cycle()
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+        from referral_notifications import claim
+        self.assertIsNone(claim(self.path))
+
+    def test_auto_multiple_keys_holds_award(self):
+        self.sql("INSERT INTO subscriptions SELECT 9,telegram_id,server_id,tariff_id,end_date,xui_email,xui_client_uid,xui_subid,is_active,managed_by_vpn4us FROM subscriptions")
+        self.auto_cycle()
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+
+    def test_auto_expired_key_not_reactivated(self):
+        self.sql("UPDATE subscriptions SET end_date=?",datetime.fromtimestamp(NOW/1000,timezone.utc).isoformat())
+        self.auto_cycle()
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+
+    def test_auto_uncertain_remote_outcome_no_success_message_or_retry(self):
+        from referral_notifications import claim
+        self.enqueue_notification()
+        self.panel.fail=True
+        self.auto_cycle()
+        self.auto_cycle()
+        self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.sql("SELECT state FROM referral_redemptions"),[("needs_review",)])
+        self.assertIsNone(claim(self.path))
+
+    def test_auto_refund_before_reservation_blocks_post(self):
+        from referral_application import candidates
+        item=candidates(self.path,NOW)[0]
+        self.sql("UPDATE payment_processing SET refund_state='full_review'")
+        with self.assertRaises(ValueError):
+            self.run_one(item)
+        self.assertEqual(self.panel.writes,[])
+
+    def test_auto_second_key_after_selection_blocks_post(self):
+        from referral_application import candidates
+        item=candidates(self.path,NOW)[0]
+        self.sql("INSERT INTO subscriptions SELECT 9,telegram_id,server_id,tariff_id,end_date,xui_email,xui_client_uid,xui_subid,is_active,managed_by_vpn4us FROM subscriptions")
+        with self.assertRaises(ValueError):
+            self.run_one(item)
+        self.assertEqual(self.panel.writes,[])
+
+    def test_auto_disabled_gate_does_not_touch_panel(self):
+        with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_REDEEM":"0"}):
+            self.auto_cycle()
+        self.factory.assert_not_called()
