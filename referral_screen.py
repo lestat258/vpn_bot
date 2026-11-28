@@ -2,6 +2,7 @@
 from decimal import Decimal
 from html import escape
 import sqlite3
+import time
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from referral_accrual import snapshot
 
@@ -50,7 +51,35 @@ def screen(path,user_id,username,page):
             text+="\n\nАвтоматическое продление пока не активировано."
         else:
             text+="\n\nДни добавляются автоматически к действующему ключу."
-        return text,keyboard(back)
+        from referral_redemption import key_choices
+        try:
+            choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+        except (sqlite3.Error,ValueError,TypeError):
+            return text+"\n\nВыбор ключа временно недоступен.",keyboard(back)
+        if selected is not None:
+            text+=f"\n\nОсновной ключ: №{selected}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
+        elif len(choices)==1:
+            text+=f"\n\nБонусы будут добавляться к ключу №{choices[0][0]}."
+        elif len(choices)>1:
+            text+="\n\nВыберите основной ключ для бонусов."
+        else:
+            text+="\n\nНет действующего ключа. Бонусы сохраняются."
+        buttons=[("🔑 Выбрать основной ключ","referral_primary")] if choices and (len(choices)>1 or selected is not None) else []
+        return text,keyboard(*buttons,back)
+    if page=="primary":
+        from referral_redemption import key_choices
+        try:
+            choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+        except (sqlite3.Error,ValueError,TypeError):
+            return "⚠️ Выбор ключа временно недоступен.",keyboard(("🔙 Назад","referral_spend"))
+        lines=["🔑 <b>Основной ключ для бонусов</b>","Выберите, какой ключ будет автоматически продлеваться."]
+        buttons=[]
+        for sid,end in choices:
+            mark="✅ " if sid==selected else ""
+            buttons.append((f"{mark}Ключ №{sid} · до {end[:10]}",f"referral_primary_set:{sid}"))
+        if not choices:
+            lines.append("Нет действующих ключей.")
+        return "\n\n".join(lines),keyboard(*buttons,("🔙 Назад","referral_spend"))
     lines=["🎁 <b>Реферальная программа</b>","",
            f"🏅 Ваш уровень: <b>{escape(name)}</b>",
            f"Вознаграждение: <b>{rate}%</b>","",

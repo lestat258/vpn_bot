@@ -211,13 +211,33 @@ async def invite_friend(message: types.Message):
                          reply_markup=kb,parse_mode="HTML",disable_web_page_preview=True)
 
 
-@router.callback_query(F.data.in_({"referral_main","referral_levels","referral_history","referral_spend"}))
+@router.callback_query(F.data.in_({"referral_main","referral_levels","referral_history","referral_spend","referral_primary"}))
 async def referral_section(callback: types.CallbackQuery):
     from referral_screen import screen
     username=(await callback.bot.get_me()).username
     text,kb=screen(DB_PATH,callback.from_user.id,username,callback.data.removeprefix("referral_"))
     await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML",disable_web_page_preview=True)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("referral_primary_set:"))
+async def referral_primary_set(callback: types.CallbackQuery):
+    import time
+    import asyncio
+    from referral_redemption import select_primary
+    from referral_screen import screen
+    try:
+        sid=int(callback.data.split(":",1)[1])
+        await asyncio.to_thread(select_primary,DB_PATH,callback.from_user.id,sid,time.time_ns()//1000000)
+    except (sqlite3.Error,ValueError,TypeError):
+        await callback.answer("Ключ недоступен или требуется сверка. Обновите выбор.",show_alert=True)
+        page="primary"
+    else:
+        await callback.answer("Основной ключ сохранён")
+        page="spend"
+    username=(await callback.bot.get_me()).username
+    text,kb=screen(DB_PATH,callback.from_user.id,username,page)
+    await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML",disable_web_page_preview=True)
 
 
 @router.message(Command("admin"))

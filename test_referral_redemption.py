@@ -220,3 +220,70 @@ class RedemptionTests(unittest.TestCase):
         with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_REDEEM":"0"}):
             self.auto_cycle()
         self.factory.assert_not_called()
+
+    def add_second_key(self):
+        self.sql("INSERT INTO subscriptions SELECT 9,telegram_id,server_id,tariff_id,end_date,xui_email,xui_client_uid,xui_subid,is_active,managed_by_vpn4us FROM subscriptions")
+
+    def test_primary_selection_enables_automatic_application_with_multiple_keys(self):
+        from referral_redemption import select_primary, key_choices
+        self.add_second_key()
+        select_primary(self.path,42,1,NOW)
+        self.assertEqual(key_choices(self.path,42,NOW),([(1,self.end),(9,self.end)],1))
+        self.auto_cycle()
+        self.assertEqual(self.sql("SELECT subscription_id,state FROM referral_redemptions"),[(1,"done")])
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_primary_selection_rejects_foreign_or_missing_key(self):
+        from referral_redemption import select_primary, key_choices
+        for owner,sid in [(43,1),(42,999)]:
+            with self.assertRaises(ValueError):
+                select_primary(self.path,owner,sid,NOW)
+        self.assertEqual(key_choices(self.path,42,NOW)[1],None)
+
+    def test_expired_saved_primary_never_silently_switches(self):
+        from referral_redemption import select_primary
+        self.add_second_key()
+        select_primary(self.path,42,9,NOW)
+        self.sql("UPDATE subscriptions SET is_active=0 WHERE id=9")
+        self.auto_cycle()
+        self.factory.assert_not_called()
+        self.assertEqual(self.balance(),400)
+        select_primary(self.path,42,1,NOW)
+        self.auto_cycle()
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_primary_changed_after_candidate_rejects_old_target(self):
+        from referral_redemption import select_primary
+        from referral_application import candidates
+        self.add_second_key()
+        select_primary(self.path,42,1,NOW)
+        item=candidates(self.path,NOW)[0]
+        select_primary(self.path,42,9,NOW)
+        with self.assertRaises(ValueError):
+            self.run_one(item)
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(self.balance(),400)
+
+    def test_unresolved_extension_blocks_primary_change(self):
+        from referral_redemption import select_primary
+        self.add_second_key()
+        select_primary(self.path,42,1,NOW)
+        self.panel.fail=True
+        self.auto_cycle()
+        with self.assertRaises(ValueError):
+            select_primary(self.path,42,9,NOW)
+        self.assertEqual(self.sql("SELECT subscription_id FROM referral_primary_keys"),[(1,)])
+
+    def test_primary_ui_shows_owned_keys_and_saved_selection(self):
+        from referral_redemption import select_primary
+        from referral_screen import screen
+        self.add_second_key()
+        select_primary(self.path,42,1,NOW)
+        with patch("referral_screen.time.time_ns",return_value=NOW*1000000):
+            text,kb=screen(self.path,42,"example_bot","spend")
+            self.assertIn("Основной ключ: №1",text)
+            self.assertEqual(kb.inline_keyboard[0][0].callback_data,"referral_primary")
+            text,kb=screen(self.path,42,"example_bot","primary")
+            self.assertEqual([r[0].callback_data for r in kb.inline_keyboard],
+                             ["referral_primary_set:1","referral_primary_set:9","referral_spend"])
+            self.assertTrue(kb.inline_keyboard[0][0].text.startswith("✅"))
