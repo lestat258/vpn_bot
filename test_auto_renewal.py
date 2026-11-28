@@ -276,6 +276,7 @@ class AutoRenewalTests(unittest.TestCase):
 
     def enable_referral_cash_proof(self):
         self.sql("INSERT INTO settings VALUES('referral_accrual_enabled','true')")
+        self.sql("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")
         self.sql("ALTER TABLE payments ADD COLUMN amount_rub REAL")
         self.sql("ALTER TABLE payment_processing ADD COLUMN payment_state TEXT")
         self.sql("ALTER TABLE payment_processing ADD COLUMN is_legacy INTEGER DEFAULT 0")
@@ -363,3 +364,71 @@ class AutoRenewalTests(unittest.TestCase):
         with patch.dict(os.environ,{"VPN4US_SAFE_REFERRAL_ACCRUAL":"0"}):
             self.run_one()
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='auto_renewal_cash_sources'"),[])
+
+    def referral_ready(self):
+        self.enable_referral_cash_proof()
+        self.sql("UPDATE users SET referrer_id=43 WHERE telegram_id=42")
+        self.sql("INSERT INTO settings VALUES('admin_id','99')")
+        self.deposit("cash",20000)
+
+    def test_paid_auto_renewal_award_rounds_and_no_fake_payment(self):
+        from referral_accrual import snapshot
+        self.referral_ready()
+        self.run_one()
+        rows=self.sql("SELECT payer_id,recipient_id,duration_days,centidays,credited_centidays,auto_operation_id FROM referral_purchase_awards")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][:5],(42,43,3,30,100))
+        rid=rows[0][5]
+        self.assertEqual(self.sql("SELECT payment_id FROM payments"),[("cash",)])
+        self.assertEqual(self.sql("SELECT payment_id FROM referral_notification_outbox"),[(rid,)])
+        self.assertEqual(snapshot(self.path,43)["centidays"],100)
+        self.assertEqual(snapshot(self.path,43)["paid"],1)
+        with self.assertRaises(ValueError):
+            self.run_one()
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM referral_purchase_awards"),[(1,)])
+
+    def test_paid_auto_renewal_source_refund_invalidates_award(self):
+        from referral_accrual import snapshot
+        self.referral_ready()
+        self.run_one()
+        self.sql("UPDATE balance_deposit_orders SET refunded_kopecks=100 WHERE payment_id='cash'")
+        self.sql("UPDATE payment_processing SET refund_state='partial_review' WHERE payment_id='cash'")
+        result=snapshot(self.path,43)
+        self.assertEqual(result["centidays"],0)
+        self.assertEqual(result["paid"],0)
+        self.assertEqual(result["history"][0][-1],0)
+
+    def test_paid_auto_renewal_ambiguous_then_confirmed_awards_once(self):
+        from auto_renewal_review import pending_ids,resolve
+        self.referral_ready()
+        self.panel.fail=True
+        with self.assertRaises(ValueError):
+            self.run_one()
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+        self.panel.fail=False
+        rid=pending_ids(self.path)[0]
+        resolve(self.path,rid,"confirmed",99,"Independent finality evidence confirms exact expiry",self.factory,verified_finality=True)
+        self.assertEqual(self.sql("SELECT recipient_id,credited_centidays FROM referral_purchase_awards"),[(43,100)])
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_paid_auto_renewal_no_proven_cash_no_award(self):
+        self.enable_referral_cash_proof()
+        self.sql("UPDATE users SET referrer_id=43 WHERE telegram_id=42")
+        self.run_one()
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+
+    def test_paid_auto_renewal_refunded_reservation_no_award(self):
+        from auto_renewal_review import pending_ids,resolve
+        self.referral_ready()
+        request=self.panel._request
+        def fail(method,*args,**kwargs):
+            if method=="POST":
+                return None
+            return request(method,*args,**kwargs)
+        with patch.object(self.panel,"_request",side_effect=fail):
+            with self.assertRaises(ValueError):
+                self.run_one()
+        rid=pending_ids(self.path)[0]
+        resolve(self.path,rid,"refunded",99,"Independent finality confirms request was never applied",self.factory,verified_finality=True)
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+        self.assertEqual(self.balance(),400)
