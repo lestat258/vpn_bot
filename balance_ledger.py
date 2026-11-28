@@ -216,7 +216,8 @@ def credit_verified(path,payment_id,metadata):
         # prepayment policy are eligible. A duplicate event never requeues history.
         tax=dict(db.execute("SELECT key,value FROM settings WHERE key IN ('tax_enabled','tax_deposit_policy')"))
         tax_state="skipped"
-        if tax.get("tax_enabled")=="true":
+        from payment_mode import mode
+        if mode()=="live" and tax.get("tax_enabled")=="true":
             tax_state="queued" if tax.get("tax_deposit_policy")=="npd_prepayment" else "needs_review"
         db.execute("""INSERT INTO payment_processing(payment_id,payment_state,vpn_state,tax_state)
             VALUES(?,'verified','done',?)""",(payment_id,tax_state))
