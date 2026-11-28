@@ -108,3 +108,40 @@ def confirmed_cash(db,operation_id,owner,cost):
             and sum(row[2] for row in sources)==cost
             and all(type(used) is int and 0<used<=total and verified_deposit(db,owner,pid,total)
                     for pid,total,used in sources))
+
+
+def valid_award_sql():
+    """Correlated predicate for award alias a. Revalidate all source deposits.
+
+    Match the same evidence as confirmed_cash without a connection-specific
+    SQLite UDF: readers in the bot, webhook and admin use independent connections.
+    """
+    return """EXISTS(SELECT 1 FROM auto_renewal_operations ar
+        JOIN balance_operations b ON b.operation_id=ar.operation_id
+        WHERE a.auto_operation_id=ar.operation_id AND a.payment_id=ar.operation_id
+        AND ar.telegram_id=a.payer_id AND ar.subscription_id=a.subscription_id
+        AND ar.duration_days=a.duration_days AND ar.tariff_id>0 AND ar.state='done'
+        AND a.action='renew' AND b.telegram_id=ar.telegram_id
+        AND b.kind='auto_renew_reserve' AND b.delta_kopecks=-ar.amount_kopecks
+        AND b.actor_id IS NULL AND b.payment_id IS NULL
+        AND ar.amount_kopecks>0
+        AND NOT EXISTS(SELECT 1 FROM balance_operations refund
+            WHERE refund.operation_id='auto-refund:'||ar.operation_id)
+        AND ar.amount_kopecks=(SELECT SUM(cs.allocated_kopecks)
+            FROM auto_renewal_cash_sources cs WHERE cs.operation_id=ar.operation_id)
+        AND NOT EXISTS(SELECT 1 FROM auto_renewal_cash_sources cs
+            WHERE cs.operation_id=ar.operation_id AND NOT EXISTS(
+                SELECT 1 FROM balance_deposit_orders d
+                JOIN payments p USING(payment_id)
+                JOIN payment_processing j USING(payment_id)
+                JOIN balance_operations o ON o.operation_id='deposit:'||d.payment_id
+                WHERE d.payment_id=cs.payment_id AND d.telegram_id=ar.telegram_id
+                AND d.amount_kopecks=cs.deposit_kopecks AND d.refunded_kopecks=0
+                AND cs.allocated_kopecks>0 AND cs.allocated_kopecks<=cs.deposit_kopecks
+                AND p.telegram_id=ar.telegram_id AND p.tariff_id=0
+                AND p.amount_rub=cs.deposit_kopecks/100.0 AND p.status='paid'
+                AND j.payment_state='verified' AND j.vpn_state='done'
+                AND j.is_legacy=0 AND j.refund_state='none'
+                AND o.telegram_id=ar.telegram_id AND o.kind='deposit'
+                AND o.delta_kopecks=cs.deposit_kopecks AND o.actor_id IS NULL
+                AND o.payment_id=cs.payment_id)))"""
