@@ -163,7 +163,8 @@ def ensure_trial_schema(db):
 
 
 def trial_used(db,owner):
-    return bool(db.execute("SELECT 1 FROM trial_claims WHERE telegram_id=?",(owner,)).fetchone()
+    return bool((db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_claims'").fetchone()
+        and db.execute("SELECT 1 FROM trial_claims WHERE telegram_id=?",(owner,)).fetchone())
         or db.execute("""SELECT 1 FROM payments WHERE telegram_id=?
             AND tariff_id>0 AND amount_rub=0 AND status='paid' LIMIT 1""",(owner,)).fetchone()
         or db.execute("""SELECT 1 FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
