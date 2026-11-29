@@ -93,3 +93,74 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=42")
         self.assertEqual(renewable_subscriptions(self.path,42),[])
+
+
+class TrialEntitlementTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=str(Path(tmp.name)/"trial.db")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.executescript("""
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
+                CREATE TABLE payments(payment_id TEXT UNIQUE,telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
+                CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,managed_by_vpn4us INTEGER);
+                INSERT INTO users VALUES(42,0),(43,0),(44,0),(45,1),(46,0);
+                INSERT INTO tariffs VALUES(7,'Paid',150,30,0,3,1),(8,'Old trial',0,3,5,2,0);
+                INSERT INTO payments VALUES('old',43,8,0,'paid'),('paid',42,7,150,'paid');
+                INSERT INTO subscriptions VALUES(1,44,8,1);
+            """)
+            from vpn_issue_journal import ensure_trial_schema
+            ensure_trial_schema(db)
+            ensure_trial_schema(db)
+            self.tid=int(db.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()[0])
+            self.assertEqual(db.execute("SELECT price_rub,duration_days,traffic_gb,ip_limit FROM tariffs WHERE id=?",(self.tid,)).fetchone(),(0,3,20,10))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tariffs").fetchone()[0],3)
+
+    def test_concurrent_claims_and_durable_history(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from vpn_issue_journal import reserve_trial,finish_trial
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            states=list(pool.map(lambda _:reserve_trial(self.path,42,self.tid),range(8)))
+        self.assertEqual(states.count("reserved"),1)
+        self.assertEqual(states.count("used"),7)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO subscriptions VALUES(2,42,?,1)",(self.tid,))
+        finish_trial(self.path,42,self.tid,2)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM subscriptions WHERE id=2")
+            self.assertEqual(db.execute("SELECT amount_rub,status FROM payments WHERE payment_id='trial:42'").fetchone(),(0,"paid"))
+        self.assertEqual(reserve_trial(self.path,42,self.tid),"used")
+
+    def test_historical_blocked_and_noncanonical(self):
+        from vpn_issue_journal import reserve_trial
+        self.assertEqual(reserve_trial(self.path,43,self.tid),"used")
+        self.assertEqual(reserve_trial(self.path,44,self.tid),"used")
+        self.assertEqual(reserve_trial(self.path,45,self.tid),"unavailable")
+        self.assertEqual(reserve_trial(self.path,46,8),"unavailable")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("UPDATE tariffs SET ip_limit=99 WHERE id=?",(self.tid,))
+        self.assertEqual(reserve_trial(self.path,46,self.tid),"unavailable")
+
+
+class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
+    setUp=CheckoutTests.setUp
+    async def test_balance_children_and_explicit_switch(self):
+        env=load_functions("handlers/profile.py",{"autorenew_content","set_autorenew_preference","deposit_menu_content"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,escape=escape,expiry_presentation=expiry_presentation,
+                get_user_balance=lambda _:0,types=SimpleNamespace(
+                    InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw)))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0")
+            db.execute("INSERT INTO subscriptions VALUES(4,42,1,2,'2099-01-01',1,1,0)")
+        text,kb=env["autorenew_content"](42)
+        actions=[r[0]["callback_data"] for r in kb["inline_keyboard"]]
+        self.assertEqual(actions,["autorenew_set:1:1","autorenew_set:2:1","balance_auto_renew"])
+        self.assertTrue(env["set_autorenew_preference"](42,1,1))
+        self.assertTrue(env["set_autorenew_preference"](42,1,1))
+        self.assertFalse(env["set_autorenew_preference"](42,3,1))
+        self.assertFalse(env["set_autorenew_preference"](42,4,1))
+        _,kb=env["deposit_menu_content"](42)
+        self.assertEqual(kb["inline_keyboard"][-1][0]["callback_data"],"balance_auto_renew")

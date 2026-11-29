@@ -103,7 +103,7 @@ async def process_tariff(callback: types.CallbackQuery):
     tariff_id, name, price, days, traffic_gb, ip_limit = tariff
 
     # ============ ПРОВЕРКА НА ПРОБНЫЙ ТАРИФ ============
-    if price == 0 and ('Пробный' in name or 'Тестовый' in name):
+    if price == 0:
         if has_used_trial(callback.from_user.id):
             await render_screen(callback.message, 
                 "❌ Вы уже использовали пробный доступ.\n\n"
@@ -271,62 +271,40 @@ async def handle_new_key(callback: types.CallbackQuery):
 
 async def create_free_subscription(callback, tariff_id, name, days, traffic_gb, ip_limit):
     """Создаёт бесплатную пробную подписку"""
-    payment_id = f"free_{callback.from_user.id}_{int(datetime.now().timestamp())}"
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        INSERT INTO payments (payment_id, telegram_id, tariff_id, amount_rub, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-    ''', (payment_id, callback.from_user.id, tariff_id, 0, 'paid', datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
-
-    msg = await callback.message.answer(
-        f"🎁 <b>{name}</b>\n\n"
-        f"💰 Бесплатно\n"
-        f"📅 {days} дней\n"
-        f"📦 Трафик: {traffic_gb or '∞'} ГБ\n"
-        f"📱 IP: {ip_limit or 3}\n\n"
-        "⏳ Создаю пробную подписку...",
-        parse_mode="HTML"
-    )
-
-    result = await vpn_service.create_subscription(
-        telegram_id=callback.from_user.id,
-        tariff_id=tariff_id,
-        days=days,
-        traffic_gb=traffic_gb,
-        ip_limit=ip_limit
-    )
-
-    if result['success']:
-        kb = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="📥 Установить VPN", callback_data="back_to_main")],
-            [types.InlineKeyboardButton(text="🔑 Мои ключи", callback_data="my_keys")]
-        ])
-
-        await msg.edit_text(
-            f"✅ <b>Пробная подписка создана!</b>\n\n"
-            f"📦 Тариф: {name}\n"
-            f"📅 Действует до: {result['end_date'].strftime('%d.%m.%Y')}\n"
-            f"📦 Трафик: {traffic_gb or '∞'} ГБ\n"
-            f"📱 IP: {ip_limit or 3}\n\n"
-            f"🔗 <b>Ссылка для подключения:</b>\n"
-            f"<code>{result['link']}</code>\n\n"
-            f"Нажмите «📥 Установить VPN» для инструкции.",
-            reply_markup=kb,
-            parse_mode="HTML"
-        )
-    else:
-        await msg.edit_text(
-            f"❌ Не удалось создать пробную подписку.\n\n"
-            f"Ошибка: {result.get('error', 'Неизвестная ошибка')}\n"
-            f"Пожалуйста, обратитесь в поддержку: @vpn4us_support",
-            parse_mode="HTML"
-        )
-
-    await callback.answer()
+    from vpn_issue_journal import reserve_trial, finish_trial, TRIAL_NAME, TRIAL_TERMS
+    owner=callback.from_user.id
+    state=await asyncio.to_thread(reserve_trial,DB_PATH,owner,tariff_id)
+    if state!="reserved":
+        await callback.answer("Пробный доступ уже использован или ожидает сверки." if state=="used"
+                              else "Пробный тариф недоступен.",show_alert=True)
+        return
+    try:
+        await callback.answer("Создаём пробный ключ")
+    except Exception:
+        logging.warning("Trial callback acknowledgement failed")
+    try:
+        result=await vpn_service.create_subscription(
+            telegram_id=owner,tariff_id=tariff_id,days=TRIAL_TERMS[1],
+            traffic_gb=TRIAL_TERMS[2],ip_limit=TRIAL_TERMS[3],allow_additional_key=True)
+        if result.get("success") is not True:
+            raise ValueError("Trial issue unconfirmed")
+        sid=result["subscription_id"]
+        if type(sid) is not int or sid<=0:
+            raise ValueError("Trial subscription identity missing")
+        await asyncio.to_thread(finish_trial,DB_PATH,owner,tariff_id,sid)
+    except Exception as exc:
+        logging.warning("Trial requires review: %s",type(exc).__name__)
+        await callback.message.answer("Не удалось подтвердить выдачу пробного ключа. Обратитесь в поддержку; повторная выдача заблокирована.")
+        return
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
+    await callback.message.answer(
+        f"✅ <b>Пробная подписка создана!</b>\n\n"
+        f"📦 Тариф: {TRIAL_NAME}\n"
+        f"📅 Действует до: {result['end_date']:%d.%m.%Y}\n"
+        "📦 Трафик: 20 ГБ\n📱 Лимит IP: 10\n\n"
+        f"🔗 <b>Ссылка для подключения:</b>\n<code>{escape(result['link'])}</code>",
+        reply_markup=kb,parse_mode="HTML")
 
 # ============================================================
 # ОБРАБОТКА ПЛАТЕЖА

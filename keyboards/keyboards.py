@@ -50,6 +50,10 @@ def get_tariffs_keyboard(subscription_id=None):
     query = 'SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1'
     if subscription_id is not None:
         query += ' AND price_rub>0 AND duration_days>0'
+    if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+        trial=c.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()
+        if trial:
+            query += " AND (price_rub>0 OR (id=CAST((SELECT value FROM settings WHERE key='trial_tariff_id') AS INTEGER) AND price_rub=0 AND duration_days=3 AND traffic_gb=20 AND ip_limit=10))"
     c.execute(query + ' ORDER BY price_rub')
     tariffs = c.fetchall()
     conn.close()
@@ -57,7 +61,7 @@ def get_tariffs_keyboard(subscription_id=None):
     buttons = []
     for t in tariffs:
         buttons.append([InlineKeyboardButton(
-            text=f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн.",
+            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн."),
             callback_data=(f"tariff_{t[0]}" if subscription_id is None
                            else f"extend_tariff_{t[0]}_{subscription_id}")
         )])

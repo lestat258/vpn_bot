@@ -146,7 +146,7 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="💰 Пополнить баланс", callback_data="deposit")],
-        [types.InlineKeyboardButton(text="🔄 Управление подписками", callback_data="my_keys")],
+        [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="autorenew_menu")],
         [types.InlineKeyboardButton(text="ℹ️ Как это работает", callback_data="balance_help")],
         [types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")]
     ])
@@ -347,7 +347,7 @@ def deposit_menu_content(owner, notice=""):
         [types.InlineKeyboardButton(text="500 ₽", callback_data="deposit_500")],
         [types.InlineKeyboardButton(text="1000 ₽", callback_data="deposit_1000")],
         [types.InlineKeyboardButton(text="✏️ Своя сумма", callback_data="deposit_custom")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_profile")]
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="balance_auto_renew")]
     ])
     text = (f"💰 <b>Пополнение баланса</b>\n\n"
             f"Текущий баланс: <b>{balance:.2f} ₽</b>\n\n"
@@ -484,6 +484,66 @@ async def deposit_process(callback: types.CallbackQuery):
 
 # ============ АВТО-ПРОДЛЕНИЕ ============
 
+def autorenew_content(owner):
+    from contextlib import closing
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        rows=db.execute("""SELECT s.id,t.name,s.end_date,s.auto_renew,t.price_rub
+            FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
+            JOIN servers v ON v.id=s.server_id JOIN users u ON u.telegram_id=s.telegram_id
+            WHERE s.telegram_id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
+            AND v.is_active=1 AND u.is_blocked=0 AND t.is_active=1 AND t.price_rub>0
+            ORDER BY s.id""",(owner,)).fetchall()
+    lines=["🔄 <b>Автопродление</b>","","Выберите подписку, чтобы включить или отключить автопродление."]
+    buttons=[]
+    for sid,name,end,optin,price in rows:
+        _,date,_=expiry_presentation(end)
+        lines.append(f"\n№{sid} {escape(name)} · до {date} · {price:.2f} ₽")
+        buttons.append([types.InlineKeyboardButton(
+            text=f"{'✅' if optin else '❌'} №{sid} {name}",
+            callback_data=f"autorenew_set:{sid}:{0 if optin else 1}")])
+    if not rows:
+        lines.append("\nНет подписок с доступным автопродлением.")
+    buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data="balance_auto_renew")])
+    return "\n".join(lines),types.InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+@router.callback_query(F.data == "autorenew_menu")
+async def autorenew_menu(callback: types.CallbackQuery):
+    text,kb=autorenew_content(callback.from_user.id)
+    await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
+    await callback.answer()
+
+
+def set_autorenew_preference(owner,sid,value):
+    from contextlib import closing
+    if type(value) is not int or value not in (0,1):
+        return False
+    with closing(sqlite3.connect(DB_PATH)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        cur=db.execute("""UPDATE subscriptions SET auto_renew=?
+            WHERE id=? AND telegram_id=? AND is_active=1 AND managed_by_vpn4us=1
+            AND EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=? AND u.is_blocked=0)
+            AND EXISTS(SELECT 1 FROM servers v WHERE v.id=subscriptions.server_id AND v.is_active=1)
+            AND EXISTS(SELECT 1 FROM tariffs t WHERE t.id=subscriptions.tariff_id AND t.is_active=1 AND t.price_rub>0)
+            """,(value,sid,owner,owner))
+        return cur.rowcount==1
+
+
+@router.callback_query(F.data.startswith("autorenew_set:"))
+async def autorenew_set(callback: types.CallbackQuery):
+    try:
+        _,sid,value=callback.data.split(":")
+        changed=set_autorenew_preference(callback.from_user.id,int(sid),int(value))
+    except (ValueError,sqlite3.Error):
+        changed=False
+    if not changed:
+        await callback.answer("Подписка недоступна",show_alert=True)
+        return
+    text,kb=autorenew_content(callback.from_user.id)
+    await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
+    await callback.answer("Настройка сохранена")
+
+
 @router.callback_query(F.data.startswith("toggle_auto_renew_"))
 async def toggle_auto_renew(callback: types.CallbackQuery):
     sub_id = int(callback.data.replace("toggle_auto_renew_", ""))
@@ -499,9 +559,10 @@ async def toggle_auto_renew(callback: types.CallbackQuery):
 
     current_status = sub[1] or 0
     new_status = 0 if current_status else 1
-    c.execute('UPDATE subscriptions SET auto_renew = ? WHERE id = ?', (new_status, sub_id))
-    conn.commit()
     conn.close()
+    if not set_autorenew_preference(callback.from_user.id,sub_id,new_status):
+        await callback.answer("Автопродление недоступно для этого ключа",show_alert=True)
+        return
 
     status_text = "✅ Включено" if new_status else "❌ Выключено"
     await callback.answer(f"Авто-продление: {status_text}", show_alert=True)
