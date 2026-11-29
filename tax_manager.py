@@ -116,8 +116,4 @@ async def create_tax_receipt(amount: float, description: str, user_id: int = Non
         return None
 
 if __name__ == "__main__":
-    import asyncio
-    async def test():
-        result = await tax_manager.create_receipt(100, "Тестовый чек", 812021055, "test_payment")
-        print(f"Результат: {result}")
-    asyncio.run(test())
+    raise SystemExit("Use the authenticated admin fiscal workflow; no automatic test receipt is issued.")
