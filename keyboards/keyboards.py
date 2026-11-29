@@ -153,7 +153,7 @@ def get_profile_keyboard(has_promocodes=True):
     kb_buttons = [
         [InlineKeyboardButton(text="🔑 Мои ключи", callback_data="my_keys")],
         [InlineKeyboardButton(text="💰 Баланс и авто-продление", callback_data="balance_auto_renew")],
-        [InlineKeyboardButton(text="🎫 Промокоды и достижения", callback_data="promo_achievements")],
+        [InlineKeyboardButton(text="🎫 Промокоды", callback_data="promo_achievements")],
     ]
     kb_buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")])
     return InlineKeyboardMarkup(inline_keyboard=kb_buttons)
