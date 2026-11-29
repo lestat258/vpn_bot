@@ -67,7 +67,7 @@ async def add_server(request: Request,
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'add_server', f'Добавлен сервер: {name}')
+    log_admin_action(None, 'add_server', f'Добавлен сервер: {name}')
     return RedirectResponse("/servers?added=1", status_code=302)
 
 @servers_router.post("/servers/check/{server_id}")
@@ -76,7 +76,7 @@ async def check_server(request: Request, server_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
     result = server_manager.check_server_health(server_id)
-    log_admin_action(812021055, 'check_server', f'Проверка сервера ID: {server_id}, статус: {result["status"]}')
+    log_admin_action(None, 'check_server', f'Проверка сервера ID: {server_id}, статус: {result["status"]}')
     return RedirectResponse(f"/servers?checked={server_id}&status={result['status']}", status_code=302)
 
 @servers_router.post("/servers/delete/{server_id}")
@@ -92,7 +92,7 @@ async def delete_server(request: Request, server_id: int):
     if server:
         c.execute('DELETE FROM servers WHERE id = ?', (server_id,))
         conn.commit()
-        log_admin_action(812021055, 'delete_server', f'Удалён сервер: {server[0]} (ID: {server_id})')
+        log_admin_action(None, 'delete_server', f'Удалён сервер: {server[0]} (ID: {server_id})')
     conn.close()
     return RedirectResponse("/servers?deleted=1", status_code=302)
 
