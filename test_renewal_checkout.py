@@ -164,3 +164,53 @@ class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(env["set_autorenew_preference"](42,4,1))
         _,kb=env["deposit_menu_content"](42)
         self.assertEqual(kb["inline_keyboard"][-1][0]["callback_data"],"balance_auto_renew")
+
+
+class TrialCardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_trial_qr_guide_and_known_rejection(self):
+        import logging
+        from datetime import datetime
+        from unittest.mock import patch
+        from aiogram.exceptions import TelegramBadRequest
+        from aiogram.types import BufferedInputFile
+        env=load_functions("handlers/payments.py",{"send_trial_card"},
+            dict(logging=logging,escape=escape,types=SimpleNamespace(
+                BufferedInputFile=BufferedInputFile,InlineKeyboardButton=lambda **kw:kw,
+                InlineKeyboardMarkup=lambda **kw:kw)))
+        link="https://example.invalid/sub?a=1&b=2"
+        result=dict(link=link,end_date=datetime(2027,1,1))
+        msg=SimpleNamespace(answer_photo=AsyncMock(),answer=AsyncMock())
+        with patch("payment_fulfillment._subscription_qr",return_value=b"PNG") as qr:
+            await env["send_trial_card"](msg,result)
+            qr.assert_called_once_with(link)
+        msg.answer.assert_not_awaited()
+        kwargs=msg.answer_photo.await_args.kwargs
+        self.assertEqual(kwargs["photo"].data,b"PNG")
+        self.assertIn("https://example.invalid/sub?a=1&amp;b=2",kwargs["caption"])
+        self.assertIn("20 ГБ",kwargs["caption"])
+        self.assertIn("Лимит IP: 10",kwargs["caption"])
+        self.assertEqual(kwargs["reply_markup"]["inline_keyboard"][0][0],
+            {"text":"⚙️ Настройки подключения","callback_data":"paid_key_guide"})
+        msg.answer_photo.side_effect=TelegramBadRequest(method=None,message="photo invalid")
+        with patch("payment_fulfillment._subscription_qr",return_value=b"PNG"):
+            await env["send_trial_card"](msg,result)
+        msg.answer.assert_awaited_once()
+        self.assertEqual(msg.answer.await_args.args[0],kwargs["caption"])
+        self.assertEqual(msg.answer.await_args.kwargs["reply_markup"],kwargs["reply_markup"])
+
+    async def test_ambiguous_send_does_not_retry(self):
+        import logging
+        from datetime import datetime
+        from unittest.mock import patch
+        from aiogram.exceptions import TelegramNetworkError
+        env=load_functions("handlers/payments.py",{"send_trial_card"},
+            dict(logging=logging,escape=escape,types=SimpleNamespace(
+                BufferedInputFile=lambda *a,**kw:object(),InlineKeyboardButton=lambda **kw:kw,
+                InlineKeyboardMarkup=lambda **kw:kw)))
+        msg=SimpleNamespace(answer_photo=AsyncMock(side_effect=TelegramNetworkError(method=None,message="timeout")),
+                            answer=AsyncMock())
+        with patch("payment_fulfillment._subscription_qr",return_value=b"PNG"):
+            with self.assertRaises(TelegramNetworkError):
+                await env["send_trial_card"](msg,dict(link="https://example.invalid/sub",end_date=datetime(2027,1,1)))
+        msg.answer_photo.assert_awaited_once()
+        msg.answer.assert_not_awaited()
