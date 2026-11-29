@@ -339,6 +339,8 @@ def init_db():
         with get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             ensure_payment_origin(conn)
+            from vpn_issue_journal import ensure_trial_schema
+            ensure_trial_schema(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")
