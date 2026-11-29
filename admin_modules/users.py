@@ -65,7 +65,7 @@ async def toggle_block_user(request: Request, telegram_id: int):
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
+    log_admin_action(None, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
     return RedirectResponse("/users", status_code=302)
 
 @users_router.get("/users/{telegram_id}")
@@ -160,7 +160,7 @@ async def add_key_submit(request: Request, telegram_id: int,
     conn.close()
     
     if result['success']:
-        log_admin_action(812021055, 'add_key', f'Добавлен ключ для {telegram_id}, тариф: {tariff_name}')
+        log_admin_action(None, 'add_key', f'Добавлен ключ для {telegram_id}, тариф: {tariff_name}')
         return RedirectResponse(f"/users/{telegram_id}?success=Ключ добавлен", status_code=302)
     else:
         return RedirectResponse(f"/users/{telegram_id}?error={result.get('error', 'Ошибка создания')}", status_code=302)
