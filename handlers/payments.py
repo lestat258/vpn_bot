@@ -296,15 +296,49 @@ async def create_free_subscription(callback, tariff_id, name, days, traffic_gb, 
         logging.warning("Trial requires review: %s",type(exc).__name__)
         await callback.message.answer("Не удалось подтвердить выдачу пробного ключа. Обратитесь в поддержку; повторная выдача заблокирована.")
         return
+    # The entitlement and subscription are already committed. Sending the
+    # card must never cause another issue attempt.
+    try:
+        await send_trial_card(callback.message,result)
+    except Exception as exc:
+        logging.warning("Trial card delivery not confirmed: %s",type(exc).__name__)
+
+
+async def send_trial_card(message,result):
+    from aiogram.exceptions import TelegramBadRequest
+    from payment_fulfillment import _subscription_qr
+    from vpn_issue_journal import TRIAL_NAME
+
+    link=result["link"]
+    if not isinstance(link,str) or not link.startswith("https://"):
+        await message.answer("Пробный ключ создан. Откройте «Профиль» → «Мои ключи», чтобы получить ссылку.")
+        return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="⚙️ Настройки подключения",callback_data="paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
-    await callback.message.answer(
+    text=(
         f"✅ <b>Пробная подписка создана!</b>\n\n"
         f"📦 Тариф: {TRIAL_NAME}\n"
         f"📅 Действует до: {result['end_date']:%d.%m.%Y}\n"
         "📦 Трафик: 20 ГБ\n📱 Лимит IP: 10\n\n"
-        f"🔗 <b>Ссылка для подключения:</b>\n<code>{escape(result['link'])}</code>",
-        reply_markup=kb,parse_mode="HTML")
+        f"🔗 <b>Ссылка для подключения:</b>\n<code>{escape(link)}</code>\n"
+        "☝️ Нажмите, чтобы скопировать."
+    )
+    try:
+        png=_subscription_qr(link)
+    except Exception:
+        logging.warning("Could not generate trial QR")
+    else:
+        try:
+            await message.answer_photo(
+                photo=types.BufferedInputFile(png,filename="vpn-trial.png"),
+                caption=text,reply_markup=kb,parse_mode="HTML")
+            return
+        except TelegramBadRequest:
+            logging.warning("Telegram rejected trial QR photo")
+    # Known rejection or QR generation failure only. An ambiguous network
+    # failure propagates rather than sending duplicate cards.
+    await message.answer(text,reply_markup=kb,parse_mode="HTML")
 
 # ============================================================
 # ОБРАБОТКА ПЛАТЕЖА
