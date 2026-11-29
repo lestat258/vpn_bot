@@ -24,10 +24,10 @@ class PromoFormTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.db)) as db,db:
             db.executescript("""
                 CREATE TABLE promocodes(id INTEGER PRIMARY KEY,code TEXT,discount_percent INTEGER,
-                    discount_amount REAL,valid_until TEXT,max_uses INTEGER,used_count INTEGER,is_active INTEGER);
+                    discount_amount REAL,valid_until TEXT,max_uses INTEGER,used_count INTEGER,is_active INTEGER,trigger_type TEXT DEFAULT 'manual');
                 CREATE TABLE promocode_uses(id INTEGER PRIMARY KEY,promocode_id INTEGER,user_id INTEGER);
                 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
-                INSERT INTO promocodes VALUES(1,'SAVE',15,0,NULL,10,0,1);
+                INSERT INTO promocodes VALUES(1,'SAVE',15,0,NULL,10,0,1,'manual');
             """)
         self.bot=SimpleNamespace(id=100,edit_message_text=AsyncMock(),delete_message=AsyncMock())
         self.chat=SimpleNamespace(id=42,type="private")
@@ -147,3 +147,11 @@ class PromoFormTests(unittest.IsolatedAsyncioTestCase):
             save_manual_grant(db,42,2,"5|0","2000-01-01")
         await self.env["process_promocode_input"](self.message,self.state)
         self.assertEqual(self.snapshot(),(1,[(1,42)],[("promocode_user_42","15|0")]))
+
+    async def test_legacy_achievement_code_cannot_be_activated_manually(self):
+        with closing(sqlite3.connect(self.db)) as db,db:
+            db.execute("UPDATE promocodes SET trigger_type='referrals'")
+        await self.env["process_promocode_input"](self.message,self.state)
+        self.error.assert_awaited_once()
+        self.state.clear.assert_not_awaited()
+        self.assertEqual(self.snapshot(),(0,[],[]))
