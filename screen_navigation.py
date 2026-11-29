@@ -279,7 +279,11 @@ async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,cle
             added=await _ensure_keyboard(message,key,keyboard,refresh=refresh_keyboard)
             if isinstance(kwargs.get("reply_markup"),ReplyKeyboardMarkup):
                 kwargs.pop("reply_markup")
-        result=await _render_command_locked(message,key,text,kwargs,force_new=added)
+        # A reply-menu command must bring navigation below any asynchronous
+        # key/receipt/renewal notices. Telegram does not scroll to edited old
+        # messages. Keep inline navigation edits, and retire only the old UI.
+        fresh_menu = keyboard is not None and getattr(message,"text",None) in MENU_COMMANDS
+        result=await _render_command_locked(message,key,text,kwargs,force_new=added or fresh_menu)
         if clean_cancel and getattr(message,"text",None)=="/cancel":
             try:
                 await message.delete()
