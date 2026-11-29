@@ -127,16 +127,17 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
         user.delete.assert_awaited_once()
 
-    async def test_switch_menu_edits_screen_and_preserves_keyboard(self):
+    async def test_switch_menu_opens_at_bottom_and_preserves_keyboard(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
-        user=self.message(command=True,text="📋 Купить ключ")
+        user=self.message(mid=24,command=True,text="📋 Купить ключ",result_id=25)
         await nav.render_command(user,"Buy",keyboard=self.keyboard())
-        self.bot.edit_message_text.assert_awaited_once_with(text="Buy",chat_id=42,message_id=21)
-        user.answer.assert_not_awaited()
+        self.bot.edit_message_text.assert_not_awaited()
+        user.answer.assert_awaited_once_with("Buy")
         user.delete.assert_awaited_once()
-        self.bot.delete_message.assert_not_awaited()
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=21)
         self.assertEqual(nav._read_anchor(self.key),20)
+        self.assertEqual(nav._read(self.key),(25,"text"))
 
     async def test_menu_command_refreshes_keyboard_without_tracking_anchor(self):
         nav._save_anchor(self.key,20)
@@ -182,29 +183,33 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_render_does_not_delete_command(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
-        self.bot.edit_message_text.side_effect=TelegramNetworkError(method=None,message="timeout")
         user=self.message(command=True,text="/profile")
+        user.answer.side_effect=TelegramNetworkError(method=None,message="timeout")
         with self.assertRaises(TelegramNetworkError):
             await nav.render_command(user,"Profile",keyboard=self.keyboard())
         user.delete.assert_not_awaited()
+        self.bot.delete_message.assert_not_awaited()
+        self.assertEqual(nav._read(self.key),(21,"text"))
 
-    async def test_no_change_is_success_and_command_removed(self):
+    async def test_repeated_menu_command_still_opens_at_bottom(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
-        self.bot.edit_message_text.side_effect=TelegramBadRequest(method=None,message="message is not modified")
-        user=self.message(command=True,text="/profile")
+        user=self.message(mid=22,command=True,text="/profile",result_id=23)
         await nav.render_command(user,"Profile",keyboard=self.keyboard())
         user.delete.assert_awaited_once()
-        user.answer.assert_not_awaited()
+        user.answer.assert_awaited_once_with("Profile")
+        self.bot.edit_message_text.assert_not_awaited()
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=21)
 
     async def test_cleanup_failure_does_not_replay_screen(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
-        user=self.message(command=True,text="/profile")
+        user=self.message(mid=22,command=True,text="/profile",result_id=23)
         user.delete.side_effect=TelegramBadRequest(method=None,message="message can't be deleted")
         await nav.render_command(user,"Profile",keyboard=self.keyboard())
-        self.bot.edit_message_text.assert_awaited_once()
-        user.answer.assert_not_awaited()
+        self.bot.edit_message_text.assert_not_awaited()
+        user.answer.assert_awaited_once()
+        self.assertEqual(nav._read(self.key),(23,"text"))
 
 
     async def test_start_rebuilds_even_when_old_ids_still_editable(self):
@@ -291,8 +296,11 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(nav._read_anchor(self.key),30)
         self.assertEqual(nav._read(self.key),(31,"text"))
         self.bot.delete_message.assert_not_awaited()
-        await nav.render_command(profile,"Buy",keyboard=self.keyboard())
-        self.bot.edit_message_text.assert_awaited_once_with(text="Buy",chat_id=42,message_id=31)
+        buy=self.message(mid=32,command=True,text="📋 Купить ключ",result_id=33)
+        await nav.render_command(buy,"Buy",keyboard=self.keyboard())
+        self.bot.edit_message_text.assert_not_awaited()
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=31)
+        self.assertEqual(nav._read(self.key),(33,"text"))
 
     async def test_failed_home_send_preserves_previous_ui(self):
         nav._save_anchor(self.key,20)
@@ -315,3 +323,29 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         user=self.message(command=True,text="/menu")
         await env["refresh_menu"](user)
         render.assert_awaited_once_with(user,"Главное меню VPN4US",keyboard=kb)
+
+
+    async def test_paid_notice_between_menu_and_next_command_is_not_deleted(self):
+        nav._save_anchor(self.key,20)
+        nav._save(self.key,21,"text")
+        # Message 22 is an external paid-key card, 23 is a receipt.
+        user=self.message(mid=24,command=True,text="👤 Профиль",result_id=25)
+        events=[]
+        async def send(*a,**kw):
+            events.append("send")
+            return SimpleNamespace(message_id=25)
+        async def retire(**kw):
+            events.append(("delete",kw["message_id"]))
+        user.answer.side_effect=send
+        self.bot.delete_message.side_effect=retire
+        await nav.render_command(user,"Profile",keyboard=self.keyboard())
+        self.assertEqual(events,["send",("delete",21)])
+        self.assertEqual(nav._read(self.key),(25,"text"))
+        self.assertEqual(nav._read_anchor(self.key),20)
+        self.bot.edit_message_text.assert_not_awaited()
+        # Subsequent inline navigation still edits the new screen in place.
+        m=self.message(mid=25)
+        await nav.render_screen(m,"My keys")
+        m.edit_text.assert_awaited_once_with("My keys")
+        m.answer.assert_not_awaited()
+        self.assertEqual(nav._read(self.key),(25,"text"))
