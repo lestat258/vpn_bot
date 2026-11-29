@@ -105,23 +105,6 @@ async def cmd_start(message: types.Message):
 
         if referral_added:
             try:
-                from trigger_manager import trigger_manager
-                activated = trigger_manager.check_and_apply_triggers(ref_id, 'referrals')
-                for act in (activated or []):
-                    promo = act.get('promocode', {})
-                    await message.bot.send_message(
-                        chat_id=ref_id,
-                        text=(
-                            "🎉 <b>Достижение выполнено!</b>\n\n"
-                            f"Вы пригласили {act.get('current_value', 0)} друзей!\n"
-                            f"Активирован промокод: <b>{escape(str(promo.get('code', '')))}</b>"
-                        ),
-                        parse_mode="HTML"
-                    )
-            except Exception as exc:
-                logging.warning("Unable to process referral bonus notification: %s", exc)
-
-            try:
                 await message.bot.send_message(
                     chat_id=ref_id,
                     text=(
@@ -521,7 +504,7 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
             error = "❌ У вас уже есть активированный ручной промокод."
         c.execute("""
             SELECT id, discount_percent, discount_amount, valid_until, max_uses, used_count
-            FROM promocodes WHERE code = ? AND is_active = 1
+            FROM promocodes WHERE code = ? AND is_active = 1 AND trigger_type = 'manual'
         """, (code,))
         promo = c.fetchone()
         if error is not None:
