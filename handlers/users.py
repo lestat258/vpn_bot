@@ -112,9 +112,9 @@ async def cmd_start(message: types.Message):
                     await message.bot.send_message(
                         chat_id=ref_id,
                         text=(
-                            "🎉 <b>Достижение выполнено!</b>\\n\\n"
-                            f"Вы пригласили {act.get('current_value', 0)} друзей!\\n"
-                            f"Активирован промокод: <b>{promo.get('code', '')}</b>"
+                            "🎉 <b>Достижение выполнено!</b>\n\n"
+                            f"Вы пригласили {act.get('current_value', 0)} друзей!\n"
+                            f"Активирован промокод: <b>{escape(str(promo.get('code', '')))}</b>"
                         ),
                         parse_mode="HTML"
                     )
@@ -125,8 +125,8 @@ async def cmd_start(message: types.Message):
                 await message.bot.send_message(
                     chat_id=ref_id,
                     text=(
-                        "🎉 <b>Новый реферал!</b>\\n\\n"
-                        "По вашей ссылке зарегистрировался новый пользователь.\\n"
+                        "🎉 <b>Новый реферал!</b>\n\n"
+                        "По вашей ссылке зарегистрировался новый пользователь.\n"
                         "Бонусы начисляются согласно условиям реферальной программы."
                     ),
                     parse_mode="HTML"

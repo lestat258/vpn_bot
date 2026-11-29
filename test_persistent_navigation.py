@@ -349,3 +349,37 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         m.edit_text.assert_awaited_once_with("My keys")
         m.answer.assert_not_awaited()
         self.assertEqual(nav._read(self.key),(25,"text"))
+
+
+    async def test_registration_notices_use_real_line_breaks(self):
+        import logging
+        import sqlite3
+        import sys
+        from html import escape
+        from test_renewal_checkout import load_functions
+        path=str(nav.NAV_DB_PATH.parent/"registration.db")
+        with sqlite3.connect(path) as db:
+            db.executescript("""CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,username TEXT,first_name TEXT);
+                INSERT INTO users VALUES(42,'referrer','Referrer');""")
+        referral=SimpleNamespace(referral_manager=SimpleNamespace(add_referral=lambda uid,parent:True))
+        trigger=SimpleNamespace(trigger_manager=SimpleNamespace(check_and_apply_triggers=lambda *a:[
+            {"current_value":1,"promocode":{"code":"A&B"}}]))
+        render=AsyncMock()
+        env=load_functions("handlers/users.py",{"cmd_start"},
+            dict(types=SimpleNamespace(Message=object),sqlite3=sqlite3,DB_PATH=path,
+                 logging=logging,escape=escape,get_setting=lambda k:None,
+                 get_main_keyboard=lambda uid:self.keyboard(),render_home=render))
+        user=self.message(command=True,text="/start ref_42")
+        user.from_user.id=43
+        user.from_user.username="friend"
+        user.from_user.first_name="Friend"
+        self.bot.send_message=AsyncMock()
+        with patch.dict(sys.modules,{"referral":referral,"trigger_manager":trigger}):
+            await env["cmd_start"](user)
+        self.assertEqual(self.bot.send_message.await_count,2)
+        for call in self.bot.send_message.await_args_list:
+            self.assertEqual(call.kwargs["chat_id"],42)
+            self.assertIn("\n\n",call.kwargs["text"])
+            self.assertNotIn(r"\n",call.kwargs["text"])
+        self.assertIn("A&amp;B",self.bot.send_message.await_args_list[0].kwargs["text"])
+        render.assert_awaited_once()
