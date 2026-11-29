@@ -44,7 +44,7 @@ from xui_client import XUIClient
 
 router = Router()
 
-ADMIN_ID = int(get_setting('admin_id') or 812021055)
+ADMIN_ID = int(get_setting('admin_id') or 0)
 
 
 # ============ ПРОФИЛЬ ============
