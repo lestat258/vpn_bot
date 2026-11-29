@@ -470,25 +470,4 @@ class XUIClient:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-    
-    client = XUIClient(
-        url="https://node4.vpn4us.ru:51189/bhHvXWOW0yBnem6VKM",
-        api_token="F6QWvX33XlGg1o3LpJXT6YRetJaCpXPFdPc0UXWH6n8XOC1r",
-        verify_ssl=True,
-        timeout=30,
-        max_retries=3
-    )
-    
-    print("🔍 Тестирование соединения...")
-    if client.test_connection():
-        print("✅ Соединение установлено!")
-        
-        print("\n📋 Получение инбаундов...")
-        inbounds = client.get_inbounds()
-        for inbound in inbounds[:3]:
-            print(f"  📦 Инбаунд {inbound.get('id')}: {inbound.get('remark', 'Без имени')}")
-        
-        print(f"\n📊 Всего инбаундов: {len(inbounds)}")
-    else:
-        print("❌ Не удалось подключиться к 3X-UI")
+    raise SystemExit("Configure a server through the admin panel and use its connection check.")

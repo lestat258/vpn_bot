@@ -119,5 +119,5 @@ async def send_broadcast(request: Request):
 
     asyncio.create_task(process_broadcast(broadcast_id))
 
-    log_admin_action(812021055, 'send_broadcast', f'Создана рассылка #{broadcast_id}, фильтр: {filter_type}')
+    log_admin_action(None, 'send_broadcast', f'Создана рассылка #{broadcast_id}, фильтр: {filter_type}')
     return RedirectResponse("/broadcast?sent=1", status_code=302)

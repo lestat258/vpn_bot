@@ -24,7 +24,7 @@ def get_main_keyboard(telegram_id=None):
             is_admin = row[0] == 1 if row else False
         except sqlite3.OperationalError:
             from database import get_setting
-            admin_id = int(get_setting('admin_id') or 812021055)
+            admin_id = int(get_setting('admin_id') or 0)
             is_admin = (telegram_id == admin_id)
         conn.close()
         

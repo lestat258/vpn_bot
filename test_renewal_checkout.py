@@ -214,3 +214,54 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
                 await env["send_trial_card"](msg,dict(link="https://example.invalid/sub",end_date=datetime(2027,1,1)))
         msg.answer_photo.assert_awaited_once()
         msg.answer.assert_not_awaited()
+
+
+class UniversalRuntimeDefaultsTests(unittest.TestCase):
+    def test_no_implicit_telegram_admin(self):
+        paths=[ROOT/"bot.py",ROOT/"notification_manager.py",ROOT/"tax_manager.py",
+               ROOT/"keyboards/keyboards.py",*list((ROOT/"handlers").glob("*.py")),
+               *list((ROOT/"admin_modules").glob("*.py"))]
+        old_id=str(812021000+55)
+        for path in paths:
+            with self.subTest(file=path.name):
+                self.assertNotIn(old_id,path.read_text(encoding="utf-8"))
+
+    def test_admin_logs_use_configured_identity_or_zero(self):
+        import logging
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/"logs.db")
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE admin_logs(admin_id INTEGER,action TEXT,details TEXT,ip TEXT)")
+            settings={"admin_id":"123456"}
+            env=load_functions("admin_modules/auth.py",{"log_admin_action"},
+                dict(DB_PATH=path,get_setting=settings.get,logger=logging.getLogger("test")))
+            env["log_admin_action"](None,"configured")
+            settings.clear()
+            env["log_admin_action"](None,"unconfigured")
+            settings["admin_id"]="invalid"
+            env["log_admin_action"](None,"invalid")
+            env["log_admin_action"](777,"explicit")
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT admin_id FROM admin_logs ORDER BY rowid").fetchall(),
+                                 [(123456,),(0,),(0,),(777,)])
+
+    def test_runtime_defaults_do_not_include_deployment_hosts(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ,{},clear=True):
+            env={"__file__":str(ROOT/"runtime_config.py")}
+            exec(compile((ROOT/"runtime_config.py").read_bytes(),"runtime_config.py","exec"),env)
+            self.assertEqual(env["ADMIN_ALLOWED_HOSTS"],["localhost","127.0.0.1"])
+            self.assertEqual(env["ADMIN_CORS_ORIGINS"],["http://localhost:8000","http://127.0.0.1:8000"])
+        with patch.dict(os.environ,{"VPN4US_ADMIN_ALLOWED_HOSTS":"panel.example.com,localhost",
+                                    "VPN4US_ADMIN_CORS_ORIGINS":"https://panel.example.com"},clear=True):
+            env={"__file__":str(ROOT/"runtime_config.py")}
+            exec(compile((ROOT/"runtime_config.py").read_bytes(),"runtime_config.py","exec"),env)
+            self.assertEqual(env["ADMIN_ALLOWED_HOSTS"],["panel.example.com","localhost"])
+            self.assertEqual(env["ADMIN_CORS_ORIGINS"],["https://panel.example.com"])
+
+    def test_unconfigured_subscription_url_fails_closed(self):
+        env=load_functions("utils/helpers.py",{"get_server_link"},dict(server_manager=SimpleNamespace(
+            get_server_sub_url=lambda _:None,get_sub_url_for_server=lambda _:None)))
+        with self.assertRaises(ValueError):
+            env["get_server_link"](1,"example-sub")

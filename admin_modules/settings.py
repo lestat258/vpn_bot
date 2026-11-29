@@ -118,7 +118,7 @@ async def save_settings(request: Request):
     for key in ['bot_token', 'yookassa_shop_id', 'yookassa_secret_key', 'admin_id']:
         if key in form and (key not in _secret_fields or form[key].strip()):
             set_setting(key, form[key])
-    log_admin_action(812021055, 'settings', 'Изменение настроек')
+    log_admin_action(None, 'settings', 'Изменение настроек')
     return RedirectResponse("/settings?saved=1", status_code=302)
 
 @settings_router.get("/tax-settings", response_class=HTMLResponse)
@@ -198,5 +198,5 @@ async def save_bot_texts(request: Request):
                 'text_ios_instruction', 'text_windows_instruction', 'text_faq']:
         if key in form:
             set_setting(key, form[key])
-    log_admin_action(812021055, 'edit_texts', 'Изменение текстов бота')
+    log_admin_action(None, 'edit_texts', 'Изменение текстов бота')
     return RedirectResponse("/bot-texts?saved=1", status_code=302)
