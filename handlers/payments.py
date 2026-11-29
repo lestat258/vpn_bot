@@ -278,7 +278,10 @@ async def create_free_subscription(callback, tariff_id, name, days, traffic_gb, 
         await callback.answer("Пробный доступ уже использован или ожидает сверки." if state=="used"
                               else "Пробный тариф недоступен.",show_alert=True)
         return
-    await callback.answer("Создаём пробный ключ")
+    try:
+        await callback.answer("Создаём пробный ключ")
+    except Exception:
+        logging.warning("Trial callback acknowledgement failed")
     try:
         result=await vpn_service.create_subscription(
             telegram_id=owner,tariff_id=tariff_id,days=TRIAL_TERMS[1],
