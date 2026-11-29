@@ -153,84 +153,12 @@ class TriggerManager:
         return 0
     
     def _give_promocode_to_user(self, user_id: int, promocode: Dict, trigger_type: str) -> bool:
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        
-        c.execute('''
-            SELECT id FROM user_promocodes
-            WHERE user_id = ? AND promocode_id = ? AND is_used = 0
-        ''', (user_id, promocode['id']))
-        existing = c.fetchone()
-        
-        if existing:
-            conn.close()
-            return False
-        
-        expires_at = datetime.now() + timedelta(days=90)
-        
-        c.execute('''
-            INSERT INTO user_promocodes 
-            (user_id, promocode_id, code, discount_percent, discount_amount, 
-             expires_at, trigger_type)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            user_id,
-            promocode['id'],
-            promocode['code'],
-            promocode['discount_percent'],
-            promocode['discount_amount'],
-            expires_at.isoformat(),
-            trigger_type
-        ))
-        
-        c.execute('''
-            UPDATE promocodes SET used_count = used_count + 1
-            WHERE id = ?
-        ''', (promocode['id'],))
-        
-        conn.commit()
-        conn.close()
-        
-        logger.info(f"✅ Промокод {promocode['code']} выдан пользователю {user_id}")
-        return True
-    
+        # Legacy achievements retired. Existing issued codes remain redeemable.
+        return False
+
     def check_and_apply_triggers(self, user_id: int, event_type: str = None) -> List[Dict]:
-        activated = []
-        
-        for trigger_type in ['referrals', 'purchases', 'subscription_days', 'first_payment']:
-            promocodes = self.get_active_trigger_promocodes(trigger_type)
-            if not promocodes:
-                continue
-            
-            current_value = self._get_trigger_value(user_id, trigger_type)
-            
-            for promo in promocodes:
-                target_value = promo['trigger_params'].get('target_value', 0)
-                if target_value == 0:
-                    continue
-                
-                if current_value >= target_value:
-                    conn = sqlite3.connect(self.db_path)
-                    c = conn.cursor()
-                    c.execute('''
-                        SELECT id FROM user_promocodes
-                        WHERE user_id = ? AND promocode_id = ? AND is_used = 0
-                    ''', (user_id, promo['id']))
-                    existing = c.fetchone()
-                    conn.close()
-                    
-                    if not existing:
-                        if self._give_promocode_to_user(user_id, promo, trigger_type):
-                            activated.append({
-                                'promocode': promo,
-                                'trigger_type': trigger_type,
-                                'current_value': current_value,
-                                'target_value': target_value
-                            })
-                            self._update_user_progress(user_id, trigger_type, current_value, target_value)
-        
-        return activated
-    
+        return []
+
     def get_user_promocodes(self, user_id: int) -> List[Dict]:
         conn = sqlite3.connect(self.db_path)
         c = conn.cursor()

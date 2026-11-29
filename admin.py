@@ -63,7 +63,7 @@ app.include_router(users_router)         # /users, /users/{id}
 app.include_router(servers_router)       # /servers, /servers/add, /servers/delete, /servers/check
 app.include_router(tariffs_router)       # /tariffs, /tariffs/add, /tariffs/edit, /tariffs/delete
 app.include_router(payments_router)      # /payments
-app.include_router(promocodes_router)    # /promocodes, /achievements
+app.include_router(promocodes_router)    # /promocodes
 app.include_router(broadcast_router)     # /broadcast
 app.include_router(analytics_router)     # /analytics
 app.include_router(backup_router)        # /backup
@@ -86,7 +86,6 @@ if __name__ == "__main__":
     print("  - /tariffs - Тарифы")
     print("  - /payments - Оплаты")
     print("  - /promocodes - Промокоды")
-    print("  - /achievements - Достижения")
     print("  - /broadcast - Рассылка")
     print("  - /analytics - Аналитика")
     print("  - /backup - Бэкап")
