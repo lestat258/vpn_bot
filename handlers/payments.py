@@ -31,7 +31,7 @@ from server_manager import server_manager
 from referral import referral_manager
 
 
-ADMIN_ID = int(get_setting('admin_id') or 812021055)
+ADMIN_ID = int(get_setting('admin_id') or 0)
 
 router = Router()
 
