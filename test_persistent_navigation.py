@@ -376,10 +376,11 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message=AsyncMock()
         with patch.dict(sys.modules,{"referral":referral,"trigger_manager":trigger}):
             await env["cmd_start"](user)
-        self.assertEqual(self.bot.send_message.await_count,2)
+        self.assertEqual(self.bot.send_message.await_count,1)
         for call in self.bot.send_message.await_args_list:
             self.assertEqual(call.kwargs["chat_id"],42)
             self.assertIn("\n\n",call.kwargs["text"])
             self.assertNotIn(r"\n",call.kwargs["text"])
-        self.assertIn("A&amp;B",self.bot.send_message.await_args_list[0].kwargs["text"])
+        self.assertIn("Новый реферал!",self.bot.send_message.await_args_list[0].kwargs["text"])
+        self.assertNotIn("Достижение",self.bot.send_message.await_args_list[0].kwargs["text"])
         render.assert_awaited_once()
