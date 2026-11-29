@@ -265,3 +265,49 @@ class UniversalRuntimeDefaultsTests(unittest.TestCase):
             get_server_sub_url=lambda _:None,get_sub_url_for_server=lambda _:None)))
         with self.assertRaises(ValueError):
             env["get_server_link"](1,"example-sub")
+
+
+class RetiredAchievementsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_rewards_preserved_without_new_grants(self):
+        from trigger_manager import TriggerManager
+        manager=TriggerManager()
+        with tempfile.TemporaryDirectory() as tmp:
+            manager.db_path=str(Path(tmp)/"rewards.db")
+            with sqlite3.connect(manager.db_path) as db:
+                db.executescript("""
+                    CREATE TABLE user_promocodes(id INTEGER,user_id INTEGER,promocode_id INTEGER,
+                       code TEXT,discount_percent INTEGER,discount_amount REAL,is_used INTEGER,
+                       expires_at TEXT,created_at TEXT,trigger_type TEXT,used_at TEXT);
+                    INSERT INTO user_promocodes VALUES(1,42,7,'OLD',10,0,0,
+                       '2099-01-01','2025-01-01','referrals',NULL);
+                """)
+            self.assertEqual(manager.check_and_apply_triggers(42,"referrals"),[])
+            self.assertFalse(manager._give_promocode_to_user(42,{"id":7},"referrals"))
+            self.assertTrue(manager.use_promocode(42,1))
+            with sqlite3.connect(manager.db_path) as db:
+                self.assertEqual(db.execute("SELECT id,is_used FROM user_promocodes").fetchall(),[(1,0)])
+
+    async def test_achievement_admin_mutations_retired(self):
+        import json
+        from fastapi import Request,Form
+        from fastapi.responses import RedirectResponse
+        env=load_functions("admin_modules/promocodes.py",
+            {"add_promocode","achievement_toggle","achievements_page"},
+            dict(Request=Request,Form=Form,RedirectResponse=RedirectResponse,
+                 check_auth=lambda _:True,json=json,sqlite3=sqlite3,
+                 DB_PATH="must-not-be-opened",log_admin_action=Mock()))
+        request=SimpleNamespace(form=AsyncMock(return_value={"code":"NEW","trigger_type":"referrals"}))
+        self.assertEqual((await env["add_promocode"](request)).status_code,303)
+        self.assertEqual((await env["achievement_toggle"](request,7)).status_code,303)
+        self.assertEqual((await env["achievements_page"](request)).headers["location"],"/promocodes")
+        env["log_admin_action"].assert_not_called()
+
+    async def test_profile_no_achievements_button(self):
+        env=load_functions("keyboards/keyboards.py",{"get_profile_keyboard"},
+            dict(InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        kb=env["get_profile_keyboard"]()
+        labels=[b["text"] for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("🎫 Промокоды",labels)
+        self.assertFalse(any("достижени" in label.lower() for label in labels))
+        self.assertNotIn('href="/achievements"',(ROOT/"templates/base.html").read_text(encoding="utf-8"))
+        self.assertNotIn('value="referrals"',(ROOT/"templates/promocodes.html").read_text(encoding="utf-8"))
