@@ -188,7 +188,7 @@ def get_server_link(server_id, subid):
     if not sub_url:
         sub_url = server_manager.get_sub_url_for_server(server_id)
         if not sub_url:
-            sub_url = "https://node5.vpn4us.ru:2096/sub/"
+            raise ValueError("Subscription URL is not configured for this server")
     return f"{sub_url}{subid}"
 
 def extend_subscription(subscription_id, days_to_add):
