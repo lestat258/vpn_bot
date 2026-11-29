@@ -131,7 +131,11 @@ def get_decrypted_setting(key: str) -> str:
 BOT_TOKEN = get_decrypted_setting("bot_token")
 SHOP_ID = get_setting("yookassa_shop_id")
 SECRET_KEY = get_decrypted_setting("yookassa_secret_key")
-ADMIN_ID = int(get_setting("admin_id") or 812021055)
+ADMIN_ID = int(get_setting("admin_id") or 0)
+
+if ADMIN_ID <= 0:
+    logger.error("Configure a positive Telegram administrator ID before starting the bot")
+    sys.exit(1)
 
 if not BOT_TOKEN:
     logger.error("❌ BOT_TOKEN не найден в БД! Бот не запустится.")
