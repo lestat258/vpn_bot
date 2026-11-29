@@ -579,9 +579,8 @@ def promo_menu_content(owner):
     trigger_manager.cleanup_expired_promocodes(owner)
 
     active = trigger_manager.get_user_promocodes(owner)
-    status = trigger_manager.get_user_trigger_status(owner)
 
-    text = "🎫 <b>Промокоды и достижения</b>\n\n"
+    text = "🎫 <b>Промокоды</b>\n\n"
     from promo_reservations import open_reservation, manual_discount_status, archive_info
     pending = open_reservation(DB_PATH,owner)
     archived = archive_info(DB_PATH,owner) if pending else None
@@ -598,7 +597,7 @@ def promo_menu_content(owner):
             text += f"Срок действия: {escape(deadline[:10])}\n"
         text += "\n"
     if active:
-        text += "🟢 <b>Ваши награды:</b>\n\n"
+        text += "🟢 <b>Ранее выданные промокоды:</b>\n\n"
         for promo in active:
             days_left = (datetime.fromisoformat(promo['expires_at']) - datetime.now()).days
             if promo['discount_percent'] > 0:
@@ -608,41 +607,14 @@ def promo_menu_content(owner):
             text += f"📌 <b>{promo['code']}</b> — {discount_text} (ещё {days_left} дн.)\n"
         text += "\n💡 Нажмите «Мои промокоды» для управления\n\n"
     else:
-        text += "📭 <b>У вас нет активных наград</b>\n\n"
+        text += "📭 <b>Нет ранее выданных активных промокодов</b>\n\n"
 
-    if status:
-        text += "🏆 <b>Прогресс достижений:</b>\n\n"
-        names = {
-            'referrals': '👥 Рефералы',
-            'purchases': '🛒 Покупки',
-            'subscription_days': '📅 Дни подписки',
-            'first_payment': '💳 Первая оплата'
-        }
-        for trigger_type, data in status.items():
-            name = names.get(trigger_type, trigger_type)
-            current = data['current']
-            target = data['target']
-            progress = min(int((current / target) * 100), 100)
-            filled = progress // 10
-            empty = 10 - filled
-            bar = "█" * filled + "░" * empty
-            status_icon = "✅" if data['is_completed'] else "⏳"
-            text += f"{name} {status_icon}  {current}/{target}  <code>{bar}</code>  {progress}%\n"
-        text += "\n"
-
-    text += "ℹ️ <b>Как это работает?</b>\n"
-    text += "• Выполняйте действия → получайте промокоды\n"
-    text += "• Промокоды появляются в «Мои промокоды»\n"
-    text += "• Срок действия промокода — 3 месяца\n"
-    text += "• Каждый промокод можно использовать 1 раз\n\n"
-    text += "💡 Приглашайте друзей и получайте бонусы!"
+    text += "Введите полученный промокод для скидки при покупке. Промокоды не суммируются."
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🎫 Мои промокоды", callback_data="my_promocodes")],
         [types.InlineKeyboardButton(text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой", callback_data="promo_pending")],
-        [types.InlineKeyboardButton(text="🏆 Все достижения", callback_data="my_achievements")],
         [types.InlineKeyboardButton(text="🏷️ Ввести промокод", callback_data="profile_promocode")],
-        [types.InlineKeyboardButton(text="📖 Как это работает", callback_data="achievements_help")],
         [types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")]
     ])
 
@@ -672,7 +644,7 @@ async def show_my_promocodes(callback: types.CallbackQuery):
 
     if not active and not used:
         text += "У вас пока нет промокодов.\n"
-        text += "Выполняйте достижения и получайте скидки!"
+        text += "Введите промокод, если получили его от администратора."
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")]
         ])
@@ -760,131 +732,9 @@ async def confirm_apply_promo(callback: types.CallbackQuery):
     await show_my_promocodes(callback)
 
 
-@router.callback_query(F.data == "my_achievements")
-async def show_achievements(callback: types.CallbackQuery):
-    """Все достижения (уровень 2)"""
-    from trigger_manager import trigger_manager
-    from datetime import datetime
-
-    status = trigger_manager.get_user_trigger_status(callback.from_user.id)
-
-    names = {
-        'referrals': '👥 Рефералы',
-        'purchases': '🛒 Покупки',
-        'subscription_days': '📅 Дни подписки',
-        'first_payment': '💳 Первая оплата'
-    }
-    descriptions = {
-        'referrals': 'Приглашайте друзей по ссылке',
-        'purchases': 'Оплачивайте подписки в боте',
-        'subscription_days': 'Время с активной подпиской',
-        'first_payment': 'Совершите первую покупку'
-    }
-
-    text = "🏆 <b>Достижения и бонусы</b>\n\n"
-    text += f"🔄 Обновлено: {datetime.now().strftime('%H:%M:%S')}\n\n"
-
-    if not status:
-        text += "📋 <b>Доступные достижения:</b>\n\n"
-        for key in ['referrals', 'purchases', 'subscription_days', 'first_payment']:
-            text += f"{names[key]}\n"
-            text += f"   {descriptions[key]}\n"
-            text += f"   🎁 Награда: Промокод на скидку\n\n"
-        text += "💡 Начните действовать, чтобы открыть достижения!"
-        kb = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")]
-        ])
-        await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
-        await callback.answer()
-        return
-
-    text += "📊 <b>Ваш прогресс:</b>\n\n"
-
-    for trigger_type, data in status.items():
-        name = names.get(trigger_type, trigger_type)
-        desc = descriptions.get(trigger_type, '')
-
-        current = data['current']
-        target = data['target']
-        progress = min(int((current / target) * 100), 100)
-        filled = progress // 10
-        empty = 10 - filled
-        bar = "█" * filled + "░" * empty
-        status_icon = "✅" if data['is_completed'] else "⏳"
-
-        text += f"<b>{name}</b> {status_icon}\n"
-        text += f"   {desc}\n"
-        text += f"   {current}/{target}  <code>{bar}</code>  {progress}%\n"
-
-        if data.get('promocodes'):
-            text += "   🎁 <b>Награды:</b>\n"
-            for promo in data['promocodes']:
-                if promo['discount_percent'] > 0:
-                    text += f"      • {promo['code']} — {promo['discount_percent']}%\n"
-                else:
-                    text += f"      • {promo['code']} — {promo['discount_amount']}₽\n"
-        else:
-            if data['is_completed']:
-                text += "   ✅ Все награды получены!\n"
-        text += "\n"
-
-    text += "ℹ️ <b>Как это работает?</b>\n"
-    text += "1️⃣ Выполняйте действия из списка\n"
-    text += "2️⃣ При достижении цели вы получаете промокод\n"
-    text += "3️⃣ Промокод появляется в «🎫 Мои промокоды»\n"
-    text += "4️⃣ Используйте промокод в любое время (срок 3 месяца)\n\n"
-    text += "💡 Приглашайте друзей и получайте бонусы!"
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Обновить", callback_data="my_achievements")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")]
-    ])
-
-    await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
-
-
-@router.callback_query(F.data == "achievements_help")
-async def achievements_help(callback: types.CallbackQuery):
-    """Помощь по достижениям (уровень 2)"""
-    text = """📖 <b>Система достижений и бонусов</b>
-
-🎯 <b>Что это?</b>
-Вы выполняете действия → получаете промокоды на скидки!
-
-📋 <b>Доступные достижения:</b>
-
-👥 <b>Рефералы</b>
-Приглашайте друзей: 1, 3, 5, 10 → промокод
-
-🛒 <b>Покупки</b>
-Оплачивайте подписки: 1, 3, 5 → промокод
-
-📅 <b>Дни подписки</b>
-Будьте с нами: 7, 30, 90, 365 → промокод
-
-💳 <b>Первая оплата</b>
-Первая покупка → промокод
-
-⚡ <b>Как это работает?</b>
-1️⃣ Выполняйте действие
-2️⃣ При достижении цели → промокод
-3️⃣ Промокод в «🎫 Мои промокоды»
-4️⃣ Используйте когда хотите
-
-📌 <b>Важно!</b>
-• Срок действия: 3 месяца
-• Каждый промокод = 1 раз
-• Вы сами решаете когда применить
-
-💡 Чем больше активность → тем больше скидок!"""
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")]
-    ])
-
-    await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+@router.callback_query(F.data.in_({"my_achievements","achievements_help"}))
+async def retired_achievements(callback: types.CallbackQuery):
+    await promo_achievements_menu(callback)
 
 
 PROMO_PROMPT = (
