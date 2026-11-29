@@ -47,6 +47,8 @@ def screen(path,user_id,username,page):
         text=(f"🎁 <b>Бонусные дни</b>\n\nВсего заработано: {days(s['centidays'])} дн.\n"
               f"Добавлено к ключам: {days(s['applied_centidays'])} дн.\n"
               f"Ожидают добавления: {days(max(0,s['centidays']-s['applied_centidays']))} дн.")
+        if s["centidays"]<s["applied_centidays"]:
+            text+=f"\n\nСледующие {days(s['applied_centidays']-s['centidays'])} бонусных дн. будут учтены в счёт ранее предоставленных дней по возвращённым платежам."
         if not s["application_enabled"]:
             text+="\n\nАвтоматическое продление пока не активировано."
         else:
