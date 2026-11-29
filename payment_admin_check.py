@@ -45,10 +45,14 @@ async def provider_read(path, payment_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",payment_id):
         raise ValueError("Invalid payment id")
     shop,secret=await asyncio.to_thread(provider_credentials,path)
+    from payment_mode import require_key, require_provider_mode
+    require_key(secret)
     async with httpx.AsyncClient(timeout=15,follow_redirects=False,trust_env=False) as client:
         response=await client.get("https://api.yookassa.ru/v3/payments/"+payment_id,auth=(shop,secret))
         response.raise_for_status()
-        return response.json()
+        data=response.json()
+        require_provider_mode(data.get('test'))
+        return data
 
 
 async def fiscal_read(path, uid, amount):

@@ -242,6 +242,8 @@ async def with_authenticated_client(path, receipt_uuid, action):
 
 
 async def cancel_receipt(path, receipt_uuid, amount):
+    from payment_mode import require_live_fiscal
+    require_live_fiscal()
     from nalogo.dto.income import CancelCommentType
 
     async def action(client, inn):

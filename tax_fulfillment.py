@@ -36,6 +36,9 @@ def transaction(path):
 
 def initial_tax_state(db):
     """Capture policy at first verified registration, not at worker execution."""
+    from payment_mode import mode
+    if mode() == 'test':
+        return 'skipped'
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
         return "skipped"
     row=db.execute("SELECT value FROM settings WHERE key='tax_enabled'").fetchone()
@@ -182,6 +185,8 @@ def public_receipt_url(inn, receipt_uuid):
 
 
 async def issue(path, amount, description, operation_time):
+    from payment_mode import require_live_fiscal
+    require_live_fiscal()
     from nalogo import Client
     inn, password = await asyncio.to_thread(credentials, path)
     with tempfile.TemporaryDirectory(prefix="vpn4us-tax-") as tmp:

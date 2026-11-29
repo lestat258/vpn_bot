@@ -52,7 +52,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
             return db.execute(sql,args).fetchall()
 
     def create(self,payload,key):
-        self.payment=SimpleNamespace(id="pay",status="pending",paid=False,captured_at=None,
+        self.payment=SimpleNamespace(id="pay",status="pending",paid=False,captured_at=None,test=False,
             metadata=payload["metadata"],amount=SimpleNamespace(**payload["amount"]),
             confirmation=SimpleNamespace(confirmation_url="https://example.invalid/pay"))
         self.provider.find_one.return_value=self.payment
@@ -287,7 +287,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
                 return db.execute(sql,args).fetchall()
         return load_functions("webhook.py",{"verify_provider_payment"},
             dict(async_get_db_query=query,DB_PATH=self.path,asyncio=asyncio,sqlite3=sqlite3,
-                web=web,get_setting=lambda key:"test",logger=Mock()))["verify_provider_payment"]
+                web=web,get_setting=lambda key:{"yookassa_shop_id":"123","yookassa_secret_key":"live_example"}[key],logger=Mock()))["verify_provider_payment"]
 
     def fake_sdk(self):
         fake=ModuleType("yookassa")
@@ -378,3 +378,16 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.query("SELECT state FROM promo_reservations"),[("released",)])
         self.assertEqual(self.query("SELECT status FROM payments WHERE payment_id='pay'"),[("canceled",)])
         self.provider.create.assert_called_once()
+
+
+    async def test_live_verifier_rejects_test_payment_before_recovery(self):
+        self.lost_response()
+        self.payment.status="succeeded"
+        self.payment.paid=True
+        self.payment.test=True
+        with self.fake_sdk(), patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"live"}):
+            verified,error=await self.verifier()("pay",allow_recovery=True)
+        self.assertIsNone(verified)
+        self.assertEqual(error.status,403)
+        self.assertTrue(has_unbound(self.path))
+        self.assertEqual(self.query("SELECT payment_id FROM payments"),[("old",)])
