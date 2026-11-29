@@ -28,7 +28,12 @@ def check_auth(request: Request):
     return sessions.get(session_id) is True
 
 def log_admin_action(admin_id, action, details=None, ip=None):
-    """Логирование действий администратора"""
+    """Record web-admin actions under the configured ID, or 0 before setup."""
+    if admin_id is None:
+        try:
+            admin_id = max(0, int(get_setting('admin_id') or 0))
+        except (TypeError, ValueError):
+            admin_id = 0
     try:
         import sqlite3
         conn = sqlite3.connect(DB_PATH)
@@ -65,7 +70,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
         sessions[session_id] = True
 
         client_ip = request.headers.get("X-Forwarded-For", request.client.host)
-        log_admin_action(812021055, 'login', f'Успешный вход с IP: {client_ip}')
+        log_admin_action(None, 'login', f'Успешный вход с IP: {client_ip}')
 
         if get_setting('first_login') == 'true':
             response = RedirectResponse("/change-password", status_code=302)
@@ -99,7 +104,7 @@ async def change_password(request: Request, new_password: str = Form(...)):
         })
     set_setting('admin_password', new_password)
     set_setting('first_login', 'false')
-    log_admin_action(812021055, 'change_password', 'Смена пароля')
+    log_admin_action(None, 'change_password', 'Смена пароля')
     return RedirectResponse("/dashboard", status_code=302)
 
 @auth_router.get("/logout")
@@ -108,7 +113,7 @@ async def logout(request: Request):
     session_id = request.cookies.get("session_id")
     if session_id:
         sessions.pop(session_id, None)
-    log_admin_action(812021055, 'logout', 'Выход из админки')
+    log_admin_action(None, 'logout', 'Выход из админки')
     response = RedirectResponse("/")
     response.delete_cookie("session_id")
     return response
