@@ -52,7 +52,7 @@ async def add_promocode(request: Request):
                json.dumps(trigger_params) if trigger_params else '{}', 1))
     conn.commit()
     conn.close()
-    log_admin_action(812021055, 'add_promocode', f'Добавлен промокод: {code} (тип: {trigger_type})')
+    log_admin_action(None, 'add_promocode', f'Добавлен промокод: {code} (тип: {trigger_type})')
     return RedirectResponse("/promocodes?saved=1", status_code=302)
 
 @promocodes_router.post("/promocodes/delete/{promocode_id}")
@@ -70,7 +70,7 @@ async def delete_promocode(request: Request, promocode_id: int):
     c.execute('DELETE FROM promocodes WHERE id = ?', (promocode_id,))
     conn.commit()
     conn.close()
-    log_admin_action(812021055, 'delete_promocode', f'Удалён промокод: {promo[0]} (ID: {promocode_id})')
+    log_admin_action(None, 'delete_promocode', f'Удалён промокод: {promo[0]} (ID: {promocode_id})')
     return RedirectResponse("/promocodes?deleted=1", status_code=302)
 
 @promocodes_router.get("/promocodes/edit/{promocode_id}", response_class=HTMLResponse)
@@ -113,7 +113,7 @@ async def edit_promocode(request: Request, promocode_id: int,
     ''', (discount_percent, discount_amount, max_uses, valid_until if valid_until else None, is_active, promocode_id))
     conn.commit()
     conn.close()
-    log_admin_action(812021055, 'edit_promocode', f'Изменён промокод ID: {promocode_id}')
+    log_admin_action(None, 'edit_promocode', f'Изменён промокод ID: {promocode_id}')
     return RedirectResponse(f"/promocodes/edit/{promocode_id}?saved=1", status_code=302)
 
 # Достижения
@@ -173,5 +173,5 @@ async def achievement_toggle(request: Request, promo_id: int):
     c.execute('UPDATE promocodes SET is_active = ? WHERE id = ?', (new_status, promo_id))
     conn.commit()
     conn.close()
-    log_admin_action(812021055, 'achievement_toggle', f'Достижение ID {promo_id} {"включено" if new_status else "выключено"}')
+    log_admin_action(None, 'achievement_toggle', f'Достижение ID {promo_id} {"включено" if new_status else "выключено"}')
     return RedirectResponse("/achievements?toggled=1", status_code=302)
