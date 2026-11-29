@@ -131,3 +131,70 @@ def pending_summary(db_path):
     with closing(sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True)) as db:
         return {state: count for state,count in db.execute('''SELECT state,COUNT(*)
                          FROM vpn4us_issue_journal GROUP BY state''')}
+
+
+# Trial eligibility survives expiration, paid renewal and key deletion.
+TRIAL_NAME = "Пробный доступ"
+TRIAL_TERMS = (0, 3, 20, 10)
+
+
+def ensure_trial_schema(db):
+    """Caller owns an immediate transaction; never change existing paid tariffs."""
+    db.execute("""CREATE TABLE IF NOT EXISTS trial_claims(
+        telegram_id INTEGER PRIMARY KEY, tariff_id INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('reserved','done','historical')),
+        subscription_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""INSERT OR IGNORE INTO trial_claims(telegram_id,tariff_id,state)
+        SELECT telegram_id,MIN(tariff_id),'historical' FROM payments
+        WHERE tariff_id>0 AND amount_rub=0 AND status='paid' GROUP BY telegram_id""")
+    db.execute("""INSERT OR IGNORE INTO trial_claims(telegram_id,tariff_id,state)
+        SELECT s.telegram_id,MIN(s.tariff_id),'historical' FROM subscriptions s
+        JOIN tariffs t ON t.id=s.tariff_id WHERE t.price_rub=0 GROUP BY s.telegram_id""")
+    if db.execute("SELECT 1 FROM settings WHERE key='trial_tariff_id'").fetchone():
+        return
+    rows=db.execute("""SELECT id FROM tariffs WHERE name=? AND price_rub=0
+        AND duration_days=3 AND traffic_gb=20 AND ip_limit=10 ORDER BY id""",(TRIAL_NAME,)).fetchall()
+    if len(rows)>1:
+        raise ValueError("Ambiguous trial tariff configuration")
+    tid=rows[0][0] if rows else db.execute("""INSERT INTO tariffs
+        (name,price_rub,duration_days,traffic_gb,ip_limit,is_active)
+        VALUES(?,0,3,20,10,1)""",(TRIAL_NAME,)).lastrowid
+    db.execute("INSERT INTO settings(key,value) VALUES('trial_tariff_id',?)",(str(tid),))
+
+
+def trial_used(db,owner):
+    return bool(db.execute("SELECT 1 FROM trial_claims WHERE telegram_id=?",(owner,)).fetchone()
+        or db.execute("""SELECT 1 FROM payments WHERE telegram_id=?
+            AND tariff_id>0 AND amount_rub=0 AND status='paid' LIMIT 1""",(owner,)).fetchone()
+        or db.execute("""SELECT 1 FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
+            WHERE s.telegram_id=? AND t.price_rub=0 LIMIT 1""",(owner,)).fetchone())
+
+
+def reserve_trial(path,owner,tariff_id):
+    with closing(sqlite3.connect(path,timeout=20)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        config=db.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()
+        tariff=db.execute("""SELECT name,price_rub,duration_days,traffic_gb,ip_limit
+            FROM tariffs WHERE id=? AND is_active=1""",(tariff_id,)).fetchone()
+        if not config or config[0]!=str(tariff_id) or tariff!=(TRIAL_NAME,*TRIAL_TERMS):
+            return "unavailable"
+        if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
+            return "unavailable"
+        if trial_used(db,owner):
+            return "used"
+        db.execute("INSERT INTO trial_claims(telegram_id,tariff_id,state) VALUES(?,?,'reserved')",(owner,tariff_id))
+        return "reserved"
+
+
+def finish_trial(path,owner,tariff_id,subscription_id):
+    with closing(sqlite3.connect(path,timeout=20)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("""SELECT 1 FROM subscriptions WHERE id=? AND telegram_id=?
+            AND tariff_id=? AND managed_by_vpn4us=1""",(subscription_id,owner,tariff_id)).fetchone():
+            raise ValueError("Trial subscription not confirmed")
+        cur=db.execute("""UPDATE trial_claims SET state='done',subscription_id=?
+            WHERE telegram_id=? AND tariff_id=? AND state='reserved'""",(subscription_id,owner,tariff_id))
+        if cur.rowcount!=1:
+            raise ValueError("Trial claim requires review")
+        db.execute("""INSERT INTO payments(payment_id,telegram_id,tariff_id,amount_rub,status)
+            VALUES(?,?,?,0,'paid')""",(f"trial:{owner}",owner,tariff_id))
