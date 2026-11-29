@@ -17,12 +17,12 @@ logger = logging.getLogger('NotificationManager')
 class NotificationManager:
     def __init__(self):
         self.bot_token = get_setting('bot_token')
-        self.admin_id = int(get_setting('admin_id') or 812021055)
+        self.admin_id = int(get_setting('admin_id') or 0)
         self.bot = Bot(token=self.bot_token) if self.bot_token else None
 
     async def notify_admin(self, message, parse_mode="HTML"):
         """Отправляет уведомление администратору"""
-        if not self.bot:
+        if not self.bot or self.admin_id <= 0:
             logger.error("❌ Бот не настроен для уведомлений")
             return False
 
