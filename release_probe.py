@@ -1,2 +1,2 @@
-"""Harmless marker for end-to-end TEST updater acceptance."""
-VERSION = "v9-one-screen-test"
+"""Harmless marker for permanent TEST release signing acceptance."""
+VERSION = "v10-permanent-signature-test"
