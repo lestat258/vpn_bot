@@ -1,2 +1,2 @@
-"""Harmless marker for the first remotely downloaded test release."""
-VERSION = "v6-notice-button-test"
+"""Harmless marker for end-to-end TEST updater acceptance."""
+VERSION = "v9-one-screen-test"
