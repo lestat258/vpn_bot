@@ -9,6 +9,7 @@ from pathlib import Path
 import release_check
 import release_control_client as control
 from release_history import load as load_history
+from update_notice_ui import update_keyboard
 
 LOG=logging.getLogger(__name__)
 
@@ -89,16 +90,6 @@ async def cycle(journal, discovery, status, sender, *, installed_before=()):
                            (outcome,channel,revision,kind))
             counts[outcome]+=1
     return counts
-
-
-def update_keyboard(revision):
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    rows=[]
-    if revision is not None:
-        target=control.revision(revision)
-        rows.append([InlineKeyboardButton(text="🔄 Обновить",callback_data="upd_notice_"+target)])
-    rows.append([InlineKeyboardButton(text="✅ ОК",callback_data="upd_dismiss")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def main():
