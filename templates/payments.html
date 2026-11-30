@@ -93,12 +93,12 @@
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
         <form method="get" action="/payments" class="payment-filter">
             <label for="filter">Фильтр</label>
-            <select id="filter" class="form-control" name="filter">
+            <select id="filter" class="form-control" name="filter" onchange="this.form.submit()">
                 {% for key,label in filters.items() %}
                 <option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
-            <button class="btn btn-secondary btn-sm" type="submit">Показать</button>
+            <noscript><button class="btn btn-secondary btn-sm" type="submit">Показать</button></noscript>
         </form>
     </div>
     <div class="card-body" style="padding:0">
