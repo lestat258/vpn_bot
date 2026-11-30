@@ -7,6 +7,11 @@
 .referral-tier-grid label {display:block;overflow-wrap:anywhere;}
 @media(max-width:380px){.referral-tier-grid input{font-size:16px;}}
 @media(max-width:768px){.referral-tier-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.referral-tier-grid > div:first-child{grid-column:1/-1;}}
+.referral-level{border:1px solid var(--border-color,#dfe3ea);border-radius:12px;padding:12px;margin:0 0 12px;min-width:0;}
+.referral-level legend{font-weight:600;font-size:14px;padding:0 6px;}
+.referral-level[hidden]{display:none;}
+.referral-help{margin:0 0 14px;font-size:14px;line-height:1.5;}
+.referral-actions{display:flex;flex-wrap:wrap;gap:10px;}
 </style>
 <div class="page-header"><h2>🎁 Реферальная программа</h2></div>
 {% if request.query_params.get('saved') == '1' %}<div class="alert alert-success">Настройки сохранены.</div>{% endif %}
@@ -14,15 +19,15 @@
 <div class="card mb-3">
     <div class="card-header">Уровни и вознаграждения</div>
     <div class="card-body">
-        <p>Редактируйте до 10 уровней. Пустые строки не сохраняются. Первый порог — 1 платящий друг, далее пороги строго возрастают. Процент не уменьшается с ростом уровня.</p>
+        <details class="referral-help"><summary>Правила настройки уровней</summary><p>До 10 уровней. Первый порог — 1 платящий друг, далее пороги строго возрастают. Процент не уменьшается. Пустые строки не сохраняются.</p>
         <p class="text-muted">Начисления рассчитываются по новым условиям только для будущих операций. Ранее заработанные дни не пересчитываются. Изменение порогов может изменить текущий уровень пользователей.</p>
-        <p>Запрос активации в базе: <strong>{{ 'включён' if policy.requested else 'выключен' }}</strong>. Сохранение уровней не включает программу. Фактическая активация службы начислений контролируется отдельно.</p>
+        </details><p class="referral-help">Запрос активации в базе: <strong>{{ 'включён' if policy.requested else 'выключен' }}</strong>. Сохранение уровней не включает программу. Фактическая активация службы начислений контролируется отдельно.</p>
         <form method="POST" action="/referral-settings">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="revision" value="{{ policy.revision }}">
             {% for i in range(10) %}
             {% set row = policy.rows[i] if i < policy.rows|length else none %}
-            <fieldset class="border rounded p-3 mb-2">
+            <fieldset class="referral-level">
                 <legend class="float-none w-auto fs-6 px-2">Уровень {{ i+1 }}</legend>
                 <div class="referral-tier-grid">
                     <div class="referral-field">
@@ -40,7 +45,17 @@
                 </div>
             </fieldset>
             {% endfor %}
-            <button type="submit" class="btn btn-primary">💾 Сохранить уровни</button>
+            <div class="referral-actions"><button type="button" id="add-referral-level" class="btn btn-secondary" hidden>Добавить уровень</button><button type="submit" class="btn btn-primary">💾 Сохранить уровни</button></div>
+<script>
+(function(){
+const levels=Array.from(document.querySelectorAll('.referral-level'));
+const add=document.getElementById('add-referral-level');
+levels.forEach((level,i)=>{if(i>0 && !Array.from(level.querySelectorAll('input')).some(input=>input.value))level.hidden=true;});
+function refresh(){add.hidden=!levels.some(level=>level.hidden);}
+add.addEventListener('click',()=>{const next=levels.find(level=>level.hidden);if(next){next.hidden=false;next.querySelector('input').focus();}refresh();});
+refresh();
+})();
+</script>
         </form>
     </div>
 </div>
