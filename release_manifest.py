@@ -18,7 +18,8 @@ ROOT_BLOCK = {"config.py", "settings.py", "secrets.py", "local_config.py",
               "release_check_worker.py", "release_manifest.py", "release_transaction.py",
               "release_install_worker.py", "release_sign.py", "release_build.py",
               "release_engine.py", "release_node1.py", "release_control.py",
-              "release_control_worker.py", "release_completion.py", "release_completion_notify.py"}
+              "release_control_worker.py", "release_completion.py", "release_completion_notify.py",
+              "release_bundle.py", "release_download.py"}
 
 
 def require(condition, message):
