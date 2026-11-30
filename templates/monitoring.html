@@ -11,15 +11,55 @@
             {{ 'Получен свежий цикл проверки' if fresh else 'Нет свежего цикла проверки' }}
         </strong>
         <p style="margin:8px 0;">Последний цикл: {{ heartbeat }} (МСК)</p>
-        <p style="color:var(--text-secondary);font-size:12px;">Локальные ресурсы сервера с админкой и CPU, память, диск каждого активного сервера из списка серверов проверяются примерно раз в минуту через API 3x-ui. CPU &gt;90% и память &gt;85% в течение 5 минут; диск от 85%; API — 3 неудачные проверки. Восстановление — 2 успешные проверки, CPU/память/диск не выше 80%. CPU — среднее за интервал. Проверки примерно раз в минуту, независимо от открытой страницы.</p>
+        <style>
+        .monitor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:16px 0}
+        .monitor-node{border:1px solid var(--border-color);border-radius:12px;padding:14px;min-width:0}
+        .monitor-node h3{font-size:16px;margin:0 0 12px;overflow-wrap:anywhere}
+        .monitor-metric{margin:10px 0}
+        .monitor-line{display:flex;justify-content:space-between;gap:8px;align-items:center}
+        .monitor-track{height:8px;background:var(--border-color);border-radius:8px;overflow:hidden;margin:6px 0}
+        .monitor-fill{height:100%;border-radius:8px;background:var(--success)}
+        .monitor-metric small{font-size:11px;color:var(--text-secondary)}
+        </style>
+        <div id="monitor-grid" class="monitor-grid">
         {% for row in states %}
-        <div style="border-top:1px solid var(--border-color);padding:12px 0;margin-top:8px;overflow-wrap:anywhere;">
-            <strong>{{ row.label }}</strong>
-            <p>{{ row.value }} · {{ 'Инцидент открыт' if row.active else 'Нет открытого инцидента' }}</p>
-            <small style="color:var(--text-secondary);">{{ row.checked_at }} МСК</small>
+        <div class="monitor-metric" data-monitor-row data-label="{{ row.label }}" data-value="{{ row.value }}" data-active="{{ '1' if row.active else '0' }}">
+            <div class="monitor-line"><strong>{{ row.label }}</strong><span>{{ row.value }}</span></div>
+            <small>{{ 'Инцидент открыт' if row.active else 'Нет открытого инцидента' }} · {{ row.checked_at }} МСК</small>
         </div>
-        {% endfor %}
-        <p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">У подключённых в 3x-ui нод доступны статус, CPU и память по последнему отчёту ноды. Заполнение диска доступно при прямом подключении к панели ноды. Метрики удалённого сервера берутся из API 3x-ui и относятся к машине, на которой работает эта панель. Проверяется API 3x-ui, не VPN-туннель. Если сама машина выключена, уведомление с неё отправить невозможно. Отсутствие инцидентов не гарантирует доступность.</p>
+        {% else %}<p>Нет данных мониторинга.</p>{% endfor %}
+        </div>
+        <details><summary>Как работает мониторинг</summary><p style="color:var(--text-secondary);font-size:12px;">Локальные ресурсы сервера с админкой и CPU, память, диск каждого активного сервера из списка серверов проверяются примерно раз в минуту через API 3x-ui. CPU &gt;90% и память &gt;85% в течение 5 минут; диск от 85%; API — 3 неудачные проверки. Восстановление — 2 успешные проверки, CPU/память/диск не выше 80%. CPU — среднее за интервал. Проверки примерно раз в минуту, независимо от открытой страницы.</p><p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">У подключённых в 3x-ui нод доступны статус, CPU и память по последнему отчёту ноды. Заполнение диска доступно при прямом подключении к панели ноды. Метрики удалённого сервера берутся из API 3x-ui и относятся к машине, на которой работает эта панель. Проверяется API 3x-ui, не VPN-туннель. Если сама машина выключена, уведомление с неё отправить невозможно. Отсутствие инцидентов не гарантирует доступность.</p></details>
+        <script>
+        (() => {
+          const grid=document.getElementById('monitor-grid'), groups=new Map();
+          const rows=Array.from(grid.querySelectorAll('[data-monitor-row]'));
+          for(const row of rows){
+            const label=row.dataset.label;
+            const parts=label.split(' · ');
+            const local=label.match(/^(CPU|Диск|Память) сервера админки$/);
+            const group=local?'Сервер админки':parts.length>1?parts.slice(1).join(' · '):'Другие проверки';
+            const metric=local?local[1]:parts[0];
+            if(!groups.has(group)){
+              const card=document.createElement('section');card.className='monitor-node';
+              const h=document.createElement('h3');h.textContent=group;card.append(h);grid.append(card);groups.set(group,card);
+            }
+            row.querySelector('strong').textContent=metric;
+            const match=row.dataset.value.match(/^\s*(\d+(?:[.,]\d+)?)\s*%\s*$/);
+            if(match){
+              const value=Number(match[1].replace(',','.'));
+              if(value>=0&&value<=100){
+                const track=document.createElement('div');track.className='monitor-track';track.setAttribute('aria-hidden','true');
+                const fill=document.createElement('div');fill.className='monitor-fill';fill.style.width=value+'%';
+                if(row.dataset.active==='1')fill.style.background='var(--danger)';
+                else if(value>=85)fill.style.background='var(--warning)';
+                track.append(fill);row.insertBefore(track,row.querySelector('small'));
+              }
+            }
+            groups.get(group).append(row);
+          }
+        })();
+        </script>
     </div>
 </div>
 <div class="card">
