@@ -76,7 +76,6 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
         [InlineKeyboardButton(text="🗄 Бэкап", callback_data="admin_backup_menu")],
         [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
-        [InlineKeyboardButton(text="🛡️ Защита от спама", callback_data="admin_rate_limit")],
         [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
