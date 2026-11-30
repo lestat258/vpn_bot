@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from callback_navigation import CurrentCallbackNavigation
+from telegram_rate_limit import TelegramRateLimit
 from form_navigation import UserFormNavigation
 from admin_form_navigation import AdminFormNavigation
 from aiogram.types import BotCommand, BotCommandScopeDefault
@@ -157,6 +158,8 @@ except Exception as exc:
 bot = Bot(token=BOT_TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
+dp.message.outer_middleware(TelegramRateLimit(burst=8, per_second=1))
+dp.callback_query.outer_middleware(TelegramRateLimit(burst=12, per_second=2))
 dp.message.outer_middleware(UserFormNavigation())
 dp.callback_query.outer_middleware(CurrentCallbackNavigation())
 dp.callback_query.outer_middleware(UserFormNavigation())
