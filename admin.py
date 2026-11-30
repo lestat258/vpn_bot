@@ -13,7 +13,6 @@ import os
 import uvicorn
 
 from database import init_db
-from admin_modules.proxy_users import proxy_router
 from admin_pwa import pwa_router
 
 # Импорт всех модулей админ-панели
@@ -56,7 +55,6 @@ app.add_middleware(
 # ============================================================
 
 app.include_router(pwa_router)
-app.include_router(proxy_router)
 app.include_router(auth_router)          # /, /login, /logout, /health
 app.include_router(dashboard_router)     # /dashboard
 app.include_router(users_router)         # /users, /users/{id}
