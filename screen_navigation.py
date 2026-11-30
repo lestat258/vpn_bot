@@ -258,6 +258,8 @@ async def render_update_notice(message, value, text, **kwargs):
         raise ValueError("Invalid update notice")
     async with _lock(key):
         previous=_read(key)
+        if previous and previous[0]==message.message_id:
+            raise ValueError("Update notice already opened")
         kwargs,buttons=prepare_buttons(kwargs)
         invalidate(key)
         try:
