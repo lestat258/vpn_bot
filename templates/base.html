@@ -916,7 +916,21 @@
             letter-spacing: 4px;
             font-size: 18px;
         }
-    </style>
+    @media(max-width:768px){
+.main-content .mobile-records{min-width:0!important;width:100%;display:block}
+.mobile-records thead{display:none}
+.mobile-records tbody,.mobile-records tr{display:block;width:100%}
+.mobile-records tr{box-sizing:border-box;padding:12px;border-bottom:1px solid var(--border-color)}
+.mobile-records td{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border:0;min-width:0;overflow-wrap:anywhere}
+.mobile-records td[data-label]::before{content:attr(data-label);flex-shrink:0;color:var(--text-secondary);font-size:13px}
+.mobile-records td .badge,.mobile-records td code{white-space:normal;overflow-wrap:normal}
+.main-content input,.main-content textarea,.main-content select{box-sizing:border-box}
+.main-content .card-body ol,.main-content .card-body ul{padding-inline-start:22px}
+.main-content .analytics-grid{grid-template-columns:minmax(0,1fr)!important}
+.main-content .analytics-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.analytics-stats .stat-card{padding:12px 6px;min-width:0}
+}
+</style>
 </head>
 <body>
 
