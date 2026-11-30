@@ -467,5 +467,6 @@ if __name__ == "__main__":
     app.router.add_post('/webhook/', handle_webhook)
     app.router.add_get('/health', lambda r: web.Response(text='OK'))
     
-    logger.info("🚀 Webhook server started on port 8081")
-    web.run_app(app, host=os.environ.get("VPN4US_WEBHOOK_BIND", "0.0.0.0"), port=8081)
+    port = int(os.environ.get("VPN4US_WEBHOOK_PORT", "8081"))
+    logger.info("🚀 Webhook server started on port %d", port)
+    web.run_app(app, host=os.environ.get("VPN4US_WEBHOOK_BIND", "0.0.0.0"), port=port)

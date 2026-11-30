@@ -91,4 +91,5 @@ if __name__ == "__main__":
     print("  - /tax-settings - Налоги")
     print("  - /bot-texts - Тексты бота")
     print("=" * 50)
-    uvicorn.run(app, host=os.environ.get("VPN4US_ADMIN_BIND", "0.0.0.0"), port=8000)
+    uvicorn.run(app, host=os.environ.get("VPN4US_ADMIN_BIND", "0.0.0.0"),
+                port=int(os.environ.get("VPN4US_ADMIN_PORT", "8000")))
