@@ -27,7 +27,7 @@
                 ('text_faq', '❓ Вопросы (FAQ)')
             ] %}
             <details class="message-editor" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
-                <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><button type="button" class="btn visual-toggle" style="margin-top:10px">Визуальный режим</button><div class="visual-editor form-control" contenteditable="true" role="textbox" aria-multiline="true" aria-label="{{ label }}" hidden style="white-space:pre-wrap;min-height:180px;overflow-wrap:anywhere"></div><div style="display:flex;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button></div>
+                <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><button type="button" class="btn visual-toggle" style="margin-top:10px">Визуальный режим</button><div class="visual-editor form-control" contenteditable="true" role="textbox" aria-multiline="true" aria-label="{{ label }}" hidden style="white-space:pre-wrap;min-height:180px;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;font-size:16px"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button><button type="button" class="btn btn-secondary" data-tag="u"><u>Ч</u></button><button type="button" class="btn btn-secondary" data-tag="s"><s>З</s></button></div>
                 <div class="btn-group" style="margin-bottom:8px"><button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button></div><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
                           rows="10" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
@@ -41,6 +41,7 @@
         </form>
     </div>
 </div>
+<style>.message-editor,.message-editor textarea,.message-editor .visual-editor{min-width:0;max-width:100%;box-sizing:border-box}.message-editor summary{overflow-wrap:anywhere}.message-editor [hidden]{display:none!important}</style>
 <script>
 const defaults = {{ defaults|tojson }};
 function escapeText(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -57,20 +58,23 @@ for(const editor of document.querySelectorAll('.message-editor')){
  const field=editor.querySelector('textarea'), visual=editor.querySelector('.visual-editor'), toggle=editor.querySelector('.visual-toggle');
  let active=false, dirty=false;
  function sync(){if(active && dirty)field.value=[...visual.childNodes].map(visualHTML).join('');}
- toggle.addEventListener('click',()=>{
+ function switchMode(focus=true){
   if(active){sync();active=false;visual.hidden=true;field.hidden=false;toggle.textContent='Визуальный режим';return;}
   const source=new DOMParser().parseFromString(field.value,'text/html');
   const allowed=new Set(['B','STRONG','I','EM','U','S','STRIKE','DEL','CODE','PRE','BLOCKQUOTE']);
-  if([...source.body.querySelectorAll('*')].some(n=>!allowed.has(n.tagName)||n.attributes.length)){alert('Это сообщение содержит сложное форматирование. Используйте HTML-режим.');return;}
+  if([...source.body.querySelectorAll('*')].some(n=>!allowed.has(n.tagName)||n.attributes.length)){if(focus)alert('Это сообщение содержит сложное форматирование. Используйте HTML-режим.');return;}
   visual.replaceChildren();
   function copy(parent,node){if(node.nodeType===3){parent.append(document.createTextNode(node.textContent));return;}if(node.nodeType!==1||!allowed.has(node.tagName))return;const el=document.createElement(node.tagName.toLowerCase());parent.append(el);for(const child of node.childNodes)copy(el,child);}
   for(const node of source.body.childNodes)copy(visual,node);
-  dirty=false;active=true;field.hidden=true;visual.hidden=false;toggle.textContent='HTML-режим';visual.focus();
- });
+  dirty=false;active=true;field.hidden=true;visual.hidden=false;toggle.textContent='HTML-режим';if(focus)visual.focus();
+ }
+ toggle.addEventListener('click',()=>switchMode());
+ let initialized=false;
+ editor.addEventListener('toggle',()=>{if(editor.open&&!initialized){initialized=true;switchMode(false);}});
  visual.addEventListener('input',()=>{dirty=true;sync();});
  visual.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));dirty=true;sync();});
  visual.addEventListener('drop',e=>e.preventDefault());
- editor.querySelectorAll('button[data-tag]').forEach(btn=>{btn.addEventListener('mousedown',e=>{if(active)e.preventDefault();});btn.addEventListener('click',e=>{if(active){e.stopImmediatePropagation();visual.focus();document.execCommand(btn.dataset.tag==='b'?'bold':'italic');dirty=true;sync();}},true);});
+ editor.querySelectorAll('button[data-tag]').forEach(btn=>{btn.addEventListener('mousedown',e=>{if(active)e.preventDefault();});btn.addEventListener('click',e=>{if(active){e.stopImmediatePropagation();visual.focus();document.execCommand(({b:'bold',i:'italic',u:'underline',s:'strikeThrough'})[btn.dataset.tag]);dirty=true;sync();}},true);});
  editor.querySelector('.reset-text').addEventListener('click',()=>{if(active)toggle.click();},true);
  editor.closest('form').addEventListener('submit',sync);
 }
