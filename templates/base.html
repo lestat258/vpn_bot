@@ -942,11 +942,27 @@
 <style>
 .sidebar .nav-section { color: var(--text-secondary); }
 @media (max-width:768px) {
-  body { --drawer-width: min(300px, calc(100vw - 56px)); }
+  body {
+    --drawer-width: min(300px, calc(100vw - 56px));
+    --menu-bar-height: calc(65px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
   .mobile-menu-bar, .mobile-menu-bar.is-open {
-    position: fixed; top: auto; right: auto;
-    left: calc(16px + env(safe-area-inset-left, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-    min-height: 0; padding: 0; background: transparent;
+    grid-row: 2;
+    position: relative;
+    inset: auto;
+    min-height: var(--menu-bar-height);
+    padding: 8px calc(16px + env(safe-area-inset-right, 0px))
+      calc(8px + env(safe-area-inset-bottom, 0px))
+      calc(16px + env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-body);
   }
   .menu-toggle, .mobile-menu-bar.is-open .menu-toggle {
     margin-left: 0; min-height: 48px; padding: 10px 16px;
@@ -957,9 +973,17 @@
   .mobile-menu-bar.is-open .menu-toggle span { display: inline; }
   .sidebar .nav-link { min-height: 44px; font-size: 14px; }
   .sidebar .nav-section { padding-top: 14px; }
-  .main-content { min-height: 100vh; padding-top: 20px;
-    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
-  .sidebar { padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+  .main-content {
+    grid-row: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-top: 20px;
+    padding-bottom: 16px;
+  }
+  .sidebar {
+    bottom: var(--menu-bar-height);
+    padding-bottom: 16px;
+  }
 }
 </style>
 </head>
