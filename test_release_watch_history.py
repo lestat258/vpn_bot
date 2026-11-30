@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import json
 
 import release_history as history
-from release_watch import cycle
+from release_watch import cycle, update_keyboard
 
 A="a"*40
 B="b"*40
@@ -35,9 +35,15 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await cycle(self.db,discovery(),ready(),self.sender))["sent"],0)
         self.assertEqual((await cycle(self.db,discovery(C),ready(),self.sender))["sent"],1)
         self.assertIn("не допущен",self.sender.await_args.args[0])
+        self.assertIsNone(self.sender.await_args.args[1])
         self.assertEqual((await cycle(self.db,discovery(C),ready(),self.sender))["sent"],0)
         self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],1)
         self.assertIn("Подпись и исходники проверены",self.sender.await_args.args[0])
+        self.assertEqual(self.sender.await_args.args[1],C)
+        keyboard=update_keyboard(C)
+        self.assertEqual(keyboard.inline_keyboard[0][0].text,"🔄 Обновить")
+        self.assertEqual(keyboard.inline_keyboard[0][0].callback_data,"upd_notice_"+C)
+        self.assertIsNone(update_keyboard(None))
         self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],0)
 
     async def test_approved_on_initial_check(self):
