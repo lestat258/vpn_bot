@@ -29,7 +29,22 @@ def index_clients(panel):
     return by_email
 
 
-def import_keys(source, db, clients, people, tariffs, server_id, now):
+def index_traffic_expiry(panel):
+    columns = {row[1] for row in panel.execute("PRAGMA table_info(client_traffics)")}
+    expiry_by_email = defaultdict(list)
+    if {"email", "expiry_time"} <= columns:
+        for email, expiry in panel.execute("SELECT email, expiry_time FROM client_traffics"):
+            expiry_by_email[email].append(expiry)
+    return expiry_by_email
+
+
+def describe_expiry(value):
+    if type(value) is int:
+        return str(value)
+    return "нет значения" if value is None else f"тип {type(value).__name__}"
+
+
+def import_keys(source, db, clients, traffic_expiry, people, tariffs, server_id, now):
     counts = Counter()
     for key in source.execute("SELECT * FROM vpn_keys"):
         matches = clients.get(key["panel_email"], [])
@@ -51,10 +66,19 @@ def import_keys(source, db, clients, people, tariffs, server_id, now):
         if len(uuids) != 1 or len(expiries) != 1 or len(enabled) != 1:
             raise ImportBlocked(f"Ключ #{key['id']}: расхождение между inbound.")
         expiry = expiries.pop()
+        is_enabled = enabled.pop() is True
         if type(expiry) is not int or expiry <= 0:
-            raise ImportBlocked(f"Ключ #{key['id']}: некорректный срок в панели.")
+            source_end = source.execute("SELECT datetime(?)", (key["expires_at"],)).fetchone()[0]
+            traffic = ", ".join(sorted({describe_expiry(value) for value in
+                                       traffic_expiry.get(key["panel_email"], [])}))
+            print(f"Ключ #{key['id']} требует сверки срока | 3x-ui expiryTime: "
+                  f"{describe_expiry(expiry)} | client_traffics: {traffic or 'нет записи'} | "
+                  f"срок в YadrenoVPN: {source_end or 'не определён'} | "
+                  f"в панели: {'включён' if is_enabled else 'выключен'}")
+            counts["expiry_review"] += 1
+            continue
         end = datetime.fromtimestamp(expiry / 1000, timezone.utc)
-        active = enabled.pop() is True and end > now
+        active = is_enabled and end > now
         if not active and end > now:
             counts["disabled_unexpired"] += 1
         if len({inbound_id for inbound_id, _ in matches}) != len(matches):
@@ -76,7 +100,7 @@ def import_keys(source, db, clients, people, tariffs, server_id, now):
     return counts
 
 
-def rehearse(source, db, clients):
+def rehearse(source, db, clients, traffic_expiry):
     for table in ("users", "subscriptions", "payments", "servers"):
         if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
             raise ImportBlocked(f"В базе назначения уже заполнена таблица {table}.")
@@ -123,7 +147,8 @@ def rehearse(source, db, clients):
             VALUES (?, ?, 'historical')
         """, (people[owner], int(trial_tariff[0])))
 
-    keys = import_keys(source, db, clients, people, tariffs, server_id, datetime.now(timezone.utc))
+    keys = import_keys(source, db, clients, traffic_expiry, people, tariffs, server_id,
+                       datetime.now(timezone.utc))
     paid = canceled = held = 0
     for payment in source.execute("SELECT * FROM payments"):
         state = payment["status"]
@@ -158,7 +183,8 @@ def rehearse(source, db, clients):
           f"ограничения пробного доступа: {db.execute('SELECT count(*) FROM trial_claims').fetchone()[0]}")
     print(f"Ключи с привязкой к 3x-ui: {keys['linked']}; действуют: {keys['active']}; "
           f"выключены до истечения срока: {keys['disabled_unexpired']}; "
-          f"истекли и отсутствуют в панели: {keys['expired_missing']}")
+          f"истекли и отсутствуют в панели: {keys['expired_missing']}; "
+          f"требуют сверки срока: {keys['expiry_review']}")
     print(f"История платежей: исполнено {paid}, отменено {canceled}; отложено: {held}")
 
 
@@ -175,7 +201,8 @@ def main():
         draft.execute("PRAGMA foreign_keys=ON")
         draft.execute("BEGIN")
         try:
-            rehearse(source, draft, index_clients(panel))
+            panel.execute("BEGIN")
+            rehearse(source, draft, index_clients(panel), index_traffic_expiry(panel))
         except ImportBlocked as exc:
             parser.exit(1, f"Пробный импорт остановлен. {exc}\n")
         except (KeyError, sqlite3.IntegrityError):
