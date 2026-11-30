@@ -54,6 +54,7 @@ from utils import (
 )
 from xui_client import XUIClient
 from server_manager import server_manager
+from backup_manager import backup_manager  # Preserve legacy process timezone initialization.
 
 router = Router()
 
