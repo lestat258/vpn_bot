@@ -2000,14 +2000,32 @@ def release_action_allowed(status, action, target):
         (action == "rollback" and status["rollbackable"] and status["installed"] == target))
 
 
+@router.callback_query(F.data.startswith("upd_notice_"))
+async def release_notice_confirm(callback: types.CallbackQuery):
+    from callback_navigation import notice_button
+    if not private_admin(callback, ADMIN_ID) or not notice_button(callback.message, callback.data):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    await render_release_confirmation(callback, "install", callback.data.removeprefix("upd_notice_"))
+
+
 @router.callback_query(F.data.startswith("upd_ask_"))
 async def release_confirm(callback: types.CallbackQuery):
     if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
         await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
         return
-    import release_control_client as control
     try:
         action, target = release_action(callback.data, "upd_ask_")
+    except ValueError:
+        await callback.answer("Некорректная версия.", show_alert=True)
+        return
+    await render_release_confirmation(callback, action, target)
+
+
+async def render_release_confirmation(callback, action, target):
+    import release_control_client as control
+    try:
+        control.revision(target)
         status = await control.query()
         if not release_action_allowed(status, action, target):
             raise ValueError("Not admitted")
