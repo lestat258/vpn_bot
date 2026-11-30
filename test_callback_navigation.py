@@ -153,6 +153,17 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.dispatch(self.event("back_to_tariffs"))
         self.handler.assert_awaited_once()
 
+    async def test_expiry_renewal_notice_only_allows_read_only_entry(self):
+        self.message.reply_markup = self.keyboard("expiry_renew_select", "extend_tariff_1_2")
+        await self.rejected(self.event("expiry_renew_select"))
+        for headline in guard.EXPIRY_RENEW_PREFIXES:
+            self.message.text = headline + "Ключ"
+            self.assertTrue(nav.significant_message(self.message))
+            await self.dispatch(self.event("expiry_renew_select"))
+            await self.rejected(self.event("extend_tariff_1_2"))
+        self.assertEqual(self.handler.await_count,3)
+        await self.rejected(self.event("expiry_renew_select",from_user=Object(id=43)))
+
     async def test_navigation_db_error_fails_closed(self):
         token, = self.publish("admin_backup_menu")
         with patch.object(guard,"consume",side_effect=__import__("sqlite3").OperationalError("locked")):
