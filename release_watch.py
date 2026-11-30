@@ -40,7 +40,7 @@ def plan(discovery, status, previous, installed_before):
             f"Установленная версия: {installed[:12]}\n"
             f"Новая версия: {approved[:12]}\n"
             "✅ Подпись и исходники проверены.\n\n"
-            "Для установки откройте Админ-панель → Проверить обновления."))
+            "Нажмите «Обновить», чтобы подтвердить установку."))
     if (previous is not None and remote and remote!=previous[0] and remote!=installed
             and remote!=approved and remote not in installed_before):
         notices.append((remote,"discovered",
@@ -78,7 +78,7 @@ async def cycle(journal, discovery, status, sender, *, installed_before=()):
                 (channel,discovery["candidate"],now))
         for revision,kind,message in claimed:
             try:
-                await asyncio.wait_for(sender(message),timeout=30)
+                await asyncio.wait_for(sender(message, revision if kind=="ready" else None),timeout=30)
             except Exception:
                 LOG.warning("Release watch delivery unconfirmed")
                 outcome="unconfirmed"
@@ -89,6 +89,15 @@ async def cycle(journal, discovery, status, sender, *, installed_before=()):
                            (outcome,channel,revision,kind))
             counts[outcome]+=1
     return counts
+
+
+def update_keyboard(revision):
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    if revision is None:
+        return None
+    target=control.revision(revision)
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🔄 Обновить",callback_data="upd_notice_"+target)]])
 
 
 async def main():
@@ -112,8 +121,8 @@ async def main():
         raise RuntimeError("Invalid administrator")
     bot=Bot(token=decrypt(get_setting("bot_token")))
     try:
-        async def send(message):
-            await bot.send_message(admin,message)
+        async def send(message, revision):
+            await bot.send_message(admin,message,reply_markup=update_keyboard(revision))
         counts=await cycle(DATA_DIR/"updater-watch.db",discovery,status,send,installed_before=previous)
         print("Release watch:",counts)
         if counts["unconfirmed"]:
