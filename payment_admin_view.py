@@ -130,8 +130,7 @@ def load_journal(path, selected="all", page=1, *, month="", query=""):
               COUNT(CASE WHEN status='pending' THEN 1 END) AS pending,
               COUNT(CASE WHEN status='canceled' THEN 1 END) AS canceled,
               COUNT(CASE WHEN is_new=1 AND needs_review=1 THEN 1 END) AS review
-            FROM journal
-        """).fetchone())
+            FROM dated WHERE """ + predicate, args).fetchone())
         months = [row[0] for row in db.execute(cte +
             "SELECT DISTINCT month FROM dated WHERE month IS NOT NULL ORDER BY month DESC")]
         if month and month not in months:
