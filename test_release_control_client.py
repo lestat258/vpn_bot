@@ -52,13 +52,14 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 class AdminUITests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.render=AsyncMock()
+        self.promote=AsyncMock()
         self.cb=SimpleNamespace(data="upd_ask_i_"+TARGET,message=object(),answer=AsyncMock())
         self.allowed=True
         self.current=True
         self.env=load_functions("handlers/admin.py",{"release_buttons","release_action","release_action_allowed",
             "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
             private_admin=lambda *args:self.allowed,callback_is_current=lambda *args:self.current,
-            render_screen=self.render))
+            render_screen=self.render,render_update_notice=self.promote))
 
     async def test_confirmation_does_not_install(self):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
@@ -73,7 +74,8 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         with patch.object(client,"query",AsyncMock(return_value={"state":"accepted"})) as query:
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
-        self.assertIn("Запрос принят",self.render.await_args.args[1])
+        self.render.assert_awaited_once()
+        self.assertIn("отдельным уведомлением",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
 
     async def test_non_admin_and_stale_rejected(self):
@@ -117,12 +119,14 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
             await self.env["release_notice_confirm"](self.cb)
             query.assert_awaited_once_with()
-        self.assertEqual(self.render.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,"upd_do_i_"+TARGET)
-        self.render.reset_mock()
+        self.assertEqual(self.promote.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,"upd_do_i_"+TARGET)
+        self.render.assert_not_awaited()
+        self.promote.reset_mock()
         with patch.object(client,"query",AsyncMock(return_value=ready(candidate="c"*40))) as query:
             await self.env["release_notice_confirm"](self.cb)
             query.assert_awaited_once_with()
         self.render.assert_not_awaited()
+        self.promote.assert_not_awaited()
         self.allowed=False
         with patch.object(client,"query",AsyncMock()) as query:
             await self.env["release_notice_confirm"](self.cb)
@@ -143,3 +147,23 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             query.assert_not_awaited()
         self.cb.message.delete.assert_awaited_once()
         self.render.assert_not_awaited()
+
+    async def test_rejected_request_updates_same_screen(self):
+        self.cb.data="upd_do_r_"+TARGET
+        rendered=SimpleNamespace(message_id=7)
+        self.render.return_value=rendered
+        with patch.object(client,"query",AsyncMock(return_value={"state":"busy"})):
+            await self.env["release_execute"](self.cb)
+        self.assertEqual(self.render.await_count,2)
+        self.assertIs(self.render.await_args.args[0],rendered)
+        self.assertIn("Операция не принята",self.render.await_args.args[1])
+
+    async def test_ambiguous_request_never_retried(self):
+        self.cb.data="upd_do_i_"+TARGET
+        with patch.object(client,"query",AsyncMock(side_effect=TimeoutError)) as query:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+        self.assertIn("Результат запроса неизвестен",self.render.await_args.args[1])
+
+    def test_removed_test_label(self):
+        self.assertNotIn("Тестовый пакет",client.describe(ready()))
