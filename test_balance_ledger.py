@@ -21,9 +21,10 @@ class BalanceTests(unittest.TestCase):
                 tariff_id INTEGER,amount_rub REAL,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,is_legacy INTEGER DEFAULT 0,
                 payment_state TEXT,vpn_state TEXT,tax_state TEXT,refund_state TEXT DEFAULT 'none',
-                subscription_id INTEGER, receipt_uuid TEXT, receipt_url TEXT,
+                subscription_id INTEGER, receipt_uuid TEXT, receipt_url TEXT, created_at TEXT,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
-            CREATE TABLE tax_receipts(payment_id TEXT, receipt_uuid TEXT);
+            CREATE TABLE tax_receipts(payment_id TEXT, receipt_uuid TEXT, receipt_url TEXT,
+                amount REAL, description TEXT, user_id INTEGER);
             CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
             INSERT INTO users VALUES(42,0,0),(43,0,0);
             INSERT INTO settings VALUES('tax_enabled','false');
@@ -244,7 +245,7 @@ class BalanceTests(unittest.TestCase):
     def test_full_deposit_refund_with_receipt_stays_in_review(self):
         self.prepare_refund_review("10.50")
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO tax_receipts VALUES ('new', 'receipt-1')")
+            db.execute("INSERT INTO tax_receipts(payment_id, receipt_uuid) VALUES ('new', 'receipt-1')")
         self.assertEqual(self.settle_refund("10.50"), "settled")
         self.assertEqual(self.read("SELECT refund_state FROM payment_processing"), [("full_review",)])
 

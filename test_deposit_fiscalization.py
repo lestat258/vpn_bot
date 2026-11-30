@@ -17,11 +17,6 @@ class DepositFiscalTests(unittest.TestCase):
         self.path=self.f.path
         with sqlite3.connect(self.path) as db:
             db.executescript("""
-                ALTER TABLE payment_processing ADD COLUMN receipt_uuid TEXT;
-                ALTER TABLE payment_processing ADD COLUMN receipt_url TEXT;
-                ALTER TABLE payment_processing ADD COLUMN created_at TEXT;
-                CREATE TABLE tax_receipts(payment_id TEXT,receipt_uuid TEXT,receipt_url TEXT,
-                    amount REAL,description TEXT,user_id INTEGER);
                 INSERT INTO settings VALUES('tax_deposit_policy','npd_prepayment');
                 UPDATE settings SET value='true' WHERE key='tax_enabled';
             """)
