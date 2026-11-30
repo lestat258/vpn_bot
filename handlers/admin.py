@@ -1938,6 +1938,7 @@ def release_buttons(status):
             buttons.append([types.InlineKeyboardButton(text="↩️ Откатить обновление",
                 callback_data="upd_ask_r_" + status["installed"])])
     buttons.extend([
+        [types.InlineKeyboardButton(text="📋 История обновлений", callback_data="upd_history_0")],
         [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
         [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
     ])
@@ -2048,6 +2049,32 @@ async def release_execute(callback: types.CallbackQuery):
         text = ("Запрос принят. Итог проверяйте после перезапуска." if outcome["state"] == "accepted"
                 else "Операция не принята. Проверьте статус обновлений.")
     await render_screen(callback.message, text, reply_markup=release_buttons({}))
+
+
+@router.callback_query(F.data.startswith("upd_history_"))
+async def release_history_screen(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    from release_history import load, page
+    try:
+        raw = callback.data.removeprefix("upd_history_")
+        if not raw.isascii() or not raw.isdecimal() or len(raw)>6:
+            raise ValueError("Invalid history page")
+        events = await asyncio.to_thread(load)
+        text, current, total = page(events, int(raw))
+    except (OSError, ValueError, TypeError):
+        text = "⚠️ История обновлений недоступна."
+        current, total = 0, 1
+    navigation = []
+    if current>0:
+        navigation.append(types.InlineKeyboardButton(text="⬅️",callback_data=f"upd_history_{current-1}"))
+    if current+1<total:
+        navigation.append(types.InlineKeyboardButton(text="➡️",callback_data=f"upd_history_{current+1}"))
+    buttons = [navigation] if navigation else []
+    buttons.append([types.InlineKeyboardButton(text="🔙 К обновлениям",callback_data="admin_check_updates")])
+    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
+    await callback.answer()
 
 
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
