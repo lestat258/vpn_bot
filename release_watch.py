@@ -93,11 +93,12 @@ async def cycle(journal, discovery, status, sender, *, installed_before=()):
 
 def update_keyboard(revision):
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    if revision is None:
-        return None
-    target=control.revision(revision)
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-        text="🔄 Обновить",callback_data="upd_notice_"+target)]])
+    rows=[]
+    if revision is not None:
+        target=control.revision(revision)
+        rows.append([InlineKeyboardButton(text="🔄 Обновить",callback_data="upd_notice_"+target)])
+    rows.append([InlineKeyboardButton(text="✅ ОК",callback_data="upd_dismiss")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def main():
