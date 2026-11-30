@@ -180,6 +180,25 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.rejected(self.event(entry))
         self.handler.assert_awaited_once()
 
+    async def test_dismiss_is_limited_to_update_notifications(self):
+        value="upd_dismiss"
+        self.message.reply_markup=self.keyboard(value,"back_to_tariffs")
+        await self.rejected(self.event(value))
+        for headline in guard.UPDATE_RESULT_PREFIXES:
+            self.message.text=headline+"\nVPN4US · TEST\nВерсия: abc"
+            self.assertTrue(nav.significant_message(self.message))
+            await self.dispatch(self.event(value))
+            await self.rejected(self.event("back_to_tariffs"))
+        for headline in guard.UPDATE_NOTICE_PREFIXES+guard.UPDATE_DISCOVERY_PREFIXES:
+            self.message.text=headline+"\nВерсия: abc"
+            await self.dispatch(self.event(value))
+            await self.rejected(self.event("back_to_tariffs"))
+        await self.rejected(self.event(value,from_user=Object(id=43)))
+        self.message.text="✅ Обновление успешно завершено\n\nWrong service"
+        await self.rejected(self.event(value))
+        self.handler.assert_awaited()
+        self.assertEqual(self.handler.await_count,len(guard.UPDATE_MESSAGE_PREFIXES))
+
     async def test_navigation_db_error_fails_closed(self):
         token, = self.publish("admin_backup_menu")
         with patch.object(guard,"consume",side_effect=__import__("sqlite3").OperationalError("locked")):
