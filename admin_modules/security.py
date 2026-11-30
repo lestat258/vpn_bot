@@ -2,7 +2,7 @@
 from runtime_config import DB_PATH, TEMPLATE_DIR
 import sqlite3
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
 from .auth import check_auth, log_admin_action
@@ -55,8 +55,26 @@ async def get_2fa_qr(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     username = get_setting('admin_username') or 'admin'
+    if two_factor_auth.get_status()["enabled"]:
+        return JSONResponse({"success": False}, status_code=409, headers={"Cache-Control": "no-store"})
     qr_data = two_factor_auth.get_qr_code(username)
-    return qr_data
+    return JSONResponse(qr_data, headers={"Cache-Control": "no-store"})
+
+@security_router.post("/2fa/regenerate")
+async def regenerate_2fa(request: Request):
+    if not check_auth(request):
+        return JSONResponse({"success": False}, status_code=401)
+    if request.headers.get("x-2fa-action") != "regenerate":
+        return JSONResponse({"success": False}, status_code=403)
+    if two_factor_auth.get_status()["enabled"]:
+        return JSONResponse({"success": False}, status_code=409)
+    data = await request.json()
+    password = get_setting("admin_password")
+    if not password or data.get("password") != password:
+        return JSONResponse({"success": False, "message": "Неверный пароль"}, status_code=403)
+    two_factor_auth.generate_secret()
+    log_admin_action(None, "2fa_regenerate", "Обновлён ключ настройки 2FA")
+    return JSONResponse({"success": True}, headers={"Cache-Control": "no-store"})
 
 @security_router.get("/2fa/status")
 async def get_2fa_status(request: Request):
