@@ -306,12 +306,10 @@ def expiry_renewal_choices(path, owner):
         except (ValueError, TypeError):
             continue
         tariff = renewal_tariff(path, tariffs.get(sid))
-        caption = f"🔑 №{sid} {name} ({'до' if current else 'истёк'} {label})"
+        caption = f"🔑 №{sid} · {'до' if current else 'истёк'} {label}"
         if tariff:
-            caption += f" · {tariff[2]:.2f} ₽ / {tariff[3]} дн."
             action = f"extend_tariff_{tariff[0]}_{sid}"
         else:
-            caption += " · выбрать тариф"
             action = f"renew_from_key_{sid}"
         buttons.append([types.InlineKeyboardButton(text=caption, callback_data=action)])
     return buttons
