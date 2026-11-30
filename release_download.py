@@ -113,3 +113,18 @@ def run(controller,repo):
     with locked(controller.state/"download.lock"):
         target,bundle=fetch_bundle(repo,controller.engine.channel)
         return stage(controller,target,bundle)
+
+
+def main():
+    import socket
+    from release_engine import Engine
+    from release_node1 import APP, STATE, DB, NodeServices
+    require(os.geteuid()==0 and socket.gethostname().split(".")[0]=="node1","Test downloader only")
+    os.umask(0o077)
+    engine=Engine(app=APP,state=STATE,db=DB,public_key=STATE/"test-public.pem",
+                  channel="test",services=NodeServices(),lock_path="/run/vpn4us-test-release.lock")
+    print("Release download:",run(Controller(engine),STATE/"download-repo.git"))
+
+
+if __name__=="__main__":
+    main()
