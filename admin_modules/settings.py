@@ -186,7 +186,7 @@ async def bot_texts_page(request: Request):
         return RedirectResponse("/")
     from bot_text_defaults import DEFAULT_TEXTS
     stored = get_all_settings()
-    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "csrf": activation_token(request)})
+    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "csrf": activation_token(request)})
 
 @settings_router.post("/bot-texts")
 async def save_bot_texts(request: Request):
