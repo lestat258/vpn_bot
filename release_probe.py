@@ -1,2 +1,2 @@
-"""Harmless marker for STABLE bootstrap acceptance."""
-VERSION = "stable-bootstrap"
+"""Harmless marker for STABLE Telegram acceptance."""
+VERSION = "stable-telegram-acceptance-1"
