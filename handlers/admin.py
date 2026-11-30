@@ -2000,6 +2000,20 @@ def release_action_allowed(status, action, target):
         (action == "rollback" and status["rollbackable"] and status["installed"] == target))
 
 
+@router.callback_query(F.data == "upd_dismiss")
+async def release_dismiss_notice(callback: types.CallbackQuery):
+    from callback_navigation import notice_button
+    if not private_admin(callback, ADMIN_ID) or not notice_button(callback.message, callback.data):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    try:
+        await callback.message.delete()
+    except TelegramAPIError:
+        await callback.answer("Не удалось удалить сообщение. Возможно, истёк срок удаления в Telegram.", show_alert=True)
+        return
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("upd_notice_"))
 async def release_notice_confirm(callback: types.CallbackQuery):
     from callback_navigation import notice_button
