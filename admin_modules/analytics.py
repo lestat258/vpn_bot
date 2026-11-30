@@ -9,7 +9,9 @@ import sqlite3
 from .auth import check_auth
 
 analytics_router = APIRouter(tags=["analytics"])
+from date_display import display_date
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 
 @analytics_router.get("/analytics", response_class=HTMLResponse)
 async def analytics_page(request: Request):
