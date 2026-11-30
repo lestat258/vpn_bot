@@ -174,8 +174,13 @@ for attempt in {1..15}; do
     sleep 1
 done
 
-# Preserve the initial credentials for the operator even if ACME needs a retry.
-printf 'Логин — admin\nВременный пароль — %s\n' "$initial_password"
-bash deploy/setup_https.sh --admin-only "$domain" "$email"
-printf 'Режим ЮKassa — %s\n' "$payment_mode"
-printf '%s\n' 'Войдите в админку и смените временный пароль.'
+https_status=0
+bash deploy/setup_https.sh --admin-only "$domain" "$email" || https_status=$?
+if (( https_status == 0 )); then
+    printf 'Режим ЮKassa — %s\n' "$payment_mode"
+    printf '%s\n' 'Смените временный пароль при первом входе.'
+else
+    printf '%s\n' 'Настройка HTTPS завершилась ошибкой. Сохраните данные для первого входа.' >&2
+fi
+printf '\n=== ДАННЫЕ ДЛЯ ПЕРВОГО ВХОДА ===\nЛогин: admin\nВременный пароль: %s\n' "$initial_password"
+exit "$https_status"
