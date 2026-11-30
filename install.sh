@@ -7,6 +7,10 @@ fail() {
     exit 1
 }
 
+payment_mode=${VPN4US_PAYMENT_MODE-live}
+[[ $payment_mode == live || $payment_mode == test ]] ||
+    fail 'VPN4US_PAYMENT_MODE должен быть live или test.'
+
 [[ $EUID == 0 ]] || fail 'Запустите через sudo.'
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 app_dir=/opt/vpn4us
@@ -85,6 +89,7 @@ User=vpn4us
 WorkingDirectory=$app_dir
 UMask=0077
 Environment=VPN4US_DATA_DIR=$data_dir
+Environment=VPN4US_PAYMENT_MODE=$payment_mode
 Environment=VPN4US_ADMIN_BIND=127.0.0.1
 Environment=VPN4US_ACTIVATION_URL=$public_url
 Environment=VPN4US_ADMIN_ALLOWED_HOSTS=$domain,localhost,127.0.0.1
@@ -108,6 +113,7 @@ User=vpn4us
 WorkingDirectory=$app_dir
 UMask=0077
 Environment=VPN4US_DATA_DIR=$data_dir
+Environment=VPN4US_PAYMENT_MODE=$payment_mode
 Environment=VPN4US_WEBHOOK_BIND=127.0.0.1
 ExecStart=$app_dir/venv/bin/python $app_dir/$component.py
 Restart=on-failure
@@ -137,4 +143,5 @@ done
 # Preserve the initial credentials for the operator even if ACME needs a retry.
 printf 'Логин — admin\nВременный пароль — %s\n' "$initial_password"
 bash deploy/setup_https.sh --admin-only "$domain" "$email"
+printf 'Режим ЮKassa — %s\n' "$payment_mode"
 printf '%s\n' 'Войдите в админку и смените временный пароль.'
