@@ -88,6 +88,35 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
         self.assertEqual(nav._read(self.key),(10,"text"))
 
+    async def test_update_notice_becomes_single_active_screen(self):
+        from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+        from callback_navigation import consume
+        target="a"*40
+        value="upd_notice_"+target
+        old=7
+        nav._save(self.key,old,"text")
+        notice=self.message(mid=8,text="📦 Доступно обновление VPN4US · TEST\n\nНовая версия: "+target[:12]+"\n",
+            markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Обновить",callback_data=value)]]))
+        confirmation=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Подтвердить",callback_data="upd_do_i_"+target)]])
+        await nav.render_update_notice(notice,value,"Подтвердить?",reply_markup=confirmation)
+        notice.edit_text.assert_awaited_once()
+        notice.answer.assert_not_awaited()
+        notice.delete.assert_not_awaited()
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=old)
+        self.assertEqual(nav._read(self.key),(8,"text"))
+        token=notice.edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+        self.assertEqual(consume(self.key,8,token)[token],"upd_do_i_"+target)
+        with self.assertRaises(ValueError):
+            await nav.render_update_notice(notice,value,"Подтвердить?",reply_markup=confirmation)
+        notice.edit_text.assert_awaited_once()
+
+    async def test_update_notice_cannot_promote_other_notification(self):
+        m=self.message(mid=8,text="✅ Подписка продлена!")
+        with self.assertRaises(ValueError):
+            await nav.render_update_notice(m,"upd_notice_"+"a"*40,"Confirm")
+        m.answer.assert_not_awaited()
+        m.edit_text.assert_not_awaited()
+
     async def test_callback_replacement_no_duplicate_delete(self):
         nav._save(self.key,7,"photo")
         m=self.message(mid=7,text=None,result_id=10)
