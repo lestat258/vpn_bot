@@ -82,6 +82,19 @@ def record_refund(path, payment_id, aggregate):
             return "needs_review"
         if j['tax_state'] == 'queued':
             db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?", (payment_id,))
+        # A deliberately skipped fiscal operation has no receipt to cancel.
+        # Balance deposits have separate reversal obligations; do not close them here.
+        if (aggregate == amount and p["tariff_id"] > 0 and p["status"] == "paid"
+                and j["vpn_state"] == "done" and j["tax_state"] == "skipped"
+                and not j["receipt_uuid"] and not j["receipt_url"]
+                and state in ("none", "full_review")
+                and not db.execute("SELECT 1 FROM tax_receipts WHERE payment_id=?",
+                                   (payment_id,)).fetchone()):
+            db.execute("""
+                UPDATE payment_processing SET refund_state='full_done',
+                    updated_at=CURRENT_TIMESTAMP WHERE payment_id=?
+            """, (payment_id,))
+            return "full_done"
         if state != "none":
             # Any prior partial/manual handling is ambiguous; no automated second effect.
             if state == "partial_review" and aggregate == amount:
