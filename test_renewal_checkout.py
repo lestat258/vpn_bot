@@ -14,6 +14,8 @@ ROOT=Path(__file__).resolve().parent
 
 
 def load_functions(path,names,env):
+    from date_display import display_date
+    env.setdefault("display_date",display_date)
     tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
     nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
