@@ -405,14 +405,15 @@ async def cancel_custom_deposit(callback: types.CallbackQuery, state: FSMContext
 
 
 async def create_deposit_payment(bot, owner, amount, request_key):
-    from yookassa import Payment
+    from payment_provider import get_payment_provider
     username=(await bot.get_me()).username
     if not username:
         raise RuntimeError("Bot username unavailable")
     value=rubles(amount)
     # Deterministic for repeated delivery of the same Telegram event.
     key=hashlib.sha256(f"vpn4us-deposit:{owner}:{request_key}".encode()).hexdigest()
-    payment=await asyncio.to_thread(Payment.create,{
+    provider=await asyncio.to_thread(get_payment_provider,DB_PATH)
+    payment=await asyncio.to_thread(provider.create,{
         "amount":{"value":f"{value:.2f}","currency":"RUB"},
         "confirmation":{"type":"redirect","return_url":f"https://t.me/{username}"},
         "capture":True,"description":f"Пополнение баланса на {value:.2f} ₽",

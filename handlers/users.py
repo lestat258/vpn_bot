@@ -48,7 +48,6 @@ from utils import (
 )
 from xui_client import XUIClient
 from server_manager import server_manager
-from yookassa import Payment
 
 router = Router()
 

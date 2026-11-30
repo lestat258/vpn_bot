@@ -1,6 +1,5 @@
 """Explicit read-only provider/receipt check, no payment or income mutations."""
 import asyncio
-import base64
 import re
 import sqlite3
 from contextlib import closing
@@ -25,34 +24,28 @@ def order_snapshot(path, order_id):
         return dict(p), dict(j) if j else {}, [dict(r) for r in receipts]
 
 
-def provider_credentials(path):
-    """The settings form stores YooKassa keys in plaintext; support existing encrypted keys
-    without importing encryption.py (which performs migration on import)."""
-    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
-        settings=dict(db.execute("SELECT key,value FROM settings WHERE key IN ('yookassa_shop_id','yookassa_secret_key','encryption_key')"))
-    shop=settings["yookassa_shop_id"]
-    secret=settings["yookassa_secret_key"]
-    if not isinstance(secret,str) or not re.fullmatch(r"(live|test)_[A-Za-z0-9_-]+",secret):
-        from cryptography.fernet import Fernet
-        secret=Fernet(base64.urlsafe_b64decode(settings["encryption_key"])).decrypt(base64.urlsafe_b64decode(secret)).decode()
-    if not re.fullmatch(r"(live|test)_[A-Za-z0-9_-]+",secret) or not str(shop).isdigit():
-        raise ValueError("Unsupported credentials")
-    return str(shop),secret
-
-
 async def provider_read(path, payment_id):
-    import httpx
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",payment_id):
         raise ValueError("Invalid payment id")
-    shop,secret=await asyncio.to_thread(provider_credentials,path)
-    from payment_mode import require_key, require_provider_mode
-    require_key(secret)
-    async with httpx.AsyncClient(timeout=15,follow_redirects=False,trust_env=False) as client:
-        response=await client.get("https://api.yookassa.ru/v3/payments/"+payment_id,auth=(shop,secret))
-        response.raise_for_status()
-        data=response.json()
-        require_provider_mode(data.get('test'))
-        return data
+    from payment_provider import get_payment_provider
+    from payment_mode import require_provider_mode
+    provider=await asyncio.to_thread(get_payment_provider,path)
+    payment=await asyncio.to_thread(provider.find_one,payment_id)
+    require_provider_mode(getattr(payment,"test",None))
+    amount=getattr(payment,"amount",None)
+    refunded=getattr(payment,"refunded_amount",None)
+    return {
+        "id":getattr(payment,"id",None),
+        "status":getattr(payment,"status",None),
+        "paid":getattr(payment,"paid",None),
+        "amount":{"currency":getattr(amount,"currency",None),"value":getattr(amount,"value",None)},
+        "metadata":getattr(payment,"metadata",None),
+        "test":getattr(payment,"test",None),
+        "captured_at":getattr(payment,"captured_at",None),
+        "refunded_amount":({"currency":getattr(refunded,"currency",None),
+                            "value":getattr(refunded,"value",None)} if refunded is not None else None),
+        "provider_name":getattr(provider,"display_name","Платёжный провайдер"),
+    }
 
 
 async def fiscal_read(path, uid, amount):
@@ -111,8 +104,9 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
     try:
         data=await asyncio.wait_for((provider or provider_read)(path,p["payment_id"]),20)
         state,refunded=provider_state(p,data)
-        add("ЮKassa",{"succeeded":"Оплачен","pending":"Ожидает","canceled":"Отменён","waiting_for_capture":"Ожидает подтверждения"}[state])
-        add("Возвращено в ЮKassa",f"{refunded:.2f} ₽" if refunded is not None else "Не указано")
+        provider_name=data.get("provider_name","ЮKassa")
+        add(provider_name,{"succeeded":"Оплачен","pending":"Ожидает","canceled":"Отменён","waiting_for_capture":"Ожидает подтверждения"}[state])
+        add(f"Возвращено в {provider_name}",f"{refunded:.2f} ₽" if refunded is not None else "Не указано")
         expected={"paid":"succeeded","pending":"pending","canceled":"canceled"}.get(p["status"])
         payment_ok=expected==state
         if not payment_ok:

@@ -168,42 +168,20 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
         if not allow_recovery or not await asyncio.to_thread(has_unbound,DB_PATH):
             return None, web.Response(status=404,text="Not Found")
 
-    shop_id = get_setting("yookassa_shop_id")
-    stored_secret = get_setting("yookassa_secret_key")
-
-    if not shop_id or not stored_secret:
-        logger.error("YooKassa credentials missing")
-        return None, web.Response(status=503, text="Unavailable")
-
     try:
-        from encryption import decrypt
-        secret = decrypt(stored_secret)
-    except Exception:
-        secret = stored_secret
-
-    from payment_mode import require_key, require_provider_mode
-    try:
-        require_key(secret)
-    except ValueError:
-        return None, web.Response(status=503,text="Payment mode unavailable")
-
-    def verify_payment():
-        from yookassa import Configuration, Payment
-        Configuration.account_id = str(shop_id)
-        Configuration.secret_key = secret
-        return Payment.find_one(payment_id)
-
-    try:
-        verified = await asyncio.to_thread(verify_payment)
+        from payment_provider import get_payment_provider
+        provider = await asyncio.to_thread(get_payment_provider, DB_PATH)
+        verified = await asyncio.to_thread(provider.find_one, payment_id)
     except Exception as exc:
         logger.error(
-            "YooKassa API error: %s",
+            "Payment provider API error: %s",
             type(exc).__name__
         )
         return None, web.Response(status=503, text="Unavailable")
 
+    from payment_mode import require_provider_mode
     try:
-        require_provider_mode(getattr(verified,"test",None))
+        require_provider_mode(getattr(verified, "test", None))
     except ValueError:
         return None, web.Response(status=403,text="Payment mode mismatch")
 
@@ -280,26 +258,10 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
 
 
 async def fetch_verified_refund(refund_id):
-    """Look up the refund at YooKassa; do not trust the event's fields."""
-    shop_id = get_setting("yookassa_shop_id")
-    stored_secret = get_setting("yookassa_secret_key")
-    if not shop_id or not stored_secret:
-        raise RuntimeError("Provider credentials unavailable")
-    try:
-        from encryption import decrypt
-        secret = decrypt(stored_secret)
-    except Exception:
-        secret = stored_secret
-
-    from payment_mode import require_key
-    require_key(secret)
-    def lookup():
-        from yookassa import Configuration, Refund
-        Configuration.account_id = str(shop_id)
-        Configuration.secret_key = secret
-        return Refund.find_one(refund_id)
-
-    return await asyncio.to_thread(lookup)
+    """Look up a refund through the configured provider, never trust the event."""
+    from payment_provider import get_payment_provider
+    provider = await asyncio.to_thread(get_payment_provider, DB_PATH)
+    return await asyncio.to_thread(provider.find_refund, refund_id)
 
 
 async def verify_full_refund(payment_id):
