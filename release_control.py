@@ -56,7 +56,13 @@ class Controller:
 
     def package(self, target):
         require(isinstance(target, str) and SHA40.fullmatch(target), "Invalid revision")
-        return tx.trusted_directory(tx.trusted_directory(self.state / "packages") / target)
+        package = tx.trusted_directory(tx.trusted_directory(self.state / "packages") / target)
+        for item in package.rglob("*"):
+            if item.is_dir() and not item.is_symlink():
+                tx.trusted_directory(item)
+            else:
+                tx.metadata(item)
+        return package
 
     def verify_candidate(self, target):
         require(self.candidate() == target, "Candidate not approved")
@@ -102,7 +108,7 @@ class Controller:
         result = self.last_result()
         pending = self.engine.pending.exists() or self.engine.pending.is_symlink()
         # A worker killed after acceptance must not silently retry.
-        interrupted = bool(result and result["state"] == "accepted")
+        interrupted = bool(result and result["state"] in ("accepted", "recovery_required"))
         recovery = pending or interrupted
         candidate = None
         installable = rollbackable = False
@@ -128,6 +134,7 @@ class Controller:
         except ValueError:
             reply({"state":"rejected"})
             return
+        admitted = False
         try:
             with locked(self.lock):
                 if action == "status":
@@ -140,8 +147,8 @@ class Controller:
                 else:
                     require(status["rollbackable"] and status["installed"] == revision, "Rollback not admitted")
                 self.save_result(action, revision, "accepted")
-                # The bot can disconnect or restart after the durable acceptance.
-                # Never depend on its connection to complete the operation.
+                admitted = True
+                # A disconnected client must not cancel an accepted operation.
                 try:
                     reply({"state":"accepted","action":action,"revision":revision})
                 except OSError:
@@ -154,17 +161,15 @@ class Controller:
                 except Exception:
                     pending = self.engine.pending.exists() or self.engine.pending.is_symlink()
                     self.save_result(action, revision, "recovery_required" if pending else "failed")
-                    raise
                 else:
                     self.save_result(action, revision, "succeeded")
         except BlockingIOError:
-            reply({"state":"busy"})
+            if not admitted:
+                reply({"state":"busy"})
         except (ValueError, OSError, RuntimeError, SyntaxError):
-            # If accepted, no second response: outcome is persisted separately.
-            result = self.last_result()
-            if result and result["action"] == action and result["revision"] == revision and result["state"] in ("failed","recovery_required","accepted"):
-                return
-            reply({"state":"rejected"})
+            if not admitted:
+                reply({"state":"rejected"})
+
 
 
 def serve(source, destination, controller):
