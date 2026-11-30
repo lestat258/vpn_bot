@@ -69,8 +69,8 @@ async def login(request: Request, username: str = Form(...), password: str = For
         session_id = str(uuid.uuid4())
         sessions[session_id] = True
 
-        client_ip = request.headers.get("X-Forwarded-For", request.client.host)
-        log_admin_action(None, 'login', f'Успешный вход с IP: {client_ip}')
+        client_ip = request.client.host if request.client else None
+        log_admin_action(None, 'login', 'Успешный вход', ip=client_ip)
 
         if get_setting('first_login') == 'true':
             response = RedirectResponse("/change-password", status_code=302)
