@@ -21,33 +21,7 @@
                     <label>Код промокода</label>
                     <input type="text" class="form-control" name="code" placeholder="Введите код" required>
                 </div>
-                <div class="form-group">
-                    <label>Тип активации</label>
-                    <select class="form-control" name="trigger_type" id="trigger_type" onchange="toggleTriggerParams()">
-                        <option value="manual">✋ Ручная активация</option>
-                        <option value="referrals">👥 Рефералы</option>
-                        <option value="purchases">🛒 Покупки</option>
-                        <option value="subscription_days">📅 Дни подписки</option>
-                        <option value="first_payment">💳 Первая оплата</option>
-                    </select>
-                </div>
-            </div>
-
-            <div id="trigger_params" class="hidden" style="display:none;">
-                <div class="row">
-                    <div class="form-group">
-                        <label>Целевое значение</label>
-                        <input type="number" class="form-control" name="trigger_target" placeholder="Например: 5" min="1">
-                    </div>
-                    <div class="form-group">
-                        <label>Описание триггера</label>
-                        <input type="text" class="form-control" name="trigger_description" placeholder="Описание для пользователя" value="Достижение цели">
-                    </div>
-                </div>
-                <div class="alert alert-info" id="trigger_info">
-                    <span>ℹ️ </span>
-                    <span id="trigger_description">При достижении цели промокод активируется автоматически</span>
-                </div>
+                <input type="hidden" name="trigger_type" value="manual">
             </div>
 
             <div class="row">
@@ -84,7 +58,7 @@
     </div>
     <div class="card-body">
         <div class="table-wrapper">
-            <table class="table">
+            <table class="mobile-records table">
                 <thead>
                     <tr>
                         <th>Код</th>
@@ -98,13 +72,13 @@
                 <tbody>
                     {% for promo in promocodes %}
                     <tr>
-                        <td><code>{{ promo[1] }}</code></td>
-                        <td>
+                        <td data-label="Код"><code>{{ promo[1] }}</code></td>
+                        <td data-label="Скидка">
                             {% if promo[2] > 0 %}{{ promo[2] }}%{% endif %}
                             {% if promo[3] > 0 %}{{ promo[3] }}₽{% endif %}
                             {% if promo[2] == 0 and promo[3] == 0 %}0{% endif %}
                         </td>
-                        <td>
+                        <td data-label="Тип">
                             {% if promo[7] == 'manual' %}
                             <span class="badge badge-secondary">✋ Ручной</span>
                             {% elif promo[7] == 'referrals' %}
@@ -119,15 +93,15 @@
                             <span class="badge badge-secondary">{{ promo[7] }}</span>
                             {% endif %}
                         </td>
-                        <td>{{ promo[6] }}/{{ promo[5] }}</td>
-                        <td>
+                        <td data-label="Использовано">{{ promo[6] }}/{{ promo[5] }}</td>
+                        <td data-label="Статус">
                             {% if promo[8] == 1 %}
                             <span class="badge badge-success">✅ Активен</span>
                             {% else %}
                             <span class="badge badge-danger">❌ Неактивен</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-label="Действия">
                             <div class="btn-group">
                                 <a href="/promocodes/edit/{{ promo[0] }}" class="btn btn-primary btn-sm"><i class="fas fa-pen"></i></a>
                                 <form method="POST" action="/promocodes/delete/{{ promo[0] }}" style="display:inline;">
@@ -143,25 +117,4 @@
     </div>
 </div>
 
-<script>
-function toggleTriggerParams() {
-    const triggerType = document.getElementById('trigger_type').value;
-    const paramsDiv = document.getElementById('trigger_params');
-    const descriptionSpan = document.getElementById('trigger_description');
-    const descriptions = {
-        'manual': 'Промокод активируется вручную администратором',
-        'referrals': 'Пригласите указанное количество друзей по реферальной ссылке',
-        'purchases': 'Совершите указанное количество покупок в боте',
-        'subscription_days': 'Наберите указанное количество дней с активной подпиской',
-        'first_payment': 'Промокод активируется после первой оплаты'
-    };
-    if (triggerType === 'manual') {
-        paramsDiv.style.display = 'none';
-    } else {
-        paramsDiv.style.display = 'block';
-        descriptionSpan.textContent = descriptions[triggerType] || 'При достижении цели промокод активируется автоматически';
-    }
-}
-document.addEventListener('DOMContentLoaded', toggleTriggerParams);
-</script>
 {% endblock %}

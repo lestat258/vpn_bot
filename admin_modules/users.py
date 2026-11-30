@@ -1,78 +1,59 @@
 """Модуль управления пользователями"""
+from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+import asyncio
 import sqlite3
+from admin_user_list import load_users, user_list_query
 from datetime import datetime
 
 from .auth import check_auth, log_admin_action
 
 users_router = APIRouter(tags=["users"])
-templates = Jinja2Templates(directory="/opt/vpn-bot/templates")
+from date_display import display_date
+templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 
 @users_router.get("/users", response_class=HTMLResponse)
 async def users_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
-    c = conn.cursor()
-    c.execute('''
-        SELECT u.id, u.telegram_id, u.username, u.first_name,
-               CASE WHEN s.id IS NOT NULL AND datetime(s.end_date) > datetime('now') THEN 1 ELSE 0 END as has_active,
-               s.end_date, u.is_blocked
-        FROM users u
-        LEFT JOIN subscriptions s ON u.telegram_id = s.telegram_id AND s.is_active = 1
-        GROUP BY u.telegram_id
-        ORDER BY u.created_at DESC LIMIT 100
-    ''')
-    users = c.fetchall()
+    params = request.query_params
+    context = await asyncio.to_thread(
+        load_users, DB_PATH, params.get("status", "all"), params.get("page", "1"),
+        month=params.get("month", ""), query=params.get("q", ""),
+    )
+    current = dict(status=context["selected"], month=context["month"], query=context["q"])
+    context["list_query"] = user_list_query(**current, page=context["page"])
+    context["previous_query"] = user_list_query(**current, page=context["page"]-1)
+    context["next_query"] = user_list_query(**current, page=context["page"]+1)
+    return templates.TemplateResponse("users.html", {"request": request, **context})
 
-    c.execute('SELECT COUNT(*) FROM users')
-    total_users = c.fetchone()[0]
-
-    c.execute('''SELECT COUNT(DISTINCT u.telegram_id) FROM users u
-                 JOIN subscriptions s ON u.telegram_id = s.telegram_id
-                 WHERE s.is_active = 1 AND datetime(s.end_date) > datetime('now')''')
-    active_users = c.fetchone()[0]
-
-    c.execute('''SELECT COUNT(*) FROM users
-                 WHERE telegram_id NOT IN (SELECT DISTINCT telegram_id FROM subscriptions WHERE is_active = 1)''')
-    inactive_users = c.fetchone()[0]
-
-    c.execute('SELECT COUNT(*) FROM users WHERE is_blocked = 1')
-    blocked_users = c.fetchone()[0]
-    conn.close()
-
-    return templates.TemplateResponse("users.html", {
-        "request": request,
-        "users": users,
-        "total_users": total_users,
-        "active_users": active_users,
-        "inactive_users": inactive_users,
-        "blocked_users": blocked_users
-    })
 
 @users_router.post("/users/toggle-block/{telegram_id}")
 async def toggle_block_user(request: Request, telegram_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('UPDATE users SET is_blocked = NOT is_blocked WHERE telegram_id = ?', (telegram_id,))
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
-    return RedirectResponse("/users", status_code=302)
+    log_admin_action(None, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
+    params = request.query_params
+    back = user_list_query(params.get("status"), params.get("month"), params.get("q"), params.get("page"))
+    return RedirectResponse("/users?" + back, status_code=303)
 
 @users_router.get("/users/{telegram_id}")
 async def user_detail(request: Request, telegram_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('SELECT id, telegram_id, username, first_name, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
     user = c.fetchone()
@@ -104,6 +85,8 @@ async def user_detail(request: Request, telegram_id: int):
         "request": request,
         "user": user,
         "subscriptions": subscriptions,
+        "list_query": user_list_query(request.query_params.get("status"), request.query_params.get("month"),
+                                      request.query_params.get("q"), request.query_params.get("page")),
         "payments": payments,
         "tariffs": tariffs,
         "now": datetime.now().isoformat()
@@ -116,7 +99,7 @@ async def add_key_page(request: Request, telegram_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
     
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1')
     tariffs = c.fetchall()
@@ -137,7 +120,7 @@ async def add_key_submit(request: Request, telegram_id: int,
     
     from services import vpn_service
     
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('SELECT name, traffic_gb, ip_limit FROM tariffs WHERE id = ?', (tariff_id,))
     tariff = c.fetchone()
@@ -159,7 +142,7 @@ async def add_key_submit(request: Request, telegram_id: int,
     conn.close()
     
     if result['success']:
-        log_admin_action(812021055, 'add_key', f'Добавлен ключ для {telegram_id}, тариф: {tariff_name}')
+        log_admin_action(None, 'add_key', f'Добавлен ключ для {telegram_id}, тариф: {tariff_name}')
         return RedirectResponse(f"/users/{telegram_id}?success=Ключ добавлен", status_code=302)
     else:
         return RedirectResponse(f"/users/{telegram_id}?error={result.get('error', 'Ошибка создания')}", status_code=302)
@@ -168,35 +151,14 @@ async def add_key_submit(request: Request, telegram_id: int,
 
 @users_router.post("/users/{telegram_id}/delete-key/{sub_id}")
 async def user_delete_key(request: Request, telegram_id: int, sub_id: int):
+    """Fail closed until deletion can be scoped to verified vpn4us ownership.
+
+    The old implementation could target the wrong server, silently fail on
+    3x-ui and still delete the subscription database record.
+    """
     if not check_auth(request):
         return RedirectResponse("/")
-    
-    from xui_client import XUIClient
-    from server_manager import server_manager
-    
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
-    c = conn.cursor()
-    c.execute('SELECT xui_email FROM subscriptions WHERE id = ? AND telegram_id = ?', (sub_id, telegram_id))
-    sub = c.fetchone()
-    
-    if not sub:
-        conn.close()
-        return RedirectResponse(f"/users/{telegram_id}?error=Ключ не найден", status_code=302)
-    
-    xui_email = sub[0]
-    
-    try:
-        servers = server_manager.get_active_servers()
-        for server in servers:
-            xui = XUIClient(url=server['url'], api_token=server['api_token'])
-            xui.delete_client(xui_email)
-            break
-    except Exception as e:
-        print(f"Ошибка удаления из 3X-UI: {e}")
-    
-    c.execute('DELETE FROM subscriptions WHERE id = ? AND telegram_id = ?', (sub_id, telegram_id))
-    conn.commit()
-    conn.close()
-    
-    log_admin_action(812021055, 'delete_key', f'Удалён ключ {sub_id} у пользователя {telegram_id}')
-    return RedirectResponse(f"/users/{telegram_id}?success=Ключ удалён", status_code=302)
+    return RedirectResponse(
+        f"/users/{telegram_id}?error=Удаление+через+панель+временно+недоступно",
+        status_code=302,
+    )

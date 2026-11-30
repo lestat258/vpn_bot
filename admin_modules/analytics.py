@@ -1,3 +1,4 @@
+from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi.responses import RedirectResponse
 """Модуль аналитики"""
 from fastapi import APIRouter, Request
@@ -8,7 +9,9 @@ import sqlite3
 from .auth import check_auth
 
 analytics_router = APIRouter(tags=["analytics"])
-templates = Jinja2Templates(directory="/opt/vpn-bot/templates")
+from date_display import display_date
+templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 
 @analytics_router.get("/analytics", response_class=HTMLResponse)
 async def analytics_page(request: Request):
@@ -16,14 +19,17 @@ async def analytics_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
 
-    c.execute('''SELECT DATE(created_at), COUNT(*)
+    c.execute('''SELECT DATE(created_at,'+3 hours'), COALESCE(SUM(amount_rub),0)
                  FROM payments WHERE status = 'paid'
-                 AND created_at > datetime('now', '-7 days')
-                 GROUP BY DATE(created_at)''')
-    payments_daily = c.fetchall()
+                 AND DATE(created_at,'+3 hours') BETWEEN DATE('now','+3 hours','-6 days') AND DATE('now','+3 hours')
+                 GROUP BY DATE(created_at,'+3 hours')''')
+    daily = dict(c.fetchall())
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=3))).date()
+    payments_daily = [((today - timedelta(days=i)).isoformat(), daily.get((today - timedelta(days=i)).isoformat(), 0)) for i in range(6, -1, -1)]
 
     c.execute('''SELECT t.name, COUNT(*) as count
                  FROM subscriptions s JOIN tariffs t ON s.tariff_id = t.id
@@ -36,7 +42,7 @@ async def analytics_page(request: Request):
     c.execute('SELECT COUNT(*) FROM users WHERE is_blocked = 0')
     active_users = c.fetchone()[0]
 
-    c.execute('SELECT COUNT(*), SUM(amount_rub) FROM payments WHERE status = "paid"')
+    c.execute('SELECT COUNT(CASE WHEN amount_rub > 0 THEN 1 END), SUM(amount_rub), COUNT(CASE WHEN amount_rub = 0 THEN 1 END) FROM payments WHERE status = "paid"')
     payments_stats = c.fetchone()
     conn.close()
 
@@ -47,5 +53,6 @@ async def analytics_page(request: Request):
         "total_users": total_users,
         "active_users": active_users,
         "total_payments": payments_stats[0] or 0,
+        "free_activations": payments_stats[2] or 0,
         "total_revenue": payments_stats[1] or 0
     })

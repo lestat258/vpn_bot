@@ -111,7 +111,7 @@
                     {% elif promo[7] == 'first_payment' %}💳 Первая оплата
                     {% else %}{{ promo[7] }}{% endif %}
                 </p>
-                <p><strong>Создан:</strong> {{ promo[9] if promo|length > 9 else 'Неизвестно' }}</p>
+                <p><strong>Создан:</strong> {{ (promo[9] if promo|length > 9 else none)|display_date('Неизвестно', with_time=true) }}</p>
             </div>
         </div>
     </div>

@@ -1,81 +1,179 @@
 {% extends "base.html" %}
-
+{% macro state(value) -%}
+<span class="badge badge-{{ value.style }}">{{ value.label }}</span>
+{%- endmacro %}
+{% macro check_form(p) -%}
+{% if p.is_new and csrf %}
+<form method="post" action="/payments/{{ p.id }}/check" class="payment-check-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="filter" value="{{ selected }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <button class="btn btn-secondary btn-sm" type="submit">Сверить</button>
+</form>
+{% endif %}
+{%- endmacro %}
+{% macro resend_form(p) -%}
+{% if p.is_new and csrf and p.status == 'paid' and p.payment_state == 'verified' and p.tax_state == 'done' and p.refund_state == 'none' and p.receipt_link %}
+<form method="post" action="/payments/{{ p.id }}/resend" class="payment-check-form" onsubmit="return confirm('Повторно отправить существующий чек покупателю в Telegram?');">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="filter" value="{{ selected }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <input type="hidden" name="confirm" value="yes">
+    <button class="btn btn-secondary btn-sm" type="submit">Отправить чек повторно</button>
+</form>
+{% endif %}
+{%- endmacro %}
 {% block content %}
+<style>
+.payment-mobile { display:none; }
+.payment-check-form { margin-top:8px; }
+.payment-filter { display:flex; gap:8px; align-items:center; max-width:100%; flex-wrap:wrap; }
+.payment-filter select { width:auto; max-width:100%; }
+.payment-filter input { width:auto; max-width:100%; }
+.payment-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; margin-bottom:16px; }
+.payment-result { padding:16px; margin-bottom:16px; overflow-wrap:anywhere; }
+.payment-result dl { display:grid; grid-template-columns:minmax(100px,1fr) 2fr; gap:8px; }
+.payment-result dt { color:var(--text-secondary); }
+.payment-mobile article { border-bottom:1px solid var(--border-color); padding:16px; overflow-wrap:anywhere; }
+.payment-mobile article:last-child { border-bottom:0; }
+.payment-mobile header { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.payment-mobile dl { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:12px 0; }
+.payment-mobile dt { font-size:12px;color:var(--text-secondary);margin-bottom:4px; }
+.payment-mobile dd { margin:0; min-width:0; }
+.payment-mobile .badge { white-space:normal; max-width:100%; }
+.payment-mobile .btn { min-height:40px; }
+@media (max-width:1250px) {
+  .payment-desktop { display:none; }
+  .payment-mobile { display:block; }
+}
+@media (max-width:768px) {
+  .payment-result dl { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); }
+  .payment-mobile dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .payment-result dd { margin:0; min-width:0; }
+  .payment-result .badge { white-space:normal; }
+}
+@media (max-width:480px) {
+  .payment-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .payment-summary .stat-card { padding:12px 8px; }
+  .payment-summary .number { font-size:19px; overflow-wrap:anywhere; }
+  .payment-filter { width:100%; }
+  .payment-filter select { flex:1;min-width:0; }
+}
+</style>
 <div class="page-header">
-    <h1><i class="fas fa-credit-card"></i> Оплаты</h1>
-    <span style="color: var(--text-secondary); font-size: 14px;">
-        Всего: {{ total_payments }}
-    </span>
-</div>
-
-<!-- Статистика в 2 колонки -->
-<div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 16px; margin-bottom: 24px;">
-    <div class="stat-card">
-        <div class="number">{{ total_payments }}</div>
-        <div class="label">Всего платежей</div>
-    </div>
-    <div class="stat-card">
-        <div class="number">{{ total_amount }} ₽</div>
-        <div class="label">Общая сумма</div>
-    </div>
-    <div class="stat-card">
-        <div class="number">{{ paid_count }}</div>
-        <div class="label">Успешных</div>
-    </div>
-    <div class="stat-card">
-        <div class="number">{{ pending_count }}</div>
-        <div class="label">В обработке</div>
+    <h1><i class="fas fa-credit-card"></i> Оплаты и возвраты</h1>
+    <div>
+        {% if payment_mode == "test" %}
+            <span class="badge badge-warning">ЮKassa · Тестовый режим</span>
+        {% elif payment_mode == "live" %}
+            <span class="badge badge-secondary">ЮKassa · Боевой режим</span>
+        {% else %}
+            <span class="badge badge-warning">ЮKassa · Режим не определён</span>
+        {% endif %}
+        <span style="color:var(--text-secondary)">Записей: {{ stats.total }}</span>
     </div>
 </div>
-
-<!-- История платежей -->
+<div class="payment-summary">
+    {% for value,label in [
+      ('%.2f ₽'|format(stats.gross),'Оплачено · до возвратов'),
+      ('%.2f ₽'|format(stats.completed_refunds),'Полные возвраты · завершены'),
+      (stats.pending,'Ожидают оплаты'),(stats.canceled,'Отменены'),
+      (stats.review,'Новые · требуют проверки')] %}
+    <div class="stat-card"{% if loop.last and stats.review %} style="border:1px solid var(--warning)"{% endif %}><div class="number">{{ value }}</div><div class="label">{{ label }}</div></div>
+    {% endfor %}
+</div>
+<details style="color:var(--text-secondary);font-size:13px;margin-bottom:16px"><summary>Как учитываются платежи</summary><p>
+    Данные локального журнала, не банковская выписка. Старые и частичные возвраты могут быть не учтены.
+    Режим ЮKassa относится к текущим запросам. Показатели выше учитывают все записи, соответствующие выбранным фильтрам, независимо от страницы, и могут включать операции другого режима.
+    Импортированные исторические заказы доступны только для просмотра. Новые заказы определяются по признаку происхождения платежа, независимо от даты и номера.
+</p></details>
+{% if check_result %}
+<section class="card payment-result" role="status">
+    <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
+    {% if check_result.summary %}<p><strong class="badge badge-{{ 'success' if check_result.ok else 'warning' }}">{{ check_result.summary }}</strong></p>{% endif %}
+    <p>Результат на момент запроса. Данные не изменялись.</p>
+    <dl>
+    {% for item in check_result.lines %}
+        <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+    {% endfor %}
+    </dl>
+</section>
+{% endif %}
 <div class="card">
-    <div class="card-header">
-        <span><i class="fas fa-clock-rotate-left"></i> История платежей</span>
-        <span style="color: var(--text-muted); font-size: 12px;">{{ total_payments }} записей</span>
+    <div class="card-header" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+        <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
+        <form method="get" action="/payments" class="payment-filter">
+            <label for="filter">Фильтр</label>
+            <select id="filter" class="form-control" name="filter">
+                {% for key,label in filters.items() %}
+                <option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <label for="payment-month">Месяц заказа</label>
+            <select id="payment-month" name="month" class="form-control">
+                <option value="">Все месяцы</option>
+                {% for value in months %}
+                <option value="{{ value }}"{% if month == value %} selected{% endif %}>{{ value[5:] }}.{{ value[:4] }}</option>
+                {% endfor %}
+            </select>
+            <label for="payment-search">Заказ или покупатель</label>
+            <input id="payment-search" name="q" value="{{ q }}" maxlength="100" class="form-control">
+            <button class="btn btn-primary btn-sm" type="submit">Применить</button>
+            <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
+        </form>
     </div>
-    <div class="card-body" style="padding: 0;">
-        <div class="table-wrapper">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Пользователь</th>
-                        <th>Тариф</th>
-                        <th>Сумма</th>
-                        <th>Статус</th>
-                        <th>Дата</th>
-                    </tr>
-                </thead>
+    <div class="card-body" style="padding:0">
+        <div class="table-wrapper payment-desktop" style="overflow-x:auto">
+            <table class="table" style="min-width:940px">
+                <thead><tr><th>Заказ</th><th>Пользователь / тариф</th><th>Сумма</th>
+                    <th>Оплата / ЮKassa</th><th>Исполнение</th><th>Чек ФНС</th><th>Возврат</th><th>Создан</th></tr></thead>
                 <tbody>
-                    {% for payment in payments %}
-                    <tr>
-                        <td><code style="background: var(--bg-hover); padding: 2px 6px; border-radius: 4px;">#{{ payment[0] }}</code></td>
-                        <td>{{ payment[1] or 'Неизвестно' }}</td>
-                        <td>{{ payment[2] or '—' }}</td>
-                        <td><strong>{{ payment[3] }} ₽</strong></td>
-                        <td>
-                            {% if payment[4] == 'paid' %}
-                            <span class="badge badge-success">✅ Оплачено</span>
-                            {% elif payment[4] == 'pending' %}
-                            <span class="badge badge-warning">⏳ Ожидает</span>
-                            {% else %}
-                            <span class="badge badge-secondary">{{ payment[4] }}</span>
-                            {% endif %}
-                        </td>
-                        <td style="color: var(--text-muted); font-size: 13px;">{{ payment[5][:16] if payment[5] else '—' }}</td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
-                            <i class="fas fa-credit-card" style="font-size: 32px; display: block; margin-bottom: 8px;"></i>
-                            Платежей не найдено
-                        </td>
-                    </tr>
-                    {% endfor %}
+                {% for p in payments %}
+                <tr>
+                    <td><strong>#{{ p.id }}</strong><br>
+                        {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
+                    </td>
+                    <td>{{ p.customer or 'Неизвестно' }}<br><small>{{ p.tariff or '—' }}</small></td>
+                    <td><strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></td>
+                    <td>{{ state(p.payment_display) }}<br>{{ state(p.provider_display) }}</td>
+                    <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Подписка #{{ p.subscription_id }}</small>{% endif %}</td>
+                    <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
+                    <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
+                    <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" style="text-align:center;padding:32px">Платежей не найдено</td></tr>
+                {% endfor %}
                 </tbody>
             </table>
         </div>
+        <div class="payment-mobile">
+        {% for p in payments %}
+            <article>
+                <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></header>
+                <p>{{ p.customer or 'Неизвестно' }} · {{ p.tariff or '—' }}</p>
+                {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
+                <dl>
+                    <div><dt>ЮKassa</dt><dd>{{ state(p.provider_display) }}</dd></div>
+                    <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Подписка #{{ p.subscription_id }}{% endif %}</dd></div>
+                    <div><dt>Чек ФНС</dt><dd>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</dd></div>
+                    <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
+                </dl>
+                <small>{{ p.display_date }}</small>
+                {{ check_form(p) }}{{ resend_form(p) }}
+            </article>
+        {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px">
+            <span>Найдено: {{ count }} · Страница {{ page }} из {{ pages }}</span>
+            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/payments?{{ previous_query }}">Назад</a>{% endif %}
+            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/payments?{{ next_query }}">Далее</a>{% endif %}
+        </div>
     </div>
 </div>
+<p style="color:var(--text-muted);font-size:12px;margin-top:12px">Новые платные заказы и выдача пробных ключей показаны по МСК. Для остальных записей сохранена дата из базы. Статусы отражают локальный журнал, а не живой запрос к ЮKassa или ФНС. «В обработке» может означать незавершённую операцию.</p>
 {% endblock %}

@@ -3,6 +3,8 @@
 Модуль уведомлений для администратора и пользователей
 """
 
+from runtime_config import DB_PATH
+from date_display import display_date
 import logging
 import sqlite3
 from datetime import datetime, timedelta
@@ -16,12 +18,12 @@ logger = logging.getLogger('NotificationManager')
 class NotificationManager:
     def __init__(self):
         self.bot_token = get_setting('bot_token')
-        self.admin_id = int(get_setting('admin_id') or 812021055)
+        self.admin_id = int(get_setting('admin_id') or 0)
         self.bot = Bot(token=self.bot_token) if self.bot_token else None
 
     async def notify_admin(self, message, parse_mode="HTML"):
         """Отправляет уведомление администратору"""
-        if not self.bot:
+        if not self.bot or self.admin_id <= 0:
             logger.error("❌ Бот не настроен для уведомлений")
             return False
 
@@ -40,7 +42,7 @@ class NotificationManager:
     def _notification_sent_today(self, subscription_id, notification_type):
         """Проверяет, отправлялось ли уведомление сегодня"""
         try:
-            conn = sqlite3.connect('/opt/vpn-bot/data.db')
+            conn = sqlite3.connect(DB_PATH)
             c = conn.cursor()
             c.execute('''
                 SELECT COUNT(*) FROM notifications
@@ -57,7 +59,7 @@ class NotificationManager:
     def _mark_notification_sent(self, subscription_id, notification_type):
         """Отмечает уведомление как отправленное"""
         try:
-            conn = sqlite3.connect('/opt/vpn-bot/data.db')
+            conn = sqlite3.connect(DB_PATH)
             c = conn.cursor()
             c.execute('''
                 INSERT INTO notifications (subscription_id, type)
@@ -70,7 +72,7 @@ class NotificationManager:
 
     async def check_expiring_subscriptions(self):
         """Проверяет подписки, истекающие скоро, и отправляет уведомления"""
-        conn = sqlite3.connect('/opt/vpn-bot/data.db')
+        conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
 
         # Подписки, истекающие через 3 дня
@@ -124,7 +126,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"⏳ <b>Ваша подписка истекает через {days_left} дня!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Продлите подписку, чтобы не потерять доступ.",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -144,7 +146,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"🚨 <b>Ваша подписка истекает завтра!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Продлите подписку прямо сейчас!",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -164,7 +166,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"❌ <b>Ваша подписка истекла сегодня!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Для продолжения использования необходимо продлить подписку.",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -180,7 +182,7 @@ class NotificationManager:
             if data:
                 msg = f"📋 <b>Подписки, истекающие через {label}:</b>\n"
                 for user_id, name, end_date, tariff, sub_id in data:
-                    msg += f"• {name or user_id} — {tariff} (до {end_date[:10]})\n"
+                    msg += f"• {name or user_id} — {tariff} (до {display_date(end_date)})\n"
                 notifications.append(msg)
 
         for msg in notifications:
@@ -194,7 +196,7 @@ class NotificationManager:
 
         # Проверяем базу данных
         try:
-            conn = sqlite3.connect('/opt/vpn-bot/data.db')
+            conn = sqlite3.connect(DB_PATH)
             c = conn.cursor()
             c.execute('SELECT 1')
             conn.close()
@@ -203,7 +205,7 @@ class NotificationManager:
 
         # Проверяем серверы
         try:
-            conn = sqlite3.connect('/opt/vpn-bot/data.db')
+            conn = sqlite3.connect(DB_PATH)
             c = conn.cursor()
             c.execute('SELECT name, status FROM servers WHERE is_active = 1 AND status != "online"')
             offline_servers = c.fetchall()
