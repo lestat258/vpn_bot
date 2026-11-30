@@ -36,9 +36,9 @@
             {% if payments_daily %}
                 {% set peak = payments_daily|map(attribute=1)|max %}
                 {% for item in payments_daily %}
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 20px;">
+                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 62px;">
                         <span style="font-size:10px;overflow-wrap:anywhere">{{ "%.2f"|format(item[1])|replace(".", ",") }} ₽</span><div style="width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; height: {{ (item[1] / peak * 120) if peak > 0 else 0 }}px; min-height: 0;"></div>
-                        <span style="font-size: 8px; color: var(--text-muted); margin-top: 4px;  white-space: nowrap;">{{ item[0][8:10] }}.{{ item[0][5:7] }}</span>
+                        <span style="font-size: 8px; color: var(--text-muted); margin-top: 4px;  white-space: nowrap;">{{ item[0]|display_date }}</span>
                     </div>
                 {% endfor %}
             {% else %}
