@@ -11,12 +11,13 @@
         <span class="badge bg-secondary">{{ logs|length }} записей</span>
     </div>
     <div class="card-body p-0">
-<div style="display:flex;flex-wrap:wrap;gap:12px;padding:14px">
-<label>Действие <select id="log-action" class="form-control"><option value="">Все</option></select></label>
-<label>С даты (как в базе) <input id="log-from" type="date" class="form-control" style="min-height:44px"></label>
-<label>По дату (как в базе) <input id="log-to" type="date" class="form-control" style="min-height:44px"></label>
-</div>
-<p id="log-count" aria-live="polite" style="padding:0 14px"></p>
+<form method="get" action="/admin-logs" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px">
+<label>Действие <select name="action" class="form-control"><option value="">Все</option>{% for item in actions %}<option value="{{ item }}" {% if item == action %}selected{% endif %}>{{ {'login':'Вход','logout':'Выход','create_backup':'Создание копии','settings':'Настройки','edit_texts':'Тексты бота','change_credentials':'Логин и пароль'}.get(item,item) }}</option>{% endfor %}</select></label>
+<label>С даты (МСК) <input name="start" type="date" value="{{ start }}" class="form-control"></label>
+<label>По дату (МСК) <input name="end" type="date" value="{{ end }}" class="form-control"></label>
+<button class="btn btn-primary" type="submit">Найти</button><a class="btn" href="/admin-logs">Сбросить</a>
+</form>
+<p style="padding:0 14px">Найдено: {{ total }} · Страница {{ page }} из {{ pages }}</p>
         <div class="table-responsive">
             <table class="table table-striped table-hover mobile-records">
                 <thead>
@@ -33,7 +34,7 @@
                     {% for log in logs %}
                     <tr class="audit-row" data-date="{{ log[5][:10] }}">
                         <td data-label="№">{{ log[0] }}</td>
-                        <td data-label="Время (из базы)"><span class="text-muted" style="font-size:0.85rem;">{{ log[5][:16] }}</span></td>
+                        <td data-label="Время (МСК)"><span class="text-muted" style="font-size:0.85rem;">{{ log[5][8:10] }}.{{ log[5][5:7] }}.{{ log[5][:4] }} {{ log[5][11:16] }}</span></td>
                         <td data-label="Админ"><strong>{{ log[1] }}</strong></td>
                         <td data-label="Действие">
                             {% if 'login' in log[2] %}
@@ -71,11 +72,8 @@
     </div>
 </div>
 <style>@media(max-width:768px){.audit-row td{padding-top:5px!important;padding-bottom:5px!important}} .audit-row[hidden]{display:none!important}</style>
-<script>
-(()=>{const rows=[...document.querySelectorAll('.audit-row')],action=document.getElementById('log-action'),from=document.getElementById('log-from'),to=document.getElementById('log-to');
-const kind=r=>r.querySelector('[data-label="Действие"]').textContent.trim();
-for(const k of [...new Set(rows.map(kind))].sort())action.add(new Option(k,k));
-function filter(){let n=0;for(const r of rows){r.hidden=!!((action.value&&kind(r)!==action.value)||(from.value&&r.dataset.date<from.value)||(to.value&&r.dataset.date>to.value));if(!r.hidden)n++;}document.getElementById('log-count').textContent='Показано '+n+' из '+rows.length;}
-for(const el of [action,from,to])el.addEventListener('change',filter);filter();})();
-</script>
+<div class="btn-group" style="padding:14px">
+{% if page > 1 %}<a class="btn" href="?action={{ action|urlencode }}&amp;start={{ start }}&amp;end={{ end }}&amp;page={{ page-1 }}">Назад</a>{% endif %}
+{% if page < pages %}<a class="btn" href="?action={{ action|urlencode }}&amp;start={{ start }}&amp;end={{ end }}&amp;page={{ page+1 }}">Далее</a>{% endif %}
+</div>
 {% endblock %}
