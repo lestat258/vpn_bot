@@ -129,13 +129,14 @@ status=$(curl --noproxy '*' --resolve "$domain:443:127.0.0.1" -sS --max-time 5 \
          -o /dev/null -w '%{http_code}' "https://$domain/webhook/")
 [[ $status == 405 ]]
 
-started_at=$(date --iso-8601=seconds)
 mutating_bot=1
 systemctl start vpn-bot.service
 sleep 6
 systemctl is-active --quiet vpn-bot.service
-if journalctl -u vpn-bot.service --since "$started_at" --no-pager -o cat |
-   grep -Ei 'TelegramConflictError|terminated by other getUpdates' >/dev/null; then
+invocation=$(systemctl show vpn-bot.service -p InvocationID --value)
+[[ $invocation =~ ^[a-f0-9]{32}$ ]]
+startup_log=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat)
+if grep -qiE 'TelegramConflictError|terminated by other getUpdates' <<< "$startup_log"; then
     echo 'Telegram обнаружил другой процесс polling.' >&2
     exit 1
 fi
