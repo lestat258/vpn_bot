@@ -11,8 +11,8 @@ DATA=/var/lib/vpn4us/data
 USER=vpn4us
 BOT=vpn-bot.service
 JOBS=(vpn4us-db-backup vpn4us-expiry-reminders)
-FILES=(handlers/admin.py backup_sender.py secure_backup_job.py expiry_reminders.py)
-[[ "$REV" == 219315ac292d6e084bd486d16fc4fb66f5b789cf ]]
+FILES=(handlers/admin.py backup_sender.py secure_backup_job.py expiry_reminders.py callback_navigation.py handlers/profile.py)
+[[ "$REV" == 3af39f8ac2e6da41e4db51c51a6ad76fc2d775a2 ]]
 [[ $(git -C "$REPO" remote get-url origin) =~ ^https://github\.com/lestat258/vpn_bot(\.git)?$ ]]
 git -C "$REPO" merge-base --is-ancestor "$BASE" "$REV"
 exec 9>/run/vpn4us-release.lock
@@ -76,7 +76,7 @@ for f in "${FILES[@]}"; do
   fi
   echo "$f: OK"
 done
-for f in runtime_config.py db_snapshot.py backup_crypto.py encryption.py backup_manager.py; do
+for f in runtime_config.py db_snapshot.py backup_crypto.py encryption.py backup_manager.py handlers/payments.py subscription_renewal.py form_navigation.py screen_navigation.py; do
   git -C "$REPO" show "$BASE:$f" | cmp -s - "$APP/$f"
 done
 
@@ -86,8 +86,8 @@ echo "=== OFFLINE REGRESSIONS ==="
   unshare --net -- env -i PATH=/usr/bin:/bin HOME="$B" VPN4US_DATA_DIR="$B/test-data" \
     VPN4US_PAYMENT_MODE=live PYTHONDONTWRITEBYTECODE=1 \
     "$APP/venv/bin/python" -m unittest -v test_secure_backup_job test_expiry_reminders \
-      test_callback_navigation test_admin_form_navigation test_persistent_navigation test_payment_admin_view
-  "$APP/venv/bin/python" -m py_compile handlers/admin.py backup_sender.py secure_backup_job.py expiry_reminders.py
+      test_callback_navigation test_admin_form_navigation test_persistent_navigation test_payment_admin_view test_renewal_checkout test_subscription_renewal
+  "$APP/venv/bin/python" -m py_compile "${FILES[@]}"
 )
 
 echo "=== ENCRYPTION KEY ==="
@@ -195,7 +195,7 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 && $(hostname -s) == panel2 ]]
 B=$(dirname "$(readlink -f "$0")")
 APP=/opt/vpn4us
-FILES=(handlers/admin.py backup_sender.py secure_backup_job.py expiry_reminders.py)
+FILES=(handlers/admin.py backup_sender.py secure_backup_job.py expiry_reminders.py callback_navigation.py handlers/profile.py)
 JOBS=(vpn4us-db-backup vpn4us-expiry-reminders)
 if [[ $# -eq 0 ]]; then
   exec 9>/run/vpn4us-release.lock
@@ -222,6 +222,10 @@ for f in "${FILES[@]}"; do
   else
     rm -f "$APP/$f"
   fi
+  cache="$APP/$(dirname "$f")/__pycache__"
+  if [[ -d "$cache" && ! -L "$cache" ]]; then
+    find "$cache" -maxdepth 1 -type f -name "$(basename "$f" .py).*.pyc" -delete
+  fi
 done
 systemctl daemon-reload
 systemctl start vpn-bot.service
@@ -242,6 +246,11 @@ for f in "${FILES[@]}"; do
     install -m 0644 "$B/stage/$f" "$APP/$f"
   fi
   cmp -s "$B/stage/$f" "$APP/$f"
+  cache="$APP/$(dirname "$f")/__pycache__"
+  if [[ -d "$cache" && ! -L "$cache" ]]; then
+    find "$cache" -maxdepth 1 -type f -name "$(basename "$f" .py).*.pyc" -delete
+  fi
+  echo "$f: INSTALLED"
 done
 for job in "${JOBS[@]}"; do
   for suffix in service timer; do
