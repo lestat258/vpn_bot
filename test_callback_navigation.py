@@ -164,6 +164,22 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handler.await_count,3)
         await self.rejected(self.event("expiry_renew_select",from_user=Object(id=43)))
 
+    async def test_update_notice_allows_confirmation_entry_only(self):
+        target="a"*40
+        entry="upd_notice_"+target
+        direct="upd_do_i_"+target
+        self.message.reply_markup=self.keyboard(entry,direct,"back_to_tariffs")
+        await self.rejected(self.event(entry))
+        self.message.text="📦 Доступно обновление VPN4US · TEST\n\nНовая версия: "+target[:12]+"\n"
+        self.assertTrue(nav.significant_message(self.message))
+        await self.dispatch(self.event(entry))
+        await self.rejected(self.event(direct))
+        await self.rejected(self.event("back_to_tariffs"))
+        await self.rejected(self.event(entry,from_user=Object(id=43)))
+        self.message.text=self.message.text.replace(target[:12],"b"*12)
+        await self.rejected(self.event(entry))
+        self.handler.assert_awaited_once()
+
     async def test_navigation_db_error_fails_closed(self):
         token, = self.publish("admin_backup_menu")
         with patch.object(guard,"consume",side_effect=__import__("sqlite3").OperationalError("locked")):
