@@ -329,3 +329,77 @@ class AdminUiCleanupTests(unittest.TestCase):
         self.assertIn('href="/referral-settings"',base)
         self.assertIn(".referral-tier-grid",referral)
         self.assertIn(".main-content .table-responsive",base)
+
+
+class TelegramBackupTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from cryptography.fernet import Fernet
+        from telegram_backup import key_path
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        self.key=key_path(self.path)
+        self.key.write_bytes(Fernet.generate_key())
+        self.key.chmod(0o600)
+        with sqlite3.connect(self.path) as db:
+            db.executescript("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);"
+                             "INSERT INTO settings VALUES('admin_id','42'),('bot_token','test-token');"
+                             "CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(7);")
+
+    async def test_snapshot_wal_and_recovery(self):
+        from telegram_backup import encrypted_snapshot,decrypt_to
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("INSERT INTO users VALUES(8)")
+            db.commit()
+            archive=self.path.with_name("snapshot.fernet")
+            archive.write_bytes(encrypted_snapshot(self.path))
+            self.assertNotIn(b"SQLite format",archive.read_bytes())
+            restored=self.path.with_name("restored.db")
+            decrypt_to(self.key,archive,restored)
+            with sqlite3.connect(restored) as copy:
+                self.assertEqual(copy.execute("SELECT id FROM users ORDER BY id").fetchall(),[(7,),(8,)])
+            with self.assertRaises(FileExistsError):
+                decrypt_to(self.key,archive,restored)
+            from cryptography.fernet import Fernet,InvalidToken
+            wrong=self.path.with_name("wrong.key")
+            wrong.write_bytes(Fernet.generate_key())
+            with self.assertRaises(InvalidToken):
+                decrypt_to(wrong,archive,self.path.with_name("wrong.db"))
+            self.assertFalse(self.path.with_name("wrong.db").exists())
+
+    async def test_daily_delivery_once_and_private_chat_only(self):
+        from telegram_backup import configure,deliver,status
+        from datetime import datetime,timezone
+        now=datetime(2026,1,1,3,tzinfo=timezone.utc)
+        bot=SimpleNamespace(get_chat=AsyncMock(return_value=SimpleNamespace(id=42,type="private")),
+            send_document=AsyncMock(),session=SimpleNamespace(close=AsyncMock()))
+        factory=Mock(return_value=bot)
+        self.assertEqual(await deliver(self.path,now=now,bot_factory=factory),"not_due")
+        configure(self.path,True,0)
+        self.assertEqual(await deliver(self.path,now=now,bot_factory=factory),"sent")
+        self.assertEqual(await deliver(self.path,now=now,bot_factory=factory),"not_due")
+        bot.send_document.assert_awaited_once()
+        self.assertEqual(bot.send_document.await_args.kwargs["chat_id"],42)
+        self.assertEqual(status(self.path)["last_status"],"sent")
+        bot.get_chat.return_value=SimpleNamespace(id=42,type="group")
+        self.assertEqual(await deliver(self.path,manual=True,now=now,bot_factory=factory),"failed")
+        bot.send_document.assert_awaited_once()
+
+    async def test_missing_key_and_unconfirmed_delivery(self):
+        from telegram_backup import configure,deliver,status
+        from datetime import datetime,timezone
+        now=datetime(2026,1,2,3,tzinfo=timezone.utc)
+        self.key.chmod(0o644)
+        with self.assertRaises(ValueError):
+            configure(self.path,True,0)
+        self.key.chmod(0o600)
+        configure(self.path,True,0)
+        bot=SimpleNamespace(get_chat=AsyncMock(return_value=SimpleNamespace(id=42,type="private")),
+            send_document=AsyncMock(side_effect=TimeoutError()),session=SimpleNamespace(close=AsyncMock()))
+        factory=Mock(return_value=bot)
+        self.assertEqual(await deliver(self.path,now=now,bot_factory=factory),"failed")
+        self.assertEqual(await deliver(self.path,now=now,bot_factory=factory),"not_due")
+        self.assertEqual(status(self.path)["last_status"],"failed_or_unconfirmed")
+        self.assertEqual(len(list((self.path.parent/"backups"/"telegram").glob("*.fernet"))),1)
+        bot.send_document.assert_awaited_once()

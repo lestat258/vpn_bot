@@ -6,6 +6,38 @@
     <p style="color: var(--text-secondary); margin-top: 8px;">Управление резервными копиями системы</p>
 </div>
 
+<div class="card" style="margin-bottom:20px">
+    <div class="card-header"><span><i class="fas fa-paper-plane"></i> Бэкап базы в Telegram</span></div>
+    <div class="card-body">
+        {% set result = request.query_params.get('telegram') %}
+        {% if result == 'sent' %}<div class="alert alert-success">Зашифрованный архив отправлен.</div>
+        {% elif result == 'saved' %}<div class="alert alert-success">Расписание сохранено.</div>
+        {% elif result == 'busy' %}<div class="alert alert-warning">Уже выполняется резервное копирование.</div>
+        {% elif result == 'configuration_error' or result == 'failed' %}<div class="alert alert-danger">Отправка или настройка не подтверждена. Проверьте ключ восстановления и чат администратора.</div>{% endif %}
+        <p>Целостная копия SQLite, сжатая и зашифрованная отдельным ключом. Отправляется только в личный чат настроенного администратора. Незашифрованная база в Telegram не отправляется.</p>
+        <p>Ключ восстановления: <strong>{{ 'готов' if telegram.ready else 'не настроен' }}</strong>. Сохраните независимую копию ключа вне сервера до включения расписания.</p>
+        <p>Последняя попытка (UTC): {{ telegram.last_attempt or '—' }}<br>
+        Последняя успешная отправка (UTC): {{ telegram.last_success or '—' }}<br>
+        Статус: {{ {'sent':'Отправлено','sending':'Выполняется или прервано','failed_or_unconfirmed':'Ошибка или доставка не подтверждена','not_started':'Не запускалось'}.get(telegram.last_status,'Неизвестно') }}</p>
+        <form method="post" action="/backup/telegram/settings">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label><input type="checkbox" name="enabled" value="1" {% if telegram.enabled %}checked{% endif %}> Отправлять ежедневно</label>
+            <div class="form-group">
+                <label for="backup-hour">Час отправки (UTC)</label>
+                <select class="form-control" name="hour" id="backup-hour">
+                    {% for h in range(24) %}<option value="{{ h }}" {% if telegram.hour|int == h %}selected{% endif %}>{{ '%02d:00'|format(h) }} UTC / {{ '%02d:00'|format((h+3)%24) }} МСК</option>{% endfor %}
+                </select>
+            </div>
+            <p class="text-muted">Одна автоматическая попытка в сутки, после выбранного часа. При ошибке автоматический повтор в тот же день не выполняется.</p>
+            <button type="submit" class="btn btn-primary">Сохранить расписание</button>
+        </form>
+        <form method="post" action="/backup/telegram/send" style="margin-top:12px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="btn btn-secondary" {% if not telegram.ready %}disabled{% endif %}>Отправить сейчас</button>
+        </form>
+    </div>
+</div>
+
 <!-- Информация о последнем бэкапе -->
 <div class="card" style="background: var(--bg-secondary); border: 1px dashed var(--border); margin-bottom: 20px;">
     <div class="card-body" style="padding: 16px;">
