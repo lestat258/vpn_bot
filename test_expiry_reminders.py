@@ -1,0 +1,62 @@
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock
+from expiry_reminders import run_cycle, status, stage
+
+
+class ReminderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db=Path(tmp.name)/"data.db"
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript("""
+            CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
+            CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT);
+            CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,end_date TEXT,is_active INTEGER);
+            CREATE TABLE notifications(subscription_id INTEGER,type TEXT);
+            INSERT INTO users VALUES(1,0),(2,1);
+            INSERT INTO tariffs VALUES(1,'<VPN>');
+            INSERT INTO subscriptions VALUES(1,1,1,'2026-12-03T15:00:00',1),
+              (2,1,1,'',1),(3,2,1,'2026-12-03',1),(4,1,1,'2026-12-03',0),
+              (5,1,1,'invalid',1);
+            """)
+        self.sender=AsyncMock()
+
+    def clock(self, value):
+        return lambda: datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
+
+    async def test_daily_stages_and_no_duplicates(self):
+        for day in ("2026-11-30","2026-12-01","2026-12-02","2026-12-03"):
+            clock=self.clock(day+"T07:00:00")
+            self.assertEqual((await run_cycle(self.db,self.sender,clock=clock))["sent"],1)
+            self.assertEqual((await run_cycle(self.db,self.sender,clock=clock))["sent"],0)
+        self.assertEqual(self.sender.await_count,4)
+        counts,heartbeat=status(self.db)
+        self.assertEqual([counts[k] for k in ("expiring_3days","expiring_2days","expiring_1day","expiring_today")],[1,1,1,1])
+        self.assertIn("&lt;VPN&gt;",self.sender.await_args.args[1])
+        self.assertEqual((await run_cycle(self.db,self.sender,clock=self.clock("2026-12-04T07:00:00")))["sent"],0)
+
+    async def test_renewal_creates_new_cycle(self):
+        await run_cycle(self.db,self.sender,clock=self.clock("2026-11-30T07:00:00"))
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE subscriptions SET end_date='2027-01-03T15:00:00' WHERE id=1")
+        self.assertEqual((await run_cycle(self.db,self.sender,clock=self.clock("2026-12-01T07:00:00")))["sent"],0)
+        self.assertEqual((await run_cycle(self.db,self.sender,clock=self.clock("2026-12-31T07:00:00")))["sent"],1)
+
+    async def test_ambiguous_delivery_is_not_replayed(self):
+        self.sender.side_effect=TimeoutError()
+        clock=self.clock("2026-11-30T07:00:00")
+        self.assertEqual((await run_cycle(self.db,self.sender,clock=clock))["unconfirmed"],1)
+        self.assertEqual((await run_cycle(self.db,self.sender,clock=clock))["unconfirmed"],0)
+        self.assertEqual(self.sender.await_count,1)
+        self.assertEqual(status(self.db)[0]["unconfirmed"],1)
+
+    def test_calendar_boundary(self):
+        now=datetime.fromisoformat("2026-11-30T22:00:00+00:00")
+        self.assertEqual(stage("2026-12-03T15:00:00",now),2)
+        self.assertEqual(stage("2026-12-03T22:00:00+00:00",now),3)
