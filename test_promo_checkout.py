@@ -401,3 +401,41 @@ class YooKassaClientTests(unittest.TestCase):
             page = client.list({"limit": 100})
         self.assertIsNone(page.next_cursor)
         self.assertEqual(page.items[0].metadata, metadata)
+
+
+class DepositProviderBindingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import hashlib
+        from balance_ledger import deposit_metadata, rubles
+
+        self.register = Mock()
+        self.bot = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="test_bot")))
+        self.provider = Mock()
+        self.payment = SimpleNamespace(
+            id="deposit-1",
+            metadata=deposit_metadata(42, 2500),
+            amount=SimpleNamespace(value="25.00", currency="RUB"),
+        )
+        self.provider.create.return_value = self.payment
+        self.create_deposit = load_functions("handlers/profile.py", {"create_deposit_payment"}, dict(
+            asyncio=asyncio, hashlib=hashlib, DB_PATH="isolated.sqlite",
+            deposit_metadata=deposit_metadata, rubles=rubles, register_deposit=self.register,
+        ))["create_deposit_payment"]
+
+    async def test_mismatched_provider_response_does_not_register_deposit(self):
+        for field, value in (("value", "26.00"), ("currency", "USD")):
+            with self.subTest(field=field), patch.object(self.payment.amount, field, value):
+                with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+                    with self.assertRaises(ReservationConflict):
+                        await self.create_deposit(self.bot, 42, 2500, "event-1")
+        with patch.dict(self.payment.metadata, {"telegram_id": "43"}):
+            with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+                with self.assertRaises(ReservationConflict):
+                    await self.create_deposit(self.bot, 42, 2500, "event-1")
+        self.register.assert_not_called()
+
+    async def test_verified_order_is_registered_even_without_payment_link(self):
+        with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+            with self.assertRaisesRegex(RuntimeError, "Invalid confirmation URL"):
+                await self.create_deposit(self.bot, 42, 2500, "event-1")
+        self.register.assert_called_once_with("isolated.sqlite", "deposit-1", 42, 2500)

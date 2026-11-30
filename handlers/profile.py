@@ -406,23 +406,26 @@ async def cancel_custom_deposit(callback: types.CallbackQuery, state: FSMContext
 
 async def create_deposit_payment(bot, owner, amount, request_key):
     from payment_provider import get_yookassa_client
+    from promo_checkout import payment_link, provider_fields
     username=(await bot.get_me()).username
     if not username:
         raise RuntimeError("Bot username unavailable")
     value=rubles(amount)
     # Deterministic for repeated delivery of the same Telegram event.
     key=hashlib.sha256(f"vpn4us-deposit:{owner}:{request_key}".encode()).hexdigest()
+    metadata = deposit_metadata(owner, amount)
     provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
     payment=await asyncio.to_thread(provider.create,{
         "amount":{"value":f"{value:.2f}","currency":"RUB"},
         "confirmation":{"type":"redirect","return_url":f"https://t.me/{username}"},
         "capture":True,"description":f"Пополнение баланса на {value:.2f} ₽",
-        "metadata":deposit_metadata(owner,amount)
+        "metadata":metadata
     },key)
-    url=payment.confirmation.confirmation_url
-    if not isinstance(url,str) or not url.startswith("https://"):
+    payment_id = provider_fields(payment, metadata, amount)
+    await asyncio.to_thread(register_deposit, DB_PATH, payment_id, owner, amount)
+    url = payment_link(payment)
+    if not url:
         raise RuntimeError("Invalid confirmation URL")
-    await asyncio.to_thread(register_deposit,DB_PATH,payment.id,owner,amount)
     return types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"💳 Оплатить {value:.2f} ₽",url=url)],
         [types.InlineKeyboardButton(text="🔙 Назад",callback_data="deposit")]
