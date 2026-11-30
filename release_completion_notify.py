@@ -65,7 +65,11 @@ async def deliver(directory, journal, sender, *, reader=read_event):
     return counts
 
 
-def completion_keyboard():
+def completion_keyboard(app=APP):
+    # The independent sender survives an app rollback. Older app versions
+    # must not receive a button they cannot handle.
+    if not (Path(app)/"update_notice_ui.py").is_file():
+        return None
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="✅ ОК",callback_data="upd_dismiss")]])
