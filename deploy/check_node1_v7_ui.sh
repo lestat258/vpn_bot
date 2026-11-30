@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 [[ $EUID -eq 0 && $(hostname -s) == node1 && $# -eq 1 ]]
 REPO=$(realpath -e "$1")
-APP_REV=fcb4ec110324096d1ee68bd5477c73d2e5010408
+APP_REV=70b1d3bd2a81252135dd3767cc0a9f0ca60896b7
 HELPER_REV=a62b2d4eaeab140987361cfb6b6895bf803f57c2
 BASE=d7713b8b077ed52b3eb3942acf0f0d6cb7317b04
 PYTHON=/opt/vpn4us-test/venv/bin/python
