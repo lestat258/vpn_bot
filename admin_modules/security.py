@@ -32,7 +32,7 @@ async def enable_2fa(request: Request):
     code = data.get('code')
     if two_factor_auth.verify_code(code):
         two_factor_auth.enable_2fa()
-        log_admin_action(812021055, '2fa_enable', 'Включена 2FA')
+        log_admin_action(None, '2fa_enable', 'Включена 2FA')
         return {"success": True, "message": "2FA успешно включена"}
     else:
         return {"success": False, "message": "Неверный код"}
@@ -45,7 +45,7 @@ async def disable_2fa(request: Request):
     code = data.get('code')
     if two_factor_auth.verify_code(code):
         two_factor_auth.disable_2fa()
-        log_admin_action(812021055, '2fa_disable', 'Выключена 2FA')
+        log_admin_action(None, '2fa_disable', 'Выключена 2FA')
         return {"success": True, "message": "2FA успешно выключена"}
     else:
         return {"success": False, "message": "Неверный код"}
@@ -102,7 +102,7 @@ async def change_credentials(request: Request,
     if new_username:
         set_setting('admin_username', new_username)
     set_setting('admin_password', new_password)
-    log_admin_action(812021055, 'change_credentials', f'Смена логина/пароля')
+    log_admin_action(None, 'change_credentials', f'Смена логина/пароля')
     return templates.TemplateResponse("change_credentials.html", {
         "request": request,
         "success": "✅ Логин и пароль успешно обновлены!"

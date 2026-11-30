@@ -244,5 +244,161 @@ class TaxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, 0)
 
 
+
+    async def test_payment_verified_while_disabled_never_queued_after_activation(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='false' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.assertEqual(self.state(),"skipped")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='true' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.queue()
+        verifier=AsyncMock(return_value=validated_operation_time("2026-11-26T11:30:00Z"))
+        await self.drain(verifier)
+        verifier.assert_not_awaited()
+        self.assertEqual(self.state(),"skipped")
+        self.assertEqual(self.calls,0)
+
+    async def test_fallback_claim_while_disabled_never_queued_after_activation(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='false' WHERE key='tax_enabled'")
+        self.queue()
+        self.assertEqual(self.state(),"skipped")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='true' WHERE key='tax_enabled'")
+        self.assertFalse(await self.run_tax())
+        self.assertEqual(self.calls,0)
+
+    async def test_unrecognized_setting_defaults_to_skipped(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='on' WHERE key='tax_enabled'")
+        queue_verified(self.path,"new")
+        self.assertEqual(self.state(),"skipped")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class FiscalEvidenceTests(unittest.TestCase):
+    def test_explicit_zero_refund_rub_and_verified_time(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        time = "2026-11-26T12:30:00Z"
+        self.assertEqual(verified_fiscal_time({
+            "test":False,"captured_at":time,
+            "refunded_amount":SimpleNamespace(currency="RUB",value="0.00")
+        }),validated_operation_time(time))
+
+    def test_refuse_incomplete_or_nonzero_refund_evidence(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        for refund in (None, {}, SimpleNamespace(value="0"),
+                       SimpleNamespace(currency="USD",value="0"),
+                       SimpleNamespace(currency="RUB",value="0.01"),
+                       SimpleNamespace(currency="RUB",value="-1"),
+                       SimpleNamespace(currency="RUB",value="NaN"),
+                       SimpleNamespace(currency="RUB",value="Infinity"),
+                       SimpleNamespace(currency="RUB",value=None)):
+            with self.subTest(refund=refund):
+                with self.assertRaises(TaxReviewRequired):
+                    verified_fiscal_time({"test":False,"captured_at":"2026-11-26T12:30:00Z","refunded_amount":refund})
+
+    def test_refuse_missing_or_naive_capture_time(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        for time in (None,"2026-11-26T12:30:00","invalid"):
+            with self.assertRaises(TaxReviewRequired):
+                verified_fiscal_time({"test":False,"captured_at":time,"refunded_amount":SimpleNamespace(currency="RUB",value="0")})
+
+
+    def test_refuse_test_or_unknown_payment_mode(self):
+        from types import SimpleNamespace
+        from tax_fulfillment import verified_fiscal_time
+        obj={"captured_at":"2026-11-26T12:30:00Z",
+             "refunded_amount":SimpleNamespace(currency="RUB",value="0")}
+        with self.assertRaises(TaxReviewRequired):
+            verified_fiscal_time(obj)
+        for mode in (True,None,"false",0,1):
+            with self.subTest(mode=mode):
+                with self.assertRaises(TaxReviewRequired):
+                    verified_fiscal_time(dict(obj,test=mode))
+
+
+class FiscalAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_adapter_builds_one_income_request_without_network(self):
+        from decimal import Decimal
+        from unittest.mock import Mock
+        from tax_fulfillment import issue
+        income=Mock()
+        income.http=Mock()
+        income.http._handle_401_response=AsyncMock()
+        income.create=AsyncMock(return_value={"approvedReceiptUuid":"test-receipt"})
+        client=Mock()
+        client.create_new_access_token=AsyncMock(return_value="fake-token")
+        client.authenticate=AsyncMock()
+        client.income.return_value=income
+        time=validated_operation_time("2026-11-26T12:30:00Z")
+        with patch("nalogo.Client",return_value=client), patch(
+            "tax_fulfillment.credentials",return_value=("123456789012","fake-password")
+        ):
+            result=await issue("unused",Decimal("120.00"),"Тест услуги",time)
+        client.create_new_access_token.assert_awaited_once_with("123456789012","fake-password")
+        client.authenticate.assert_awaited_once_with("fake-token")
+        income.create.assert_awaited_once_with(name="Тест услуги",
+            amount=Decimal("120.00"),quantity=1,operation_time=time)
+        self.assertIsNone(await income.http._handle_401_response())
+        self.assertEqual(result,("test-receipt","https://lknpd.nalog.ru/api/v1/receipt/123456789012/test-receipt/print"))
+
+
+class PaymentModeTests(unittest.IsolatedAsyncioTestCase):
+    def test_mode_defaults_live_and_requires_explicit_boolean(self):
+        from payment_mode import mode,require_key,require_provider_mode
+        with patch.dict("os.environ",{},clear=True):
+            self.assertEqual(mode(),"live")
+            require_key("live_example")
+            require_provider_mode(False)
+            for wrong in (True,None,0,"false"):
+                with self.assertRaises(ValueError):
+                    require_provider_mode(wrong)
+            with self.assertRaises(ValueError):
+                require_key("test_example")
+
+    def test_test_mode_rejects_live_credentials_and_live_payments(self):
+        from payment_mode import require_key,require_provider_mode,require_live_fiscal
+        with patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"test"}):
+            require_key("test_example")
+            require_provider_mode(True)
+            for wrong in (False,None,1,"true"):
+                with self.assertRaises(ValueError):
+                    require_provider_mode(wrong)
+            with self.assertRaises(ValueError):
+                require_key("live_example")
+            with self.assertRaises(ValueError):
+                require_live_fiscal()
+
+    async def test_no_fns_writes_in_test_mode(self):
+        from tax_fulfillment import issue
+        from refund_fulfillment import cancel_receipt
+        from decimal import Decimal
+        with patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"test"}), patch("nalogo.Client") as client:
+            with self.assertRaises(ValueError):
+                await issue("unused",Decimal("1"),"test",None)
+            with self.assertRaises(ValueError):
+                await cancel_receipt("unused","receipt",Decimal("1"))
+            client.assert_not_called()
+
+    def test_no_receipt_queue_even_if_tax_enabled_in_test_mode(self):
+        from tax_fulfillment import initial_tax_state
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE settings(key TEXT,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('tax_enabled','true')")
+            with patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"test"}):
+                self.assertEqual(initial_tax_state(db),"skipped")
+
+    def test_invalid_mode_fails_closed(self):
+        from payment_mode import mode
+        with patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"typo"}):
+            with self.assertRaises(ValueError):
+                mode()

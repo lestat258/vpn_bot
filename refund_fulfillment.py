@@ -9,10 +9,11 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 from tax_fulfillment import transaction, credentials, disable_income_retry, public_receipt_url
+from balance_ledger import deposit_exists
+from promo_reservations import registered as promo_registered, settle as settle_promo
 
 LOG = logging.getLogger(__name__)
-CUTOFF = "2026-11-26T12:15:00Z"
-LAST_HISTORICAL_ID = 7
+from payment_origin import native_sql
 
 
 def money(value):
@@ -23,10 +24,7 @@ def money(value):
 
 
 def eligible_row(db, payment_id):
-    return db.execute("""
-        SELECT * FROM payments WHERE payment_id=? AND id>?
-          AND datetime(created_at)>=datetime(?) AND amount_rub>0
-    """, (payment_id, LAST_HISTORICAL_ID, CUTOFF)).fetchone()
+    return db.execute("SELECT p.* FROM payments p WHERE p.payment_id=? AND "+native_sql(db),(payment_id,)).fetchone()
 
 
 def scope(path, payment_id):
@@ -39,18 +37,22 @@ def scope(path, payment_id):
         ).fetchone() else "unknown"
 
 
-def record_canceled(path, payment_id):
+def record_canceled(path, payment_id, *, metadata=None, amount=None):
     """Caller has independently verified canceled, unpaid and matching payment."""
     with transaction(path) as db:
         p = eligible_row(db, payment_id)
         if not p:
             return "ignored"
         if p["status"] == "canceled":
+            if promo_registered(db,payment_id):
+                settle_promo(db,payment_id,metadata,amount,"canceled")
             return "done"
         if p["status"] != "pending" or db.execute(
             "SELECT 1 FROM payment_processing WHERE payment_id=?", (payment_id,)
         ).fetchone():
             return "needs_review"
+        if promo_registered(db,payment_id):
+            settle_promo(db,payment_id,metadata,amount,"canceled")
         db.execute("UPDATE payments SET status='canceled' WHERE payment_id=?", (payment_id,))
         db.execute("""
             INSERT INTO payment_processing(payment_id,payment_state,vpn_state,tax_state)
@@ -78,6 +80,8 @@ def record_refund(path, payment_id, aggregate):
         state = j["refund_state"]
         if j["is_legacy"] or j["payment_state"] != "verified":
             return "needs_review"
+        if j['tax_state'] == 'queued':
+            db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?", (payment_id,))
         if state != "none":
             # Any prior partial/manual handling is ambiguous; no automated second effect.
             if state == "partial_review" and aggregate == amount:
@@ -106,9 +110,9 @@ def pending_ids(path):
         return [r[0] for r in db.execute("""
             SELECT j.payment_id FROM payment_processing j JOIN payments p USING(payment_id)
             WHERE j.refund_state='full_queued' AND j.is_legacy=0
-              AND p.id>? AND datetime(p.created_at)>=datetime(?)
+              AND """+native_sql(db)+"""
             ORDER BY p.id
-        """, (LAST_HISTORICAL_ID, CUTOFF))]
+        """)]
 
 
 def claim_cancel(path, payment_id):
@@ -238,6 +242,8 @@ async def with_authenticated_client(path, receipt_uuid, action):
 
 
 async def cancel_receipt(path, receipt_uuid, amount):
+    from payment_mode import require_live_fiscal
+    require_live_fiscal()
     from nalogo.dto.income import CancelCommentType
 
     async def action(client, inn):

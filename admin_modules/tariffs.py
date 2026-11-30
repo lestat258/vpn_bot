@@ -47,7 +47,7 @@ async def add_tariff(request: Request, name: str = Form(...), price_rub: float =
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'add_tariff', f'Добавлен тариф: {name}')
+    log_admin_action(None, 'add_tariff', f'Добавлен тариф: {name}')
     return RedirectResponse("/tariffs", status_code=302)
 
 @tariffs_router.get("/tariffs/edit/{tariff_id}", response_class=HTMLResponse)
@@ -88,7 +88,7 @@ async def edit_tariff(request: Request, tariff_id: int,
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'edit_tariff', f'Изменён тариф: {name} (ID: {tariff_id})')
+    log_admin_action(None, 'edit_tariff', f'Изменён тариф: {name} (ID: {tariff_id})')
     return RedirectResponse("/tariffs?edited=1", status_code=302)
 
 @tariffs_router.post("/tariffs/delete/{tariff_id}")
@@ -110,5 +110,5 @@ async def delete_tariff(request: Request, tariff_id: int):
     conn.commit()
     conn.close()
 
-    log_admin_action(812021055, 'delete_tariff', f'Удалён тариф ID: {tariff_id}')
+    log_admin_action(None, 'delete_tariff', f'Удалён тариф ID: {tariff_id}')
     return RedirectResponse("/tariffs?deleted=1", status_code=302)

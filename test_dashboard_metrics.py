@@ -28,11 +28,11 @@ class DashboardTests(unittest.TestCase):
                     (9,'free','paid',0,'2026-11-26 13:00:00'),
                     (10,'pending','pending',3,'2026-11-26 13:00:00');
                 CREATE TABLE payment_processing(payment_id TEXT,is_legacy INT,refund_state TEXT);
-                INSERT INTO payment_processing VALUES('old',0,'full_done'),('new',0,'full_done');
+                INSERT INTO payment_processing VALUES('old',1,'full_done'),('new',0,'full_done');
                 """)
             now=datetime(2026,11,26,15,tzinfo=timezone.utc)
             out=dashboard_data(path,now)
-            self.assertEqual(out["finance"][0],{"label":"Сегодня","gross":"7.00","refunded":"2.00"})
+            self.assertEqual(out["finance"][0],{"label":"Сегодня","gross":"7.00","refunded":"7.00"})
             self.assertEqual(out["payments_count"],2)
             self.assertEqual(out["active_subs"],1)
             self.assertEqual(out["enabled_servers"],1)

@@ -42,7 +42,7 @@ async def create_backup_api(request: Request):
     try:
         result = backup_manager.create_full_backup()
         if result["success"]:
-            log_admin_action(812021055, 'create_backup', f'Создан бэкап: {result["timestamp"]}')
+            log_admin_action(None, 'create_backup', f'Создан бэкап: {result["timestamp"]}')
             return {"success": True, "message": "Бэкап создан", "timestamp": result["timestamp"], "size": result["size"]}
         else:
             return {"success": False, "message": result.get("error", "Ошибка создания")}
@@ -56,7 +56,7 @@ async def create_full_backup_api(request: Request):
     try:
         result = backup_manager.create_full_project_backup()
         if result["success"]:
-            log_admin_action(812021055, 'create_full_backup', f'Создан полный бэкап: {result["name"]}')
+            log_admin_action(None, 'create_full_backup', f'Создан полный бэкап: {result["name"]}')
             return {
                 "success": True,
                 "message": "Полный бэкап создан",
@@ -73,7 +73,7 @@ async def create_full_backup_api(request: Request):
 async def download_db(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
-    log_admin_action(812021055, 'download_db', 'Скачивание БД')
+    log_admin_action(None, 'download_db', 'Скачивание БД')
     return FileResponse(
         path=DB_PATH,
         filename="vpn-bot-backup.db",
@@ -86,7 +86,7 @@ async def download_settings(request: Request):
         return RedirectResponse("/")
     settings = get_all_settings()
     settings.pop('admin_password', None)
-    log_admin_action(812021055, 'download_settings', 'Скачивание настроек')
+    log_admin_action(None, 'download_settings', 'Скачивание настроек')
     return PlainTextResponse(
         content=json.dumps(settings, indent=2, ensure_ascii=False),
         headers={"Content-Disposition": "attachment; filename=vpn-bot-settings.json"}
@@ -103,7 +103,7 @@ async def restore_backup(request: Request):
             settings = json.loads(settings_json)
             for key, value in settings.items():
                 set_setting(key, str(value))
-            log_admin_action(812021055, 'restore_settings', 'Восстановление настроек')
+            log_admin_action(None, 'restore_settings', 'Восстановление настроек')
             return RedirectResponse("/backup?restored=1", status_code=302)
         except:
             return RedirectResponse("/backup?error=1", status_code=302)

@@ -8,10 +8,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, Plai
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+import os
+
 import uvicorn
 
 from database import init_db
-from admin_modules.proxy_users import proxy_router
 from admin_pwa import pwa_router
 
 # Импорт всех модулей админ-панели
@@ -54,14 +55,13 @@ app.add_middleware(
 # ============================================================
 
 app.include_router(pwa_router)
-app.include_router(proxy_router)
 app.include_router(auth_router)          # /, /login, /logout, /health
 app.include_router(dashboard_router)     # /dashboard
 app.include_router(users_router)         # /users, /users/{id}
 app.include_router(servers_router)       # /servers, /servers/add, /servers/delete, /servers/check
 app.include_router(tariffs_router)       # /tariffs, /tariffs/add, /tariffs/edit, /tariffs/delete
 app.include_router(payments_router)      # /payments
-app.include_router(promocodes_router)    # /promocodes, /achievements
+app.include_router(promocodes_router)    # /promocodes
 app.include_router(broadcast_router)     # /broadcast
 app.include_router(analytics_router)     # /analytics
 app.include_router(backup_router)        # /backup
@@ -84,7 +84,6 @@ if __name__ == "__main__":
     print("  - /tariffs - Тарифы")
     print("  - /payments - Оплаты")
     print("  - /promocodes - Промокоды")
-    print("  - /achievements - Достижения")
     print("  - /broadcast - Рассылка")
     print("  - /analytics - Аналитика")
     print("  - /backup - Бэкап")
@@ -95,4 +94,4 @@ if __name__ == "__main__":
     print("  - /tax-settings - Налоги")
     print("  - /bot-texts - Тексты бота")
     print("=" * 50)
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=os.environ.get("VPN4US_ADMIN_BIND", "0.0.0.0"), port=8000)

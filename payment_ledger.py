@@ -36,6 +36,9 @@ class PaymentLedger:
             ).fetchone()
             if pay is None:
                 return 'missing'
+            from payment_origin import historical
+            if historical(db,payment_id):
+                return 'legacy'
             if pay['amount_rub'] is None or pay['amount_rub'] <= 0:
                 return 'held'  # Free trials do not pass through YooKassa.
             existing = db.execute('''
@@ -49,11 +52,12 @@ class PaymentLedger:
             if pay['status'] != 'pending':
                 return 'held'
 
+            from tax_fulfillment import initial_tax_state
             db.execute('''
                 INSERT OR IGNORE INTO payment_processing
                   (payment_id, payment_state, vpn_state, tax_state)
-                VALUES (?, 'verified', 'not_started', 'queued')
-            ''', (payment_id,))
+                VALUES (?, 'verified', 'not_started', ?)
+            ''', (payment_id, initial_tax_state(db)))
             state = db.execute('''
                 SELECT is_legacy, vpn_state, refund_state
                 FROM payment_processing WHERE payment_id=?
@@ -74,7 +78,7 @@ class PaymentLedger:
             ''', (payment_id,))
             return 'claimed'
 
-    def complete(self, payment_id, subscription_id):
+    def complete(self, payment_id, subscription_id, *, duration_days=None, action=None):
         """Commit successful VPN effect. Raises if payment is not claimed."""
         if not isinstance(subscription_id, int) or subscription_id <= 0:
             raise ValueError('Missing positive subscription_id')
@@ -96,6 +100,8 @@ class PaymentLedger:
                 "UPDATE payments SET status='paid' WHERE payment_id=?",
                 (payment_id,)
             )
+            from referral_accrual import record_completed_purchase, record_safely
+            record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
 
     def mark_review(self, payment_id, reason):
         """Retain uncertain outcome for manual reconciliation. No auto-retry."""

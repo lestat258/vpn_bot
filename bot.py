@@ -20,7 +20,10 @@ from datetime import datetime
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
+from callback_navigation import CurrentCallbackNavigation
+from form_navigation import UserFormNavigation
+from admin_form_navigation import AdminFormNavigation
 from aiogram.types import BotCommand, BotCommandScopeDefault
 
 
@@ -128,7 +131,11 @@ def get_decrypted_setting(key: str) -> str:
 BOT_TOKEN = get_decrypted_setting("bot_token")
 SHOP_ID = get_setting("yookassa_shop_id")
 SECRET_KEY = get_decrypted_setting("yookassa_secret_key")
-ADMIN_ID = int(get_setting("admin_id") or 812021055)
+ADMIN_ID = int(get_setting("admin_id") or 0)
+
+if ADMIN_ID <= 0:
+    logger.error("Configure a positive Telegram administrator ID before starting the bot")
+    sys.exit(1)
 
 if not BOT_TOKEN:
     logger.error("❌ BOT_TOKEN не найден в БД! Бот не запустится.")
@@ -136,6 +143,13 @@ if not BOT_TOKEN:
 
 # Настройка ЮKassa
 if SHOP_ID and SECRET_KEY:
+    from payment_mode import require_key
+    try:
+        require_key(SECRET_KEY)
+    except ValueError:
+        logger.error("YooKassa key does not match deployment payment mode")
+        Config.cleanup()
+        sys.exit(1)
     Configuration.account_id = SHOP_ID
     Configuration.secret_key = SECRET_KEY
     logger.info("✅ ЮKassa настроена")
@@ -148,7 +162,12 @@ else:
 
 bot = Bot(token=BOT_TOKEN)
 storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
+dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
+dp.message.outer_middleware(UserFormNavigation())
+dp.callback_query.outer_middleware(CurrentCallbackNavigation())
+dp.callback_query.outer_middleware(UserFormNavigation())
+dp.message.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
+dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 
 # ============================================================
 # КОМАНДЫ БОТА

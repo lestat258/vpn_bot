@@ -41,7 +41,7 @@ async def rate_limit_unblock(request: Request, user_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
     rate_limiter.reset_limits(user_id)
-    log_admin_action(812021055, 'rate_unblock', f'Снята блокировка с пользователя {user_id}')
+    log_admin_action(None, 'rate_unblock', f'Снята блокировка с пользователя {user_id}')
     return RedirectResponse("/rate-limits?unblocked=1", status_code=302)
 
 @rate_limits_router.post("/rate-limits/reset/{user_id}")
@@ -50,5 +50,5 @@ async def rate_limit_reset(request: Request, user_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
     rate_limiter.reset_limits(user_id)
-    log_admin_action(812021055, 'rate_reset', f'Сброшены лимиты пользователя {user_id}')
+    log_admin_action(None, 'rate_reset', f'Сброшены лимиты пользователя {user_id}')
     return RedirectResponse("/rate-limits?reset=1", status_code=302)
