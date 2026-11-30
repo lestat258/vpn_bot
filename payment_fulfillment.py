@@ -9,6 +9,7 @@ from runtime_config import DB_PATH
 import asyncio
 import logging
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from html import escape
 from io import BytesIO
@@ -39,6 +40,15 @@ def _owned_subscription(db_path, sub_id, telegram_id):
             (sub_id, telegram_id),
         ).fetchone()
         return int(row[0]) if row else None
+
+
+def _load_key_name(db_path, sub_id, telegram_id):
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute(
+            "SELECT xui_email FROM subscriptions WHERE id=? AND telegram_id=?",
+            (sub_id, telegram_id),
+        ).fetchone()
+        return row[0] if row else None
 
 
 def _active_subscription(db_path, telegram_id):
@@ -220,6 +230,13 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         if isinstance(end_date, str):
             end_date = datetime.fromisoformat(end_date)
         text = f'✅ <b>{title}</b>'
+        try:
+            key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
+        except sqlite3.Error:
+            LOG.warning('Could not load the key name for the Telegram card')
+            key_name = None
+        if key_name:
+            text += f'\n🔑 Имя ключа: <code>{escape(key_name)}</code>'
         if link:
             text += (f'\n\n<code>{escape(link)}</code>\n☝️ Нажмите, чтобы скопировать.'
                      '\n\n📱 <b>Инструкция</b>\n1. Установите Incy на ваше устройство:'

@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from payment_admin_view import load_journal
 from payment_admin_check import check_order
+from payment_mode import mode
 from payment_receipt_resend import resend_order
 from .auth import check_auth
 
@@ -32,8 +33,13 @@ def csrf_token(request):
 
 async def render_journal(request, selected="all", page="1", result=None):
     context = await asyncio.to_thread(load_journal, DB, selected, page)
+    try:
+        payment_mode = mode()
+    except ValueError:
+        payment_mode = None
     response = templates.TemplateResponse("payments.html", {
-        "request":request, **context, "csrf":csrf_token(request), "check_result":result
+        "request":request, **context, "csrf":csrf_token(request), "check_result":result,
+        "payment_mode": payment_mode,
     })
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

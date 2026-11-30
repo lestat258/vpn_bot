@@ -11,7 +11,7 @@ FILTERS = {
     "all": "Все", "new": "Новые", "paid": "Оплаченные",
     "pending": "Ожидают", "canceled": "Отменённые",
     "refund": "Возвраты", "review": "Требуют сверки",
-    "historical": "Исторические",
+    "historical": "Исторические", "trial": "Пробные доступы",
 }
 NEW = "__NATIVE_PAYMENT_PREDICATE__"
 REVIEW = """(j.vpn_state IN ('needs_review','processing')
@@ -19,8 +19,9 @@ REVIEW = """(j.vpn_state IN ('needs_review','processing')
  OR j.refund_state IN ('partial_review','full_review','full_processing'))"""
 REFUND = "(j.refund_state IS NOT NULL AND j.refund_state <> 'none')"
 WHERE = {
-    "all": "1", "new": "is_new=1", "historical": "is_new=0",
-    "paid": "status='paid'", "pending": "status='pending'",
+    "all": "1", "new": "is_new=1", "historical": "is_new=0 AND is_trial=0",
+    "trial": "is_trial=1",
+    "paid": "status='paid' AND amount_rub>0", "pending": "status='pending'",
     "canceled": "status='canceled'", "refund": "has_refund=1",
     "review": "is_new=1 AND needs_review=1",
 }
@@ -81,6 +82,9 @@ def load_journal(path, selected="all", page=1):
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
           CASE WHEN """ + NEW + """ THEN 1 ELSE 0 END AS is_new,
+          CASE WHEN p.amount_rub=0 AND p.status='paid' AND p.tariff_id>0
+                    AND p.payment_id=('trial:' || p.telegram_id)
+               THEN 1 ELSE 0 END AS is_trial,
           CASE WHEN """ + REVIEW + """ THEN 1 ELSE 0 END AS needs_review,
           CASE WHEN """ + REFUND + """ THEN 1 ELSE 0 END AS has_refund
         FROM payments p LEFT JOIN users u ON u.telegram_id=p.telegram_id
@@ -119,7 +123,12 @@ def load_journal(path, selected="all", page=1):
                 row["vpn_display"] = {"label":"Зачислено","style":"success"}
             if row["refund_state"] == "full_done":
                 row["payment_display"] = status_display("payment", "returned")
-            row["display_date"] = display_date(row["created_at"], row["is_new"])
+            if row["is_trial"]:
+                row["payment_display"] = {"label":"Бесплатно","style":"secondary"}
+                row["vpn_display"] = {"label":"Выдан","style":"success"}
+                for field in ("provider", "tax", "refund"):
+                    row[field+"_display"] = {"label":"Не применяется","style":"secondary"}
+            row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
     return {"payments":items,"stats":stats,"filters":FILTERS,"selected":selected,
             "page":page,"pages":pages,"count":count}

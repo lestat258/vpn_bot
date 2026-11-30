@@ -26,7 +26,6 @@ from utils import (
     get_promocode_discount,
     get_user_balance,
 )
-from yookassa import Payment
 from server_manager import server_manager
 from referral import referral_manager
 
@@ -359,8 +358,10 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         username = (await callback.bot.get_me()).username
         if not username:
             raise RuntimeError("Telegram bot username unavailable")
+        from payment_provider import get_yookassa_client
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
         amount, discount, url = await asyncio.to_thread(
-            create_checkout, DB_PATH, Payment, request_key(callback.bot.id, full_price_token or callback.id),
+            create_checkout, DB_PATH, provider, request_key(callback.bot.id, full_price_token or callback.id),
             callback.from_user.id, tariff_id, name, price, username,
             action=action, subscription_id=subscription_id, full_price_token=full_price_token)
         buttons = []
@@ -457,7 +458,9 @@ async def change_promo_archive(callback: types.CallbackQuery):
 @router.callback_query(F.data == "promo_pending")
 async def promo_pending(callback: types.CallbackQuery):
     try:
-        status,amount,url=await asyncio.to_thread(check_open_checkout,DB_PATH,Payment,callback.from_user.id)
+        from payment_provider import get_yookassa_client
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+        status,amount,url=await asyncio.to_thread(check_open_checkout,DB_PATH,provider,callback.from_user.id)
     except Exception as exc:
         logging.warning("Discount checkout lookup failed: %s",type(exc).__name__)
         status,amount,url="review",None,None

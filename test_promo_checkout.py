@@ -287,21 +287,16 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
                 return db.execute(sql,args).fetchall()
         return load_functions("webhook.py",{"verify_provider_payment"},
             dict(async_get_db_query=query,DB_PATH=self.path,asyncio=asyncio,sqlite3=sqlite3,
-                web=web,get_setting=lambda key:{"yookassa_shop_id":"123","yookassa_secret_key":"live_example"}[key],logger=Mock()))["verify_provider_payment"]
+                web=web,logger=Mock()))["verify_provider_payment"]
 
-    def fake_sdk(self):
-        fake=ModuleType("yookassa")
-        fake.Configuration=SimpleNamespace()
-        fake.Payment=self.provider
-        enc=ModuleType("encryption")
-        enc.decrypt=lambda value:value
-        return patch.dict(sys.modules,{"yookassa":fake,"encryption":enc})
+    def fake_yookassa(self):
+        return patch("payment_provider.get_yookassa_client", return_value=self.provider)
 
     async def test_real_verifier_recovers_missing_local_order_on_success(self):
         self.lost_response()
         self.payment.status="succeeded"
         self.payment.paid=True
-        with self.fake_sdk():
+        with self.fake_yookassa():
             verified,error=await self.verifier()("pay",allow_recovery=True)
         self.assertIsNone(error)
         self.assertEqual(verified["object"]["amount_rub"],"85.00")
@@ -310,7 +305,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_only_verifier_does_not_adopt_unknown_order(self):
         self.lost_response()
-        with self.fake_sdk():
+        with self.fake_yookassa():
             verified,error=await self.verifier()("pay")
         self.assertIsNone(verified)
         self.assertEqual(error.status,404)
@@ -322,7 +317,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.payment.status="succeeded"
         self.payment.paid=True
         self.payment.metadata={**self.payment.metadata,"tariff_id":"99"}
-        with self.fake_sdk():
+        with self.fake_yookassa():
             verified,error=await self.verifier()("pay",allow_recovery=True)
         self.assertIsNone(verified)
         self.assertEqual(error.status,409)
@@ -330,7 +325,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_verifier_rejects_unconfirmed_payment(self):
         self.lost_response()
-        with self.fake_sdk():
+        with self.fake_yookassa():
             verified,error=await self.verifier()("pay",allow_recovery=True)
         self.assertIsNone(verified)
         self.assertEqual(error.status,403)
@@ -371,7 +366,7 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         fn=load_functions("webhook.py",{"handle_payment_change"},
             dict(DB_PATH=self.path,asyncio=asyncio,is_registered=is_registered,
                  verify_provider_payment=self.verifier(),web=web,logger=Mock()))["handle_payment_change"]
-        with self.fake_sdk():
+        with self.fake_yookassa():
             response=await fn("payment.canceled",{"id":"pay"})
             replay=await fn("payment.canceled",{"id":"pay"})
         self.assertEqual((response.status,replay.status),(200,200))
@@ -385,9 +380,62 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.payment.status="succeeded"
         self.payment.paid=True
         self.payment.test=True
-        with self.fake_sdk(), patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"live"}):
+        with self.fake_yookassa(), patch.dict("os.environ",{"VPN4US_PAYMENT_MODE":"live"}):
             verified,error=await self.verifier()("pay",allow_recovery=True)
         self.assertIsNone(verified)
         self.assertEqual(error.status,403)
         self.assertTrue(has_unbound(self.path))
         self.assertEqual(self.query("SELECT payment_id FROM payments"),[("old",)])
+
+
+class YooKassaClientTests(unittest.TestCase):
+    def test_last_page_preserves_metadata_and_has_no_cursor(self):
+        from payment_provider import YooKassaClient
+
+        metadata = {"promo_reservation_id": "checkout-1"}
+        with patch.dict("os.environ", {"VPN4US_PAYMENT_MODE": "live"}):
+            client = YooKassaClient("123", "live_example")
+        with patch.object(client, "_request", return_value={
+            "items": [{"id": "pay", "metadata": metadata}],
+        }):
+            page = client.list({"limit": 100})
+        self.assertIsNone(page.next_cursor)
+        self.assertEqual(page.items[0].metadata, metadata)
+
+
+class DepositProviderBindingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import hashlib
+        from balance_ledger import deposit_metadata, rubles
+
+        self.register = Mock()
+        self.bot = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="test_bot")))
+        self.provider = Mock()
+        self.payment = SimpleNamespace(
+            id="deposit-1",
+            metadata=deposit_metadata(42, 2500),
+            amount=SimpleNamespace(value="25.00", currency="RUB"),
+        )
+        self.provider.create.return_value = self.payment
+        self.create_deposit = load_functions("handlers/profile.py", {"create_deposit_payment"}, dict(
+            asyncio=asyncio, hashlib=hashlib, DB_PATH="isolated.sqlite",
+            deposit_metadata=deposit_metadata, rubles=rubles, register_deposit=self.register,
+        ))["create_deposit_payment"]
+
+    async def test_mismatched_provider_response_does_not_register_deposit(self):
+        for field, value in (("value", "26.00"), ("currency", "USD")):
+            with self.subTest(field=field), patch.object(self.payment.amount, field, value):
+                with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+                    with self.assertRaises(ReservationConflict):
+                        await self.create_deposit(self.bot, 42, 2500, "event-1")
+        with patch.dict(self.payment.metadata, {"telegram_id": "43"}):
+            with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+                with self.assertRaises(ReservationConflict):
+                    await self.create_deposit(self.bot, 42, 2500, "event-1")
+        self.register.assert_not_called()
+
+    async def test_verified_order_is_registered_even_without_payment_link(self):
+        with patch("payment_provider.get_yookassa_client", return_value=self.provider):
+            with self.assertRaisesRegex(RuntimeError, "Invalid confirmation URL"):
+                await self.create_deposit(self.bot, 42, 2500, "event-1")
+        self.register.assert_called_once_with("isolated.sqlite", "deposit-1", 42, 2500)

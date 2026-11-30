@@ -45,7 +45,7 @@ async def process_broadcast(broadcast_id):
     elif filter_type == 'active':
         c.execute('''SELECT DISTINCT u.telegram_id FROM users u
                      JOIN subscriptions s ON u.telegram_id = s.telegram_id
-                     WHERE s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+                     WHERE s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
                      AND u.is_blocked = 0''')
     elif filter_type == 'expired':
         c.execute('''SELECT DISTINCT u.telegram_id FROM users u

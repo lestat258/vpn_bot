@@ -5,6 +5,7 @@ import secrets
 import subprocess
 
 from runtime_config import DATA_DIR, TEMPLATE_DIR, DB_PATH
+from payment_provider import ProviderConfigurationError, get_yookassa_client
 from tax_settings_policy import save as save_fiscal, status as fiscal_status
 from fastapi.responses import RedirectResponse
 """Модуль настроек"""
@@ -39,6 +40,11 @@ def activation_errors(settings):
         value = (settings.get(key) or "").strip()
         if not value or (key == "admin_id" and not (value.isascii() and value.isdecimal() and int(value) > 0)):
             missing.append(f"Укажите {label}.")
+    if all((settings.get(key) or "").strip() for key in ("yookassa_shop_id", "yookassa_secret_key")):
+        try:
+            get_yookassa_client(DB_PATH)
+        except ProviderConfigurationError:
+            missing.append("Проверьте Shop ID и соответствие ключа ЮKassa режиму установки (test или live).")
     if settings.get("tax_enabled") == "true" and not all(
         (settings.get(key) or "").strip() for key in ("tax_inn", "tax_password")
     ):

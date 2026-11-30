@@ -33,8 +33,10 @@ command -v apt-get >/dev/null || fail 'Этот шаг рассчитан на D
 command -v ss >/dev/null || fail 'Для проверки портов нужен пакет iproute2.'
 getent ahostsv4 "$domain" >/dev/null || fail "Добавьте A-запись для $domain."
 
-exec 9>/run/vpn4us-https.lock
-flock -n 9 || fail 'Настройка HTTPS уже выполняется.'
+if (( ! check_only )); then
+    exec 9>/run/vpn4us-https.lock
+    flock -n 9 || fail 'Настройка HTTPS уже выполняется.'
+fi
 
 sockets=$(ss -H -ltnp "( sport = :80 or sport = :$https_port )")
 while IFS= read -r socket; do

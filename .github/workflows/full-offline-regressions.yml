@@ -1,7 +1,9 @@
 name: vpn4us full offline regressions
 on:
   pull_request:
-    branches: [feature/installer-https]
+    branches:
+      - feature/installer-https
+      - feature/secure-db-backup
 permissions:
   contents: read
 jobs:

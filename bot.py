@@ -10,7 +10,7 @@
 - Перезапуск при ошибках
 - Health check для мониторинга
 """
-from runtime_config import DATA_DIR
+from runtime_config import DATA_DIR, DB_PATH
 import asyncio
 import logging
 import sys
@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from callback_navigation import CurrentCallbackNavigation
+from telegram_rate_limit import TelegramRateLimit
 from form_navigation import UserFormNavigation
 from admin_form_navigation import AdminFormNavigation
 from aiogram.types import BotCommand, BotCommandScopeDefault
@@ -31,7 +32,6 @@ from database import init_db, get_setting, get_all_settings
 from encryption import decrypt
 from handlers import users, profile, payments, admin
 from keyboards import get_main_keyboard
-from yookassa import Configuration
 
 # ============================================================
 # НАСТРОЙКА ЛОГИРОВАНИЯ
@@ -129,8 +129,6 @@ def get_decrypted_setting(key: str) -> str:
         return value
 
 BOT_TOKEN = get_decrypted_setting("bot_token")
-SHOP_ID = get_setting("yookassa_shop_id")
-SECRET_KEY = get_decrypted_setting("yookassa_secret_key")
 ADMIN_ID = int(get_setting("admin_id") or 0)
 
 if ADMIN_ID <= 0:
@@ -141,20 +139,17 @@ if not BOT_TOKEN:
     logger.error("❌ BOT_TOKEN не найден в БД! Бот не запустится.")
     sys.exit(1)
 
-# Настройка ЮKassa
-if SHOP_ID and SECRET_KEY:
-    from payment_mode import require_key
-    try:
-        require_key(SECRET_KEY)
-    except ValueError:
-        logger.error("YooKassa key does not match deployment payment mode")
-        Config.cleanup()
-        sys.exit(1)
-    Configuration.account_id = SHOP_ID
-    Configuration.secret_key = SECRET_KEY
-    logger.info("✅ ЮKassa настроена")
-else:
-    logger.warning("⚠️ ЮKassa не настроена (нужен SHOP_ID и SECRET_KEY)")
+# Provider configuration is validated through the common payment boundary.
+try:
+    from payment_provider import yookassa_configured
+    if yookassa_configured(str(DB_PATH)):
+        logger.info("✅ Платёжный провайдер настроен")
+    else:
+        logger.warning("⚠️ Платёжный провайдер не настроен")
+except Exception as exc:
+    logger.error("Payment provider configuration is invalid: %s", type(exc).__name__)
+    Config.cleanup()
+    sys.exit(1)
 
 # ============================================================
 # СОЗДАНИЕ БОТА И ДИСПЕТЧЕРА
@@ -163,6 +158,8 @@ else:
 bot = Bot(token=BOT_TOKEN)
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
+dp.message.outer_middleware(TelegramRateLimit(burst=8, per_second=1))
+dp.callback_query.outer_middleware(TelegramRateLimit(burst=12, per_second=2))
 dp.message.outer_middleware(UserFormNavigation())
 dp.callback_query.outer_middleware(CurrentCallbackNavigation())
 dp.callback_query.outer_middleware(UserFormNavigation())

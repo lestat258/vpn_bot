@@ -98,7 +98,7 @@ def dashboard_data(path, now=None):
             return db.execute(sql,args).fetchone()[0]
         result = {
             "users_count": count("SELECT COUNT(*) FROM users"),
-            "active_subs": count("SELECT COUNT(*) FROM subscriptions WHERE is_active=1 AND datetime(end_date)>datetime(?)",(now.isoformat(),)),
+            "active_subs": count("SELECT COUNT(*) FROM subscriptions WHERE is_active=1 AND (end_date = '' OR datetime(end_date)>datetime(?))",(now.isoformat(),)),
             "payments_count": count("SELECT COUNT(*) FROM payments WHERE status='paid' AND amount_rub>0"),
             "servers_count": count("SELECT COUNT(*) FROM servers"),
             "enabled_servers": count("SELECT COUNT(*) FROM servers WHERE is_active=1"),
@@ -128,7 +128,7 @@ def dashboard_data(path, now=None):
         result["top_tariffs"] = [dict(row) for row in db.execute("""
             SELECT COALESCE(t.name,'Удалённый тариф') AS name, COUNT(*) AS count
             FROM subscriptions s LEFT JOIN tariffs t ON s.tariff_id=t.id
-            WHERE s.is_active=1 AND datetime(s.end_date)>datetime(?)
+            WHERE s.is_active=1 AND (s.end_date = '' OR datetime(s.end_date)>datetime(?))
             GROUP BY s.tariff_id,t.name ORDER BY count DESC,s.tariff_id LIMIT 10
         """,(now.isoformat(),))]
     return result

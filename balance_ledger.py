@@ -259,6 +259,19 @@ def record_deposit_change(path,payment_id,metadata,*,refund=None,canceled=False)
         return "review"
 
 
+def _close_full_deposit_refund(db, payment_id, amount, total):
+    """Close the journal only after the balance adjustment is accounted for."""
+    if amount != total:
+        return
+    db.execute("""
+        UPDATE payment_processing
+           SET refund_state='full_done', updated_at=CURRENT_TIMESTAMP
+         WHERE payment_id=? AND refund_state='full_review' AND tax_state='skipped'
+           AND COALESCE(receipt_uuid, '')='' AND COALESCE(receipt_url, '')=''
+           AND NOT EXISTS (SELECT 1 FROM tax_receipts WHERE payment_id=?)
+    """, (payment_id, payment_id))
+
+
 def settle_deposit_refund(path,payment_id,confirmed_amount,actor,evidence,*,verified=False):
     """Account locally for an already verified external refund, never request one.
 
@@ -291,6 +304,7 @@ def settle_deposit_refund(path,payment_id,confirmed_amount,actor,evidence,*,veri
         if previous>amount:
             raise ValueError("Refund settlement exceeds verified refund")
         if previous==amount:
+            _close_full_deposit_refund(db, payment_id, amount, total)
             return "already_settled"
         # Do not interfere with any unresolved auto-renewal debit for the owner.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auto_renewal_operations'").fetchone():
@@ -312,4 +326,5 @@ def settle_deposit_refund(path,payment_id,confirmed_amount,actor,evidence,*,veri
         db.execute("""INSERT INTO deposit_refund_settlements(payment_id,cumulative_kopecks,delta_kopecks,
             actor_id,evidence,operation_id) VALUES(?,?,?,?,?,?)""",
             (payment_id,amount,delta,actor,evidence.strip(),oid))
+        _close_full_deposit_refund(db, payment_id, amount, total)
     return "settled"

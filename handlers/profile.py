@@ -59,7 +59,7 @@ async def profile(message: types.Message, *, callback=None):
     c.execute('SELECT first_name, created_at, referrer_id, balance FROM users WHERE telegram_id = ?', (owner,))
     user = c.fetchone()
 
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND datetime(end_date) > datetime("now")', (owner,))
+    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND (end_date = "" OR datetime(end_date) > datetime("now"))', (owner,))
     active_subs_count = c.fetchone()[0]
 
     c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ?', (owner,))
@@ -248,7 +248,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     buttons = [
         [types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"renew_from_key_{sub_id}")],
         [types.InlineKeyboardButton(text=f"🔄 Авто-продление {auto_renew_text}", callback_data=f"toggle_auto_renew_{sub_id}")],
-    ] if available else []
+    ] if available and end_date else []
     if current:
         buttons.append([types.InlineKeyboardButton(text="🛟 Запросить отключение", callback_data=f"delete_key_{sub_id}")])
     buttons.extend([
@@ -258,10 +258,16 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
     status_label = ("Истекает" if current else "Истёк" if available else "Окончание")
     remaining_label = ("Осталось: " + remaining if current else
-                       "Срок действия истёк" if available else "Доступ отключён")
+                       "Срок действия истёк" if available and end_date else "Доступ отключён")
+    if not end_date:
+        status_label = "Срок действия"
+        if current:
+            remaining_label = remaining
 
+    key_name_line = f"🔑 Имя ключа: <code>{escape(email)}</code>\n\n" if email else ""
     text = (
         f"🔑 <b>Ключ: {escape(tariff_name)}</b>\n\n"
+        f"{key_name_line}"
         f"📅 Создан: {datetime.fromisoformat(start_date).strftime('%d.%m.%Y') if start_date else 'Неизвестно'}\n"
         f"📅 {status_label}: {expiry_label}\n"
         f"⏳ {remaining_label}\n\n"
@@ -405,23 +411,27 @@ async def cancel_custom_deposit(callback: types.CallbackQuery, state: FSMContext
 
 
 async def create_deposit_payment(bot, owner, amount, request_key):
-    from yookassa import Payment
+    from payment_provider import get_yookassa_client
+    from promo_checkout import payment_link, provider_fields
     username=(await bot.get_me()).username
     if not username:
         raise RuntimeError("Bot username unavailable")
     value=rubles(amount)
     # Deterministic for repeated delivery of the same Telegram event.
     key=hashlib.sha256(f"vpn4us-deposit:{owner}:{request_key}".encode()).hexdigest()
-    payment=await asyncio.to_thread(Payment.create,{
+    metadata = deposit_metadata(owner, amount)
+    provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+    payment=await asyncio.to_thread(provider.create,{
         "amount":{"value":f"{value:.2f}","currency":"RUB"},
         "confirmation":{"type":"redirect","return_url":f"https://t.me/{username}"},
         "capture":True,"description":f"Пополнение баланса на {value:.2f} ₽",
-        "metadata":deposit_metadata(owner,amount)
+        "metadata":metadata
     },key)
-    url=payment.confirmation.confirmation_url
-    if not isinstance(url,str) or not url.startswith("https://"):
+    payment_id = provider_fields(payment, metadata, amount)
+    await asyncio.to_thread(register_deposit, DB_PATH, payment_id, owner, amount)
+    url = payment_link(payment)
+    if not url:
         raise RuntimeError("Invalid confirmation URL")
-    await asyncio.to_thread(register_deposit,DB_PATH,payment.id,owner,amount)
     return types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"💳 Оплатить {value:.2f} ₽",url=url)],
         [types.InlineKeyboardButton(text="🔙 Назад",callback_data="deposit")]

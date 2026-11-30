@@ -49,7 +49,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE tariffs (id INTEGER PRIMARY KEY, name TEXT,
                    duration_days INTEGER, traffic_gb REAL, ip_limit INTEGER);
                 CREATE TABLE subscriptions (id INTEGER PRIMARY KEY,
-                   telegram_id INTEGER, is_active INTEGER, end_date TEXT);
+                   telegram_id INTEGER, is_active INTEGER, end_date TEXT, xui_email TEXT);
                 CREATE TABLE payment_processing (
                    payment_id TEXT PRIMARY KEY, is_legacy INTEGER NOT NULL DEFAULT 0,
                    payment_state TEXT NOT NULL DEFAULT 'pending',
@@ -66,7 +66,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO payments VALUES ('fail1',1001,5,120,'pending');
                 INSERT INTO payments VALUES ('notify1',1001,5,120,'pending');
                 INSERT INTO payments VALUES ('bad1',1001,5,120,'pending');
-                INSERT INTO subscriptions VALUES (7,1001,1,'2026-12-01');
+                INSERT INTO subscriptions VALUES (7,1001,1,'2026-12-01','key<&>7');
             ''')
         self.messages = []
 
@@ -95,6 +95,8 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
                   ON p.payment_id=l.payment_id WHERE p.payment_id=?''', (pid,)).fetchone()
 
     async def test_new_and_duplicate_webhook(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2026-12-24','panel-key-8')")
         vpn = FakeVpn(existing_id=8)
         self.assertTrue(await self.run_payment('new1', self.payload('new1'), vpn))
         self.assertTrue(vpn.allow_additional_key)
@@ -103,6 +105,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vpn.create_count, 1)
         self.assertEqual(len(self.messages), 1)
         self.assertIn('<b>Ваш VPN-ключ!</b>', self.messages[0][1])
+        self.assertIn('Имя ключа: <code>panel-key-8</code>', self.messages[0][1])
         for platform in ('Apple', 'Android', 'Windows'):
             self.assertIn(f'>{platform}</a>', self.messages[0][1])
         self.assertIn('«Вставить»', self.messages[0][1])
@@ -117,6 +120,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vpn.create_count, 0)
         self.assertEqual(self.row('renew1'), ('paid', 'done', 7))
         self.assertIn('<b>Подписка продлена!</b>', self.messages[0][1])
+        self.assertIn('Имя ключа: <code>key&lt;&amp;&gt;7</code>', self.messages[0][1])
         self.assertIn('Новая дата окончания: 24.12.2026', self.messages[0][1])
         self.assertIn('+30 дней', self.messages[0][1])
 

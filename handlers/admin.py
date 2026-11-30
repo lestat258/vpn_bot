@@ -239,20 +239,21 @@ async def admin_key_detail(callback: types.CallbackQuery):
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
-    days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
+    term = (f"📅 Истекает: {end_date[:10]}\n"
+            f"⏳ Осталось: {(datetime.fromisoformat(end_date) - datetime.now()).days} дн.\n"
+            if end_date else "📅 Срок действия: бессрочно\n")
 
     text = (
         f"🔑 <b>Карточка ключа</b>\n\n"
         f"📦 Тариф: {escape(tariff_name)}\n"
         f"📧 Email: <code>{escape(email or '')}</code>\n"
         f"📅 Создан: {start_date[:10] if start_date else 'Неизвестно'}\n"
-        f"📅 Истекает: {end_date[:10]}\n"
-        f"⏳ Осталось: {days_left} дн.\n"
+        f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
     )
 
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")],
+    extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date else []
+    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + [
         [types.InlineKeyboardButton(text="🗑 Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
         [types.InlineKeyboardButton(text="🔙 Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
