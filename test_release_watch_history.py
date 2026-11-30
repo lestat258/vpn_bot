@@ -43,7 +43,8 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         keyboard=update_keyboard(C)
         self.assertEqual(keyboard.inline_keyboard[0][0].text,"🔄 Обновить")
         self.assertEqual(keyboard.inline_keyboard[0][0].callback_data,"upd_notice_"+C)
-        self.assertIsNone(update_keyboard(None))
+        self.assertEqual(keyboard.inline_keyboard[1][0].callback_data,"upd_dismiss")
+        self.assertEqual(update_keyboard(None).inline_keyboard[0][0].callback_data,"upd_dismiss")
         self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],0)
 
     async def test_approved_on_initial_check(self):
