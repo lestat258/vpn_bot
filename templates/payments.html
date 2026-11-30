@@ -61,7 +61,16 @@
 </style>
 <div class="page-header">
     <h1><i class="fas fa-credit-card"></i> Оплаты и возвраты</h1>
-    <span style="color:var(--text-secondary)">Записей: {{ stats.total }}</span>
+    <div>
+        {% if payment_mode == "test" %}
+            <span class="badge badge-warning">ЮKassa · Тестовый режим</span>
+        {% elif payment_mode == "live" %}
+            <span class="badge badge-secondary">ЮKassa · Боевой режим</span>
+        {% else %}
+            <span class="badge badge-warning">ЮKassa · Режим не определён</span>
+        {% endif %}
+        <span style="color:var(--text-secondary)">Записей: {{ stats.total }}</span>
+    </div>
 </div>
 <div class="payment-summary">
     {% for value,label in [
@@ -74,6 +83,7 @@
 </div>
 <details style="color:var(--text-secondary);font-size:13px;margin-bottom:16px"><summary>Как учитываются платежи</summary><p>
     Данные локального журнала, не банковская выписка. Старые и частичные возвраты могут быть не учтены.
+    Режим ЮKassa относится к текущим запросам. Суммы выше рассчитаны по журналу и могут включать операции другого режима.
     Импортированные исторические заказы доступны только для просмотра. Новые заказы определяются по признаку происхождения платежа, независимо от даты и номера.
 </p></details>
 {% if check_result %}
