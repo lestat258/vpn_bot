@@ -9,7 +9,9 @@ from .auth import check_auth
 from dashboard_metrics import dashboard_data, local_metrics, probe_panels
 
 dashboard_router = APIRouter(tags=["dashboard"])
+from date_display import display_date
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 DB = DB_PATH
 HEADERS = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}
 _panel_lock=asyncio.Lock()
