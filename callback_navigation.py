@@ -5,6 +5,7 @@ non-financial navigation exception; URL buttons are never rewritten.
 """
 import json
 import logging
+import re
 import secrets
 import sqlite3
 from contextlib import closing
@@ -27,7 +28,8 @@ EXPIRY_RENEW_PREFIXES = (
     "🔔 Подписка заканчивается завтра\n",
     "🔔 Сегодня заканчивается подписка\n",
 )
-NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES
+UPDATE_NOTICE_PREFIXES = ("📦 Доступно обновление VPN4US · TEST\n", "📦 Доступно обновление VPN4US · STABLE\n")
+NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_NOTICE_PREFIXES
 
 
 def prepare_buttons(kwargs):
@@ -93,6 +95,8 @@ def notice_button(message, value):
     if not displayed(message, value):
         return False
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    if re.fullmatch(r"upd_notice_[0-9a-f]{40}", value):
+        return text.startswith(UPDATE_NOTICE_PREFIXES) and ("\nНовая версия: " + value[-40:][:12] + "\n") in text
     if value == "expiry_renew_select":
         return text.startswith(EXPIRY_RENEW_PREFIXES)
     if value == "paid_key_guide":
