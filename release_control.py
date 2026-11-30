@@ -5,7 +5,9 @@ URLs, service names or package commands are accepted from the client.
 Only a locally staged, signed and explicitly approved release is installable.
 """
 import json
+import logging
 import re
+from uuid import uuid4
 from pathlib import Path
 
 from release_engine import locked
@@ -39,8 +41,9 @@ class Controller:
     control.lock is held across admission and execution. Engine additionally
     holds its deployment lock, shared with manual maintenance.
     """
-    def __init__(self, engine):
+    def __init__(self, engine, *, completion=None):
         self.engine = engine
+        self.completion = completion
         self.state = tx.trusted_directory(engine.state)
         self.approved = self.state / "approved-revision"
         self.result = self.state / "control-result.json"
@@ -146,6 +149,7 @@ class Controller:
                     package = self.verify_candidate(revision)
                 else:
                     require(status["rollbackable"] and status["installed"] == revision, "Rollback not admitted")
+                operation_id = uuid4().hex
                 self.save_result(action, revision, "accepted")
                 admitted = True
                 # A disconnected client must not cancel an accepted operation.
@@ -160,9 +164,16 @@ class Controller:
                         self.engine.rollback(revision)
                 except Exception:
                     pending = self.engine.pending.exists() or self.engine.pending.is_symlink()
-                    self.save_result(action, revision, "recovery_required" if pending else "failed")
+                    outcome = "recovery_required" if pending else "failed"
                 else:
-                    self.save_result(action, revision, "succeeded")
+                    outcome = "succeeded"
+                self.save_result(action, revision, outcome)
+                if self.completion is not None:
+                    try:
+                        self.completion(operation_id, action, revision, outcome, self.engine.revision())
+                    except Exception:
+                        # Notification trouble must not rewrite a completed transaction.
+                        logging.exception("Updater completion event could not be published")
         except BlockingIOError:
             if not admitted:
                 reply({"state":"busy"})
