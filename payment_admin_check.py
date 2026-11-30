@@ -125,6 +125,24 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
             result["ok"] = True
             result["summary"] = "Счёт ожидает оплаты. Статусы в боте и ЮKassa совпадают."
             return result
+        if (
+            payment_ok
+            and state == "canceled"
+            and refunded in (None, 0)
+            and data.get("captured_at") is None
+            and j.get("payment_state") == "canceled"
+            and j.get("vpn_state") == "not_started"
+            and j.get("tax_state") == "skipped"
+            and local_refund == "none"
+            and j.get("subscription_id") is None
+            and not j.get("receipt_uuid")
+            and not j.get("receipt_url")
+            and not receipts
+        ):
+            add("ФНС", "Формирование чека пропущено. Локальных чеков нет.")
+            result["ok"] = True
+            result["summary"] = "Отмена подтверждена. Статусы в боте и ЮKassa совпадают."
+            return result
         provider_ok=(payment_ok and refund_ok and state=="succeeded"
                      and j.get("payment_state")=="verified"
                      and local_refund in ("none","full_done"))

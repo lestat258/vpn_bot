@@ -66,6 +66,32 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
                       [line["value"] for line in result["lines"]])
         self.fiscal.assert_not_awaited()
 
+    def canceled_response(self):
+        return {
+            "id": "canceled", "status": "canceled", "paid": False,
+            "amount": {"currency": "RUB", "value": "1.00"},
+            "metadata": {"telegram_id": "2", "tariff_id": "1"},
+        }
+
+    async def test_matching_canceled_order_is_normal(self):
+        self.provider.return_value = self.canceled_response()
+        before = self.path.read_bytes()
+        result = await self.check(10)
+        self.assertTrue(result["ok"])
+        self.assertIn("Отмена подтверждена", result["summary"])
+        self.fiscal.assert_not_awaited()
+        self.assertEqual(before, self.path.read_bytes())
+
+    async def test_canceled_order_with_capture_or_fulfillment_still_warns(self):
+        self.provider.return_value = self.canceled_response()
+        self.provider.return_value["captured_at"] = "2026-11-26T12:00:00Z"
+        self.assertFalse((await self.check(10))["ok"])
+        del self.provider.return_value["captured_at"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET subscription_id=3 WHERE payment_id='canceled'")
+        self.assertFalse((await self.check(10))["ok"])
+        self.fiscal.assert_not_awaited()
+
     async def test_mismatched_local_receipt_blocks_fns(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE tax_receipts SET amount=2")
