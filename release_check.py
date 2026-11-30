@@ -24,11 +24,14 @@ def discover(repo, installed_file, channel):
         raise ValueError("Invalid channel")
     installed = revision(Path(installed_file).read_text().strip())
     ref = CHANNELS[channel]
-    result = subprocess.run(
-        ["/usr/bin/git", "-C", str(repo), "ls-remote", "--exit-code", "origin", ref],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
+    try:
+        result = subprocess.run(
+            ["/usr/bin/git", "-C", str(repo), "ls-remote", "--exit-code", "origin", ref],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Release lookup timed out") from exc
     if result.returncode == 2 and not result.stdout.strip():
         return {"channel": channel, "installed": installed, "candidate": None}
     if result.returncode != 0:
@@ -42,7 +45,7 @@ def discover(repo, installed_file, channel):
 def validate(payload):
     if not isinstance(payload, dict) or set(payload) != {"channel", "installed", "candidate"}:
         raise ValueError("Invalid response")
-    if payload["channel"] not in CHANNELS:
+    if not isinstance(payload["channel"], str) or payload["channel"] not in CHANNELS:
         raise ValueError("Invalid channel")
     revision(payload["installed"])
     if payload["candidate"] is not None:
