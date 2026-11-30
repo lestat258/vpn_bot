@@ -11,7 +11,9 @@ from datetime import datetime
 from .auth import check_auth, log_admin_action
 
 users_router = APIRouter(tags=["users"])
+from date_display import display_date
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 
 @users_router.get("/users", response_class=HTMLResponse)
 async def users_page(request: Request):
