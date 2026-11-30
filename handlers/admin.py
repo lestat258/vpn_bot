@@ -1944,6 +1944,25 @@ def release_buttons(status):
     return types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
+def release_status_text(discovery, status):
+    import release_control_client as control
+    channel = discovery["channel"] if discovery else "test"
+    lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
+    if status.get("state") == "ready":
+        lines.append(control.describe(status).removeprefix("📦 Обновления VPN4US\n\n"))
+    else:
+        if discovery:
+            lines.append("Установленная версия: " + discovery["installed"][:12])
+        lines.append(control.describe(status) if status else "Исполнитель недоступен.")
+    if not discovery:
+        lines.append("\nКанал GitHub недоступен.")
+    elif discovery["candidate"] and discovery["candidate"] not in (
+            status.get("candidate"), status.get("installed", discovery["installed"])):
+        lines.append("\nВерсия в GitHub: " + discovery["candidate"][:12] +
+                     " (не является одобренным пакетом).")
+    return "\n".join(lines)
+
+
 @router.callback_query(F.data == "admin_check_updates")
 async def admin_check_updates(callback: types.CallbackQuery):
     if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
@@ -1951,18 +1970,18 @@ async def admin_check_updates(callback: types.CallbackQuery):
         return
     await callback.answer("Проверяю обновления…")
     import release_control_client as control
-    from release_check import query, describe
+    from release_check import query
+    discovery = None
     status = {}
     try:
         discovery = await query()
-        text = describe(discovery)
     except (OSError, ValueError, TimeoutError, RuntimeError):
-        text = "📦 Обновления VPN4US\n\nКанал GitHub недоступен."
+        pass
     try:
         status = await control.query()
-        text += "\n\n" + control.describe(status).removeprefix("📦 Обновления VPN4US\n\n")
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
-        text += "\n\nУстановка через Telegram недоступна."
+        status = {}
+    text = release_status_text(discovery, status)
     await render_screen(callback.message, text, reply_markup=release_buttons(status))
 
 
