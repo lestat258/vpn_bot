@@ -21,7 +21,7 @@
     <div class="card-body">
         <details class="referral-help"><summary>Правила настройки уровней</summary><p>До 10 уровней. Первый порог — 1 платящий друг, далее пороги строго возрастают. Процент не уменьшается. Пустые строки не сохраняются.</p>
         <p class="text-muted">Начисления рассчитываются по новым условиям только для будущих операций. Ранее заработанные дни не пересчитываются. Изменение порогов может изменить текущий уровень пользователей.</p>
-        </details><p class="referral-help">Запрос активации в базе: <strong>{{ 'включён' if policy.requested else 'выключен' }}</strong>. Сохранение уровней не включает программу. Фактическая активация службы начислений контролируется отдельно.</p>
+        </details><p class="referral-help">Начисление бонусов (настройка БД): <strong>{{ "включено" if policy.requested else "выключено" }}</strong><br>Использование бонусов (настройка БД): <strong>{{ "включено" if policy.redemption_requested else "выключено" }}</strong><br><small>Фактический статус рабочих процессов не подтверждён. Сохранение уровней не меняет активацию.</small></p>
         <form method="POST" action="/referral-settings">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="revision" value="{{ policy.revision }}">
