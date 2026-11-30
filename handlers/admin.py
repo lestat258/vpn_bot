@@ -2,6 +2,7 @@
 Административные хендлеры бота
 """
 from runtime_config import BACKUP_DIR, DB_PATH
+from date_display import display_date
 from admin_user_list import load_users
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
@@ -117,7 +118,7 @@ async def admin_user_card(callback: types.CallbackQuery):
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
         f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {created_at[:10] if created_at else 'Неизвестно'}\n"
+        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
         f"🔑 Ключей: {keys_count}\n"
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
@@ -158,7 +159,7 @@ async def admin_back_to_user_card(callback: types.CallbackQuery):
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
         f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {created_at[:10] if created_at else 'Неизвестно'}\n"
+        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
         f"🔑 Ключей: {keys_count}\n"
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
@@ -208,7 +209,7 @@ async def admin_list_keys_for_user(callback: types.CallbackQuery):
     for s in subs:
         sub_id, tariff_name, end_date, is_active = s
         status = "✅" if is_active else "❌"
-        date_str = end_date[:10] if end_date else "∞"
+        date_str = display_date(end_date, "∞")
         buttons.append([types.InlineKeyboardButton(
             text=f"{status} {tariff_name} (до {date_str})",
             callback_data=f"admin_key_detail_{sub_id}"
@@ -250,7 +251,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
-    term = (f"📅 Истекает: {end_date[:10]}\n"
+    term = (f"📅 Истекает: {display_date(end_date)}\n"
             f"⏳ Осталось: {(datetime.fromisoformat(end_date) - datetime.now()).days} дн.\n"
             if end_date else "📅 Срок действия: бессрочно\n")
 
@@ -258,7 +259,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"🔑 <b>Карточка ключа</b>\n\n"
         f"📦 Тариф: {escape(tariff_name)}\n"
         f"📧 Email: <code>{escape(email or '')}</code>\n"
-        f"📅 Создан: {start_date[:10] if start_date else 'Неизвестно'}\n"
+        f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
     )
@@ -916,7 +917,7 @@ async def admin_extend_key_start(callback: types.CallbackQuery, state: FSMContex
         return
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,AdminExtendKey.days,
-        f"📅 Продление ключа №{sub_id}\nПользователь: {target[1]}\nСрок до: {target[3][:10]}\n\n"
+        f"📅 Продление ключа №{sub_id}\nПользователь: {target[1]}\nСрок до: {display_date(target[3])}\n\n"
         "Введите количество дней (или 0 для отмены):",
         fields={"subscription_id":sub_id,"target":target})
 
@@ -1836,7 +1837,7 @@ async def broadcast_promo_confirm(callback: types.CallbackQuery):
         return
 
     code, discount, valid_until = promo
-    valid_text = valid_until[:10] if valid_until else "бессрочно"
+    valid_text = display_date(valid_until, "бессрочно")
 
     text = f"📢 <b>Отправить промокод?</b>\n\n"
     text += f"🏷️ {code} ({discount}%)\n"
