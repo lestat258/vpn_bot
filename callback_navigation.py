@@ -5,6 +5,7 @@ non-financial navigation exception; URL buttons are never rewritten.
 """
 import json
 import logging
+import re
 import secrets
 import sqlite3
 from contextlib import closing
@@ -27,7 +28,15 @@ EXPIRY_RENEW_PREFIXES = (
     "🔔 Подписка заканчивается завтра\n",
     "🔔 Сегодня заканчивается подписка\n",
 )
-NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES
+UPDATE_NOTICE_PREFIXES = ("📦 Доступно обновление VPN4US · TEST\n", "📦 Доступно обновление VPN4US · STABLE\n")
+UPDATE_RESULT_PREFIXES = (
+    "✅ Обновление успешно завершено\n", "✅ Откат успешно завершён\n",
+    "⚠️ Обновление: операция не выполнена\n", "⚠️ Откат: операция не выполнена\n",
+    "❌ Обновление: требуется восстановление\n", "❌ Откат: требуется восстановление\n",
+)
+UPDATE_DISCOVERY_PREFIXES = ("📦 Новый коммит в канале VPN4US · TEST\n", "📦 Новый коммит в канале VPN4US · STABLE\n")
+UPDATE_MESSAGE_PREFIXES = UPDATE_NOTICE_PREFIXES + UPDATE_RESULT_PREFIXES + UPDATE_DISCOVERY_PREFIXES
+NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
 
 
 def prepare_buttons(kwargs):
@@ -93,13 +102,20 @@ def notice_button(message, value):
     if not displayed(message, value):
         return False
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    if value == "upd_dismiss":
+        if text.startswith(UPDATE_RESULT_PREFIXES):
+            return ("\nVPN4US · TEST\n" in text or "\nVPN4US · STABLE\n" in text)
+        return text.startswith(UPDATE_NOTICE_PREFIXES + UPDATE_DISCOVERY_PREFIXES)
+    if re.fullmatch(r"upd_notice_[0-9a-f]{40}", value):
+        return text.startswith(UPDATE_NOTICE_PREFIXES) and ("\nНовая версия: " + value[-40:][:12] + "\n") in text
     if value == "expiry_renew_select":
         return text.startswith(EXPIRY_RENEW_PREFIXES)
     if value == "paid_key_guide":
         return True
     if value in {"my_keys", "back_to_main"}:
         return text.startswith("✅ Пробная подписка создана!")
-    return value == "back_to_tariffs" and text.startswith(NOTICE_PREFIXES)
+    return (value == "back_to_tariffs" and text.startswith(NOTICE_PREFIXES)
+            and not text.startswith(UPDATE_MESSAGE_PREFIXES))
 
 
 def consume(key, mid, token):

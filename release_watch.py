@@ -1,0 +1,128 @@
+"""Hourly release discovery and advisory notices; never installs anything."""
+import asyncio
+import logging
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+import release_check
+import release_control_client as control
+from release_history import load as load_history
+from update_notice_ui import update_keyboard
+
+LOG=logging.getLogger(__name__)
+
+
+def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS watch_state(
+        channel TEXT PRIMARY KEY, candidate TEXT, checked_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS watch_notices(
+        channel TEXT NOT NULL, revision TEXT NOT NULL, kind TEXT NOT NULL,
+        state TEXT NOT NULL, attempted_at TEXT NOT NULL,
+        PRIMARY KEY(channel,revision,kind))""")
+
+
+def plan(discovery, status, previous, installed_before):
+    """Baseline the existing remote ref; distinguish discovery from admission."""
+    channel=discovery["channel"]
+    remote=discovery["candidate"]
+    if status.get("state")!="ready" or status["recovery_required"]:
+        return []
+    # The independent worker is authoritative about the installed revision.
+    if discovery["installed"]!=status["installed"]:
+        return []
+    installed=status["installed"]
+    approved=status["candidate"] if status["installable"] else None
+    notices=[]
+    if approved and approved!=installed and approved not in installed_before:
+        notices.append((approved,"ready",
+            f"📦 Доступно обновление VPN4US · {channel.upper()}\n\n"
+            f"Установленная версия: {installed[:12]}\n"
+            f"Новая версия: {approved[:12]}\n"
+            "✅ Подпись и исходники проверены.\n\n"
+            "Нажмите «Обновить», чтобы подтвердить установку."))
+    if (previous is not None and remote and remote!=previous[0] and remote!=installed
+            and remote!=approved and remote not in installed_before):
+        notices.append((remote,"discovered",
+            f"📦 Новый коммит в канале VPN4US · {channel.upper()}\n\n"
+            f"Версия в GitHub: {remote[:12]}\n"
+            "Подписанный пакет ещё не допущен к установке. "
+            "Автоматическая установка не выполнялась."))
+    return notices
+
+
+async def cycle(journal, discovery, status, sender, *, installed_before=()):
+    counts={"sent":0,"unconfirmed":0}
+    release_check.validate(discovery)
+    status=control.validate(status,"status",None)
+    if status["state"]!="ready" or status["recovery_required"] or discovery["installed"]!=status["installed"]:
+        return counts
+    channel=discovery["channel"]
+    now=datetime.now(timezone.utc).isoformat()
+    with closing(sqlite3.connect(journal,timeout=10)) as db:
+        with db:
+            initialize(db)
+            db.execute("BEGIN IMMEDIATE")
+            previous=db.execute("SELECT candidate FROM watch_state WHERE channel=?",(channel,)).fetchone()
+            notices=plan(discovery,status,previous,set(installed_before))
+            # Claim events and checkpoint discovery together. A lost response
+            # is ambiguous and never retried automatically.
+            claimed=[]
+            for revision,kind,message in notices:
+                changed=db.execute("INSERT OR IGNORE INTO watch_notices VALUES(?,?,?,'attempted',?)",
+                                   (channel,revision,kind,now)).rowcount
+                if changed:
+                    claimed.append((revision,kind,message))
+            db.execute("""INSERT INTO watch_state VALUES(?,?,?)
+                ON CONFLICT(channel) DO UPDATE SET candidate=excluded.candidate,checked_at=excluded.checked_at""",
+                (channel,discovery["candidate"],now))
+        for revision,kind,message in claimed:
+            try:
+                await asyncio.wait_for(sender(message, revision if kind=="ready" else None),timeout=30)
+            except Exception:
+                LOG.warning("Release watch delivery unconfirmed")
+                outcome="unconfirmed"
+            else:
+                outcome="sent"
+            with db:
+                db.execute("UPDATE watch_notices SET state=? WHERE channel=? AND revision=? AND kind=?",
+                           (outcome,channel,revision,kind))
+            counts[outcome]+=1
+    return counts
+
+
+async def main():
+    import os
+    import pwd
+    from runtime_config import DATA_DIR
+    from aiogram import Bot
+    from database import get_setting
+    from encryption import decrypt
+    if (os.getuid()!=pwd.getpwnam("vpn4us").pw_uid
+            or DATA_DIR!=Path("/var/lib/vpn4us/data")
+            or os.environ.get("VPN4US_PAYMENT_MODE")!="live"):
+        raise RuntimeError("Stable watcher identity required")
+    discovery=await release_check.query()
+    if discovery["channel"]!="stable":
+        raise RuntimeError("Unexpected release channel")
+    status=await control.query()
+    previous={e["installed"] for e in load_history() if e["action"]=="install" and e["outcome"]=="succeeded"}
+    admin=int(get_setting("admin_id"))
+    if admin<=0:
+        raise RuntimeError("Invalid administrator")
+    bot=Bot(token=decrypt(get_setting("bot_token")))
+    try:
+        async def send(message, revision):
+            await bot.send_message(admin,message,reply_markup=update_keyboard(revision))
+        counts=await cycle(DATA_DIR/"updater-watch.db",discovery,status,send,installed_before=previous)
+        print("Release watch:",counts)
+        if counts["unconfirmed"]:
+            raise RuntimeError("Unconfirmed release notice")
+    finally:
+        await bot.session.close()
+
+
+if __name__=="__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(main())

@@ -6,6 +6,7 @@
 """
 
 from runtime_config import DB_PATH
+from date_display import display_date
 import sqlite3
 import logging
 import asyncio
@@ -142,7 +143,7 @@ class AutomationManager:
             text = (
                 f"⏰ <b>Напоминание!</b>\n\n"
                 f"Ваша подписка «{tariff_name}» истекает через {days_left} дня.\n"
-                f"📅 Дата окончания: {end_date[:10]}\n\n"
+                f"📅 Дата окончания: {display_date(end_date)}\n\n"
                 f"Чтобы продлить подписку, выберите тариф в разделе «📋 Тарифы»."
             )
             await self.send_notification(telegram_id, text)
@@ -154,7 +155,7 @@ class AutomationManager:
             text = (
                 f"⚠️ <b>Подписка истекает завтра!</b>\n\n"
                 f"Ваша подписка «{tariff_name}» истекает завтра.\n"
-                f"📅 Дата окончания: {end_date[:10]}\n\n"
+                f"📅 Дата окончания: {display_date(end_date)}\n\n"
                 f"Пожалуйста, продлите подписку, чтобы не потерять доступ."
             )
             await self.send_notification(telegram_id, text)
@@ -166,7 +167,7 @@ class AutomationManager:
             text = (
                 f"🔴 <b>Подписка истекает сегодня!</b>\n\n"
                 f"Ваша подписка «{tariff_name}» истекает сегодня.\n"
-                f"📅 Дата окончания: {end_date[:10]}\n\n"
+                f"📅 Дата окончания: {display_date(end_date)}\n\n"
                 f"<b>Срочно!</b> Продлите подписку, чтобы не потерять доступ к VPN."
             )
             await self.send_notification(telegram_id, text)
@@ -178,7 +179,7 @@ class AutomationManager:
             text = (
                 f"❌ <b>Подписка истекла!</b>\n\n"
                 f"Ваша подписка «{tariff_name}» истекла вчера.\n"
-                f"📅 Дата окончания: {end_date[:10]}\n\n"
+                f"📅 Дата окончания: {display_date(end_date)}\n\n"
                 f"Доступ к VPN отключён.\n"
                 f"Чтобы восстановить доступ, выберите тариф в разделе «📋 Тарифы»."
             )

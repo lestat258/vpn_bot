@@ -2,6 +2,7 @@
 Все клавиатуры для бота
 """
 from runtime_config import DB_PATH
+from date_display import display_date
 from subscription_renewal import expiry_presentation
 import sqlite3
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
@@ -74,6 +75,7 @@ def get_admin_keyboard():
     buttons = [
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
+        [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
         [InlineKeyboardButton(text="🗄 Бэкап", callback_data="admin_backup_menu")],
         [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
         [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
@@ -187,7 +189,7 @@ def get_user_keys_admin_keyboard(user_id):
     for s in subs:
         sub_id, tariff_name, end_date, is_active = s
         status = "✅" if is_active else "❌"
-        date_str = end_date[:10] if end_date else "∞"
+        date_str = display_date(end_date, "∞")
         buttons.append([InlineKeyboardButton(
             text=f"{status} {tariff_name} (до {date_str})",
             callback_data=f"admin_key_detail_{sub_id}"

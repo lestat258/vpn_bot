@@ -92,7 +92,7 @@
                         <td data-label="ID"><code style="background: var(--bg-hover); padding: 2px 6px; border-radius: 4px;">{{ user[1] }}</code></td>
                         <td data-label="Имя">{{ user[3] or 'Не указано' }}</td>
                         <td data-label="Username">{% if user[2] %}@{{ user[2] }}{% else %}<span style="color: var(--text-muted);">—</span>{% endif %}</td>
-                        <td data-label="Регистрация">{{ user[7][:10] if user[7] else "—" }}</td>
+                        <td data-label="Регистрация">{{ user[7]|display_date }}</td>
                         <td data-label="Подписка">
                             {% if user[4] %}
                             <span class="badge badge-success">✅ Активна</span>

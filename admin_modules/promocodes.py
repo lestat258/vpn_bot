@@ -10,7 +10,9 @@ import sqlite3
 from .auth import check_auth, log_admin_action
 
 promocodes_router = APIRouter(tags=["promocodes"])
+from date_display import display_date
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+templates.env.filters['display_date'] = display_date
 
 @promocodes_router.get("/promocodes", response_class=HTMLResponse)
 async def promocodes_page(request: Request):

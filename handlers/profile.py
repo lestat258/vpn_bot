@@ -1,4 +1,5 @@
 from runtime_config import DB_PATH
+from date_display import display_date
 from screen_navigation import render_screen, render_command, render_photo_screen
 from form_navigation import FORM_SCREEN, is_current_screen, current_deposit_input
 import asyncio
@@ -73,7 +74,7 @@ async def profile(message: types.Message, *, callback=None):
     profile_text = (
         f"👤 <b>Ваш профиль</b>\n\n"
         f"📛 Имя: {user[0] if user else 'Не указано'}\n"
-        f"📅 Регистрация: {user[1][:10] if user else 'Неизвестно'}\n"
+        f"📅 Регистрация: {display_date(user[1] if user else None, 'Неизвестно')}\n"
         f"👥 Приглашено друзей: {ref_count}\n"
         f"💰 Баланс: {user[3] if user else 0:.2f} ₽\n"
         f"🔑 Активных ключей: {active_subs_count}\n"
@@ -140,7 +141,7 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
             sub_id, tariff_name, end_date, auto_renew, price = sub
             days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
             status = "✅" if auto_renew else "❌"
-            text += f"\n📦 {tariff_name} (до {end_date[:10]}, {days_left} дн.) — {status} авто-продление"
+            text += f"\n📦 {tariff_name} (до {display_date(end_date)}, {days_left} дн.) — {status} авто-продление"
 
     text += "\n\nВыберите действие:"
 
@@ -305,12 +306,10 @@ def expiry_renewal_choices(path, owner):
         except (ValueError, TypeError):
             continue
         tariff = renewal_tariff(path, tariffs.get(sid))
-        caption = f"🔑 №{sid} {name} ({'до' if current else 'истёк'} {label})"
+        caption = f"🔑 №{sid} · {'до' if current else 'истёк'} {label}"
         if tariff:
-            caption += f" · {tariff[2]:.2f} ₽ / {tariff[3]} дн."
             action = f"extend_tariff_{tariff[0]}_{sid}"
         else:
-            caption += " · выбрать тариф"
             action = f"renew_from_key_{sid}"
         buttons.append([types.InlineKeyboardButton(text=caption, callback_data=action)])
     return buttons
@@ -636,7 +635,7 @@ def promo_menu_content(owner):
         discount, deadline = manual
         text += f"🏷️ Ручной промокод: <b>{escape(discount)}</b>\n"
         if deadline:
-            text += f"Срок действия: {escape(deadline[:10])}\n"
+            text += f"Срок действия: {escape(display_date(deadline))}\n"
         text += "\n"
     if active:
         text += "🟢 <b>Ранее выданные промокоды:</b>\n\n"
@@ -714,7 +713,7 @@ async def show_my_promocodes(callback: types.CallbackQuery):
         text += "🔒 <b>Использованные:</b>\n\n"
         for promo in used[:5]:
             discount_text = f"{promo['discount_percent']}%" if promo['discount_percent'] > 0 else f"{promo['discount_amount']}₽"
-            text += f"📌 {promo['code']} ({discount_text}) — {promo['used_at'][:10]}\n"
+            text += f"📌 {promo['code']} ({discount_text}) — {display_date(promo['used_at'])}\n"
         text += "\n"
 
     buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")])
