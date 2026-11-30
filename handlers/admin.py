@@ -54,7 +54,6 @@ from utils import (
 )
 from xui_client import XUIClient
 from server_manager import server_manager
-from backup_manager import backup_manager
 
 router = Router()
 
@@ -1606,198 +1605,99 @@ async def tax_status(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "admin_backup_menu")
 async def admin_backup_menu(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="📦 Создать бэкап", callback_data="backup_create")],
         [types.InlineKeyboardButton(text="📤 Отправить бэкап в Telegram", callback_data="manual_backup")],
         [types.InlineKeyboardButton(text="📋 Список бэкапов", callback_data="backup_list")],
-        [types.InlineKeyboardButton(text="🔄 Восстановить", callback_data="backup_restore")],
+        [types.InlineKeyboardButton(text="🔄 Восстановление", callback_data="backup_restore")],
         [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
     ])
-
-    await render_screen(callback.message,
-        "🗄 <b>Управление бэкапами</b>\n\nВыберите действие:",
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
+    await render_screen(callback.message, "🗄 <b>Управление бэкапами</b>\n\n"
+                        "Резервные копии базы зашифрованы. Выберите действие:",
+                        reply_markup=kb, parse_mode="HTML")
     await callback.answer()
+
+
+async def _run_admin_backup(callback, *, deliver):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    await callback.answer("Создание резервной копии…")
+    await render_screen(callback.message, "⏳ Создание зашифрованного бэкапа…")
+    from backup_sender import run_backup_job
+    try:
+        ok = await run_backup_job(deliver=deliver)
+    except Exception as exc:
+        logging.warning("Admin backup failed: %s", type(exc).__name__)
+        ok = False
+    if ok:
+        text = ("✅ Зашифрованный бэкап создан и отправлен в Telegram." if deliver
+                else "✅ Зашифрованный бэкап создан. Целостность SQLite проверена.")
+    else:
+        text = ("❌ Создание или доставка не подтверждены. Проверьте список копий и журнал."
+                if deliver else "❌ Не удалось подтвердить создание бэкапа.")
+    await render_screen(callback.message, text, reply_markup=get_back_keyboard("backup_menu_back"))
+
 
 @router.callback_query(F.data == "manual_backup")
 async def manual_backup_callback(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
+    await _run_admin_backup(callback, deliver=True)
 
-    await callback.answer("⏳ Создание бэкапа...")
-
-    try:
-        from backup_sender import send_backup_to_admin
-        await send_backup_to_admin()
-        await callback.message.answer("✅ Бэкап отправлен в личные сообщения!", parse_mode="HTML")
-    except Exception as e:
-        await callback.message.answer(f"❌ Ошибка: {e}", parse_mode="HTML")
 
 @router.callback_query(F.data == "backup_create")
 async def backup_create(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
+    await _run_admin_backup(callback, deliver=False)
 
-    await render_screen(callback.message,"⏳ Создание бэкапа...", parse_mode="HTML")
-
-    try:
-        result = backup_manager.create_backup()
-        await render_screen(callback.message,
-            f"✅ <b>Бэкап создан!</b>\n\n"
-            f"📅 Дата: {result['timestamp']}\n"
-            f"📁 Папка: {BACKUP_DIR}/",
-            reply_markup=get_back_keyboard("backup_menu_back"),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка создания бэкапа: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_list")
 async def backup_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
+    await callback.answer()
+    from backup_sender import secure_archives
+    from zoneinfo import ZoneInfo
     try:
-        backups = backup_manager.get_backup_list()
+        archives = secure_archives()
+        lines = ["📋 Зашифрованные бэкапы"]
+        for index, archive in enumerate(archives[:10], 1):
+            info = archive.stat()
+            stamp = datetime.fromtimestamp(info.st_mtime, ZoneInfo("Europe/Moscow"))
+            delivery = "доставлен" if archive.with_suffix(".sent").is_file() else "локальная копия / доставка не подтверждена"
+            lines.append(f"{index}. {stamp:%d.%m.%Y %H:%M} МСК — {info.st_size / 1024:.1f} КБ · {delivery}")
+        if not archives:
+            lines.append("Нет сохранённых зашифрованных копий.")
+        elif len(archives) > 10:
+            lines.append(f"Всего копий: {len(archives)}")
+        text = "\n\n".join(lines)
+    except Exception as exc:
+        logging.warning("Backup list unavailable: %s", type(exc).__name__)
+        text = "❌ Не удалось получить список резервных копий."
+    await render_screen(callback.message, text, reply_markup=get_back_keyboard("backup_menu_back"))
 
-        if not backups:
-            await render_screen(callback.message,
-                "📭 Нет сохранённых бэкапов",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-            await callback.answer()
-            return
-
-        text = "📋 <b>Список бэкапов:</b>\n\n"
-        for i, b in enumerate(backups[:10]):
-            date_str = b['datetime'][:16]
-            size_kb = b.get('size', 0) / 1024
-            text += f"{i+1}. {date_str} — {size_kb:.1f} KB\n"
-
-        if len(backups) > 10:
-            text += f"\n... и ещё {len(backups) - 10} бэкапов"
-
-        await render_screen(callback.message,
-            text,
-            reply_markup=get_back_keyboard("backup_menu_back"),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_restore")
-async def backup_restore(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    try:
-        backups = backup_manager.get_backup_list()
-
-        if not backups:
-            await render_screen(callback.message,
-                "📭 Нет бэкапов для восстановления",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-            await callback.answer()
-            return
-
-        buttons = []
-        for b in backups[:5]:
-            buttons.append([types.InlineKeyboardButton(
-                text=f"🔄 {b['timestamp']}",
-                callback_data=f"backup_restore_confirm_{b['timestamp']}"
-            )])
-        buttons.append([types.InlineKeyboardButton(text="🔙 В меню бэкапов", callback_data="backup_menu_back")])
-
-        await render_screen(callback.message,
-            "🔄 <b>Выберите бэкап для восстановления:</b>\n\n"
-            "ВНИМАНИЕ! Текущие данные будут заменены!",
-            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
-
 @router.callback_query(F.data.startswith("backup_restore_confirm_"))
-async def backup_restore_confirm(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    timestamp = callback.data.replace("backup_restore_confirm_", "")
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="✅ Да, восстановить", callback_data=f"backup_restore_execute_{timestamp}")],
-        [types.InlineKeyboardButton(text="❌ Отмена", callback_data="backup_restore")]
-    ])
-
-    await render_screen(callback.message,
-        f"⚠️ <b>Восстановление бэкапа</b>\n\n"
-        f"Бэкап от: {timestamp}\n\n"
-        f"<b>ВНИМАНИЕ!</b> Текущие данные будут заменены!\n\n"
-        f"Вы уверены?",
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
-    await callback.answer()
-
 @router.callback_query(F.data.startswith("backup_restore_execute_"))
-async def backup_restore_execute(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+async def backup_restore(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
+    await callback.answer()
+    await render_screen(callback.message,
+        "⚠️ Восстановление рабочей базы требует отдельного обслуживания. "
+        "Перед заменой необходимо остановить службы, проверить копию и сверить новые платежи. "
+        "Через эту кнопку текущие данные не заменяются.",
+        reply_markup=get_back_keyboard("backup_menu_back"))
 
-    timestamp = callback.data.replace("backup_restore_execute_", "")
-
-    await render_screen(callback.message,"⏳ Восстановление бэкапа...", parse_mode="HTML")
-
-    try:
-        result = backup_manager.restore_backup(timestamp)
-
-        if result['success']:
-            await render_screen(callback.message,
-                f"✅ <b>Бэкап восстановлен!</b>\n\n"
-                f"📅 Дата: {timestamp}\n"
-                f"🔄 Данные восстановлены из бэкапа.",
-                reply_markup=get_back_keyboard("backup_menu_back"),
-                parse_mode="HTML"
-            )
-        else:
-            await render_screen(callback.message,
-                f"❌ Ошибка восстановления: {result.get('error', 'Неизвестная ошибка')}",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_menu_back")
 async def backup_menu_back(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
     await admin_backup_menu(callback)
+
 
 # ============================================================
 # АДМИН: РАССЫЛКА ПРОМОКОДОВ
