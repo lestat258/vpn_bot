@@ -67,6 +67,32 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(load_journal(self.path, "historical", month="2026-11", query="#1")["count"], 1)
         self.assertEqual(load_journal(self.path, month="2026-13")["month"], "")
 
+    def test_summary_follows_combined_filters_and_empty_results(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET first_name='Александр' WHERE telegram_id=1")
+            db.execute("UPDATE payments SET created_at='2026-11-30 22:00:00' WHERE id IN (1,9)")
+        stats = load_journal(self.path, "returned", month="2026-12", query="АЛЕКСАНДР")["stats"]
+        self.assertEqual(stats, {"total":1,"gross":1.0,"completed_refunds":1.0,
+                                 "pending":0,"canceled":0,"review":0})
+        stats = load_journal(self.path, month="2026-11")["stats"]
+        self.assertEqual(stats, {"total":5,"gross":121.0,"completed_refunds":0.0,
+                                 "pending":1,"canceled":1,"review":1})
+        stats = load_journal(self.path, "pending", query="#8")["stats"]
+        self.assertEqual(stats, {"total":1,"gross":0.0,"completed_refunds":0.0,
+                                 "pending":1,"canceled":0,"review":0})
+        stats = load_journal(self.path, query="no-such-customer")["stats"]
+        self.assertEqual(stats, dict.fromkeys(("total","gross","completed_refunds","pending","canceled","review"), 0))
+
+    def test_summary_ignores_pagination(self):
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO payments(id,payment_id,telegram_id,tariff_id,amount_rub,status,created_at) VALUES (?, ?,1,1,1,'pending','2026-11-26 12:40:00')",[(i,str(i)) for i in range(20,125)])
+        first = load_journal(self.path, "pending", page=1)
+        last = load_journal(self.path, "pending", page=3)
+        self.assertEqual(first["stats"], last["stats"])
+        self.assertEqual(first["stats"]["total"], 106)
+        self.assertEqual(first["stats"]["pending"], 106)
+        self.assertEqual(len(last["payments"]), 6)
+
     def test_pagination(self):
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO payments(id,payment_id,telegram_id,tariff_id,amount_rub,status,created_at) VALUES (?, ?,1,1,1,'pending','2026-11-26 12:40:00')",[(i,str(i)) for i in range(20,125)])
