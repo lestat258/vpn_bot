@@ -22,6 +22,14 @@ NOTICE_PREFIXES = (
 )
 
 
+EXPIRY_RENEW_PREFIXES = (
+    "🔔 До окончания подписки 2 дня\n",
+    "🔔 Подписка заканчивается завтра\n",
+    "🔔 Сегодня заканчивается подписка\n",
+)
+NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES
+
+
 def prepare_buttons(kwargs):
     """Replace callback payloads with short opaque tokens, leaving URLs intact."""
     markup = kwargs.get("reply_markup")
@@ -85,6 +93,8 @@ def notice_button(message, value):
     if not displayed(message, value):
         return False
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    if value == "expiry_renew_select":
+        return text.startswith(EXPIRY_RENEW_PREFIXES)
     if value == "paid_key_guide":
         return True
     if value in {"my_keys", "back_to_main"}:
