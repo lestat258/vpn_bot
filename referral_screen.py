@@ -1,5 +1,6 @@
 """Read-only Telegram screens for personal referral achievements."""
 from decimal import Decimal
+from date_display import display_date
 from html import escape
 import sqlite3
 import time
@@ -39,7 +40,7 @@ def screen(path,user_id,username,page):
         for date,action,duration,percent,units,valid in s["history"]:
             label="Продление" if action=="renew" else "Покупка"
             state=f"+{days(units)} дн." if valid else "На сверке"
-            lines.append(f"\n{escape(str(date)[:10])} · {label} на {duration} дн.\n{percent}% · <b>{state}</b>")
+            lines.append(f"\n{escape(display_date(date))} · {label} на {duration} дн.\n{percent}% · <b>{state}</b>")
         if not s["history"]:
             lines.append("\nНачислений пока нет.")
         return "\n".join(lines),keyboard(back)
@@ -78,7 +79,7 @@ def screen(path,user_id,username,page):
         buttons=[]
         for sid,end in choices:
             mark="✅ " if sid==selected else ""
-            buttons.append((f"{mark}Ключ №{sid} · до {end[:10]}",f"referral_primary_set:{sid}"))
+            buttons.append((f"{mark}Ключ №{sid} · до {display_date(end)}",f"referral_primary_set:{sid}"))
         if not choices:
             lines.append("Нет действующих ключей.")
         return "\n\n".join(lines),keyboard(*buttons,("🔙 Назад","referral_spend"))
