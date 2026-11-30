@@ -58,7 +58,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
     def test_ui_does_not_claim_candidate_is_approved(self):
         base = {"channel":"stable","installed":CURRENT}
         self.assertIn("не проверен", describe({**base,"candidate":CANDIDATE}))
-        self.assertIn("Установлена опубликованная версия", describe({**base,"candidate":CURRENT}))
+        self.assertIn("Установлена актуальная версия", describe({**base,"candidate":CURRENT}))
         self.assertIn("не опубликован", describe({**base,"candidate":None}))
 
 
