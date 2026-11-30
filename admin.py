@@ -29,7 +29,6 @@ from admin_modules import (
     backup_router,
     settings_router,
     security_router,
-    rate_limits_router,
 )
 
 app = FastAPI(title="VPN Bot Admin", version="2.0")
@@ -67,7 +66,6 @@ app.include_router(analytics_router)     # /analytics
 app.include_router(backup_router)        # /backup
 app.include_router(settings_router)      # /settings, /tax-settings, /bot-texts
 app.include_router(security_router)      # /2fa, /change-credentials, /admin-logs
-app.include_router(rate_limits_router)   # /rate-limits
 
 # ============================================================
 # ЗАПУСК
@@ -88,7 +86,6 @@ if __name__ == "__main__":
     print("  - /analytics - Аналитика")
     print("  - /backup - Бэкап")
     print("  - /admin-logs - Логи")
-    print("  - /rate-limits - Защита от спама")
     print("  - /2fa - 2FA")
     print("  - /change-credentials - Смена пароля")
     print("  - /tax-settings - Налоги")
