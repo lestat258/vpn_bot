@@ -48,7 +48,10 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
 
 class CompletionKeyboardTests(unittest.TestCase):
     def test_completion_notice_has_only_dismiss_button(self):
-        rows=completion_keyboard().inline_keyboard
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(completion_keyboard(tmp))
+            (Path(tmp)/"update_notice_ui.py").write_text("# feature marker")
+            rows=completion_keyboard(tmp).inline_keyboard
         self.assertEqual(len(rows),1)
         self.assertEqual(len(rows[0]),1)
         self.assertEqual(rows[0][0].text,"✅ ОК")
