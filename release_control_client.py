@@ -86,7 +86,7 @@ def describe(data):
         return "⏳ Исполнитель занят. Проверьте обновления позже."
     if data["state"] != "ready":
         return "⚠️ Запрос отклонён."
-    lines = ["📦 Обновления VPN4US", "", "Установленная версия: " + data["installed"][:12], "Тестовый пакет обновления v2"]
+    lines = ["📦 Обновления VPN4US", "", "Установленная версия: " + data["installed"][:12], "Тестовый пакет обновления v3"]
     if data["candidate"]:
         lines.append("Одобренная версия: " + data["candidate"][:12])
     if data["recovery_required"]:
