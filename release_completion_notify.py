@@ -1,0 +1,92 @@
+"""Unprivileged delivery of durable release completion events."""
+import asyncio
+import json
+import logging
+import os
+import sqlite3
+import stat
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from release_completion import validate, EVENT_ID
+
+OUTBOX = Path("/var/lib/vpn4us-updater/notice-outbox")
+APP = "/opt/vpn4us-test"
+DATA = Path("/var/lib/vpn4us-test/data")
+
+
+def text(event):
+    action = "Обновление" if event["action"]=="install" else "Откат"
+    head = {"succeeded":f"✅ {action} успешно завершено",
+            "failed":f"⚠️ {action}: операция не выполнена",
+            "recovery_required":f"❌ {action}: требуется восстановление"}[event["outcome"]]
+    return (f"{head}\n\nVPN4US · TEST\n"
+            f"Запрошенная версия: {event['revision'][:12]}\n"
+            f"Установленная версия: {event['installed'][:12]}\n"
+            "Подробности: Админ-панель → Проверить обновления.")
+
+
+def read_event(path):
+    if path.suffix!=".json" or not EVENT_ID.fullmatch(path.stem):
+        return None
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022 or info.st_size>2048:
+        raise ValueError("Untrusted completion event")
+    event=validate(json.loads(path.read_bytes()))
+    if event["id"]!=path.stem:
+        raise ValueError("Event id mismatch")
+    return event
+
+
+async def deliver(directory, journal, sender, *, reader=read_event):
+    counts={"sent":0,"unconfirmed":0}
+    with closing(sqlite3.connect(journal,timeout=10)) as db:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,state TEXT NOT NULL)")
+        for path in sorted(Path(directory).glob("*.json")):
+            event=reader(path)
+            if event is None:
+                continue
+            with db:
+                claimed=db.execute("INSERT OR IGNORE INTO deliveries VALUES(?,'attempted')",(event["id"],)).rowcount
+            if not claimed:
+                continue
+            try:
+                await asyncio.wait_for(sender(text(event)),timeout=30)
+            except Exception:
+                logging.warning("Completion delivery not confirmed; inspect delivery journal")
+                state="unconfirmed"
+            else:
+                state="sent"
+            with db:
+                db.execute("UPDATE deliveries SET state=? WHERE id=?",(state,event["id"]))
+            counts[state]+=1
+    return counts
+
+
+async def main():
+    import pwd
+    if os.getuid()!=pwd.getpwnam("vpn4us-test").pw_uid or os.environ.get("VPN4US_DATA_DIR")!=str(DATA):
+        raise RuntimeError("Incorrect notification service identity")
+    sys.path.insert(0,APP)
+    from aiogram import Bot
+    from database import get_setting
+    from encryption import decrypt
+    admin=int(get_setting("admin_id"))
+    if admin<=0:
+        raise RuntimeError("Invalid administrator")
+    bot=Bot(token=decrypt(get_setting("bot_token")))
+    try:
+        async def send(message):
+            await bot.send_message(admin,message)
+        counts=await deliver(OUTBOX,DATA/"updater-notices.db",send)
+        print("Updater notifications:",counts)
+        if counts["unconfirmed"]:
+            raise RuntimeError("Unconfirmed delivery")
+    finally:
+        await bot.session.close()
+
+
+if __name__=="__main__":
+    asyncio.run(main())
