@@ -68,7 +68,7 @@ extend_temp = {}
 # ============================================================
 
 @router.callback_query(F.data == "admin_users")
-@router.callback_query(F.data.regexp(r"^admin_users:[a-z]+:[0-9]+$"))
+@router.callback_query(F.data.startswith("admin_users:"))
 async def admin_users(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
