@@ -56,7 +56,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.allowed=True
         self.current=True
         self.env=load_functions("handlers/admin.py",{"release_buttons","release_action","release_action_allowed",
-            "release_confirm","release_execute","release_status_text"},dict(types=types,ADMIN_ID=42,
+            "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm"},dict(types=types,ADMIN_ID=42,
             private_admin=lambda *args:self.allowed,callback_is_current=lambda *args:self.current,
             render_screen=self.render))
 
@@ -107,3 +107,23 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         text=self.env["release_status_text"](discovery,ready(candidate=BASE,installable=False))
         self.assertIn("актуальная одобренная версия",text)
         self.assertNotIn("Обновление доступно",text)
+
+    async def test_notice_opens_confirmation_not_install(self):
+        value="upd_notice_"+TARGET
+        self.cb.data=value
+        self.cb.message=SimpleNamespace(text="📦 Доступно обновление VPN4US · TEST\n\nНовая версия: "+TARGET[:12]+"\n",
+            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="Обновить",callback_data=value)]]))
+        self.current=False
+        with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
+            await self.env["release_notice_confirm"](self.cb)
+            query.assert_awaited_once_with()
+        self.assertEqual(self.render.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,"upd_do_i_"+TARGET)
+        self.render.reset_mock()
+        with patch.object(client,"query",AsyncMock(return_value=ready(candidate="c"*40))) as query:
+            await self.env["release_notice_confirm"](self.cb)
+            query.assert_awaited_once_with()
+        self.render.assert_not_awaited()
+        self.allowed=False
+        with patch.object(client,"query",AsyncMock()) as query:
+            await self.env["release_notice_confirm"](self.cb)
+            query.assert_not_awaited()
