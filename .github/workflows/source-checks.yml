@@ -68,3 +68,9 @@ jobs:
           else
             echo "Payment smoke tests not present in this branch yet"
           fi
+
+      - name: Verify signed release and rollback engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest -v test_signed_release test_release_check
