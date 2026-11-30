@@ -103,7 +103,8 @@ def notice_button(message, value):
         return True
     if value in {"my_keys", "back_to_main"}:
         return text.startswith("✅ Пробная подписка создана!")
-    return value == "back_to_tariffs" and text.startswith(NOTICE_PREFIXES)
+    return (value == "back_to_tariffs" and text.startswith(NOTICE_PREFIXES)
+            and not text.startswith(UPDATE_NOTICE_PREFIXES))
 
 
 def consume(key, mid, token):
