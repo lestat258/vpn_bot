@@ -20,13 +20,13 @@ async def analytics_page(request: Request):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
 
-    c.execute('''SELECT DATE(created_at), COALESCE(SUM(amount_rub),0)
+    c.execute('''SELECT DATE(created_at,'+3 hours'), COALESCE(SUM(amount_rub),0)
                  FROM payments WHERE status = 'paid'
-                 AND DATE(created_at) BETWEEN DATE('now','-6 days') AND DATE('now')
-                 GROUP BY DATE(created_at)''')
+                 AND DATE(created_at,'+3 hours') BETWEEN DATE('now','+3 hours','-6 days') AND DATE('now','+3 hours')
+                 GROUP BY DATE(created_at,'+3 hours')''')
     daily = dict(c.fetchall())
     from datetime import datetime, timedelta, timezone
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(timezone(timedelta(hours=3))).date()
     payments_daily = [((today - timedelta(days=i)).isoformat(), daily.get((today - timedelta(days=i)).isoformat(), 0)) for i in range(6, -1, -1)]
 
     c.execute('''SELECT t.name, COUNT(*) as count
