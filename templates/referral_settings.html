@@ -3,7 +3,9 @@
 <style>
 .referral-tier-grid {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:12px;}
 .referral-tier-grid > div {min-width:0;}
-.referral-tier-grid input {width:100%;}
+.referral-tier-grid input {width:100%;box-sizing:border-box;min-width:0;}
+.referral-tier-grid label {display:block;overflow-wrap:anywhere;}
+@media(max-width:380px){.referral-tier-grid input{font-size:16px;}}
 @media(max-width:768px){.referral-tier-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.referral-tier-grid > div:first-child{grid-column:1/-1;}}
 </style>
 <div class="page-header"><h2>🎁 Реферальная программа</h2></div>
@@ -23,15 +25,15 @@
             <fieldset class="border rounded p-3 mb-2">
                 <legend class="float-none w-auto fs-6 px-2">Уровень {{ i+1 }}</legend>
                 <div class="referral-tier-grid">
-                    <div class="col-12 col-md-6">
+                    <div class="referral-field">
                         <label class="form-label" for="name_{{ i }}">Название</label>
                         <input class="form-control" id="name_{{ i }}" name="name_{{ i }}" maxlength="40" value="{{ row[1] if row else '' }}">
                     </div>
-                    <div class="col-6 col-md-3">
+                    <div class="referral-field">
                         <label class="form-label" for="threshold_{{ i }}">Платящие друзья</label>
                         <input class="form-control" id="threshold_{{ i }}" name="threshold_{{ i }}" type="number" min="1" max="100000" step="1" value="{{ row[0] if row else '' }}">
                     </div>
-                    <div class="col-6 col-md-3">
+                    <div class="referral-field">
                         <label class="form-label" for="rate_{{ i }}">Бонус, %</label>
                         <input class="form-control" id="rate_{{ i }}" name="rate_{{ i }}" type="number" min="1" max="100" step="1" value="{{ row[2] if row else '' }}">
                     </div>
