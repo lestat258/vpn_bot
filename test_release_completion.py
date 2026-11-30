@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 from release_completion import publish
-from release_completion_notify import deliver
+from release_completion_notify import deliver, completion_keyboard
 import test_release_control as fixtures
 
 
@@ -44,6 +44,15 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await deliver(directory,journal,sender,reader=reader))["unconfirmed"],1)
             await deliver(directory,journal,sender,reader=reader)
             self.assertEqual(sender.await_count,1)
+
+
+class CompletionKeyboardTests(unittest.TestCase):
+    def test_completion_notice_has_only_dismiss_button(self):
+        rows=completion_keyboard().inline_keyboard
+        self.assertEqual(len(rows),1)
+        self.assertEqual(len(rows[0]),1)
+        self.assertEqual(rows[0][0].text,"✅ ОК")
+        self.assertEqual(rows[0][0].callback_data,"upd_dismiss")
 
 
 class ControlCompletionTests(unittest.TestCase):
