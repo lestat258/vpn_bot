@@ -1928,23 +1928,107 @@ async def admin_settings_menu(callback: types.CallbackQuery):
     await callback.answer()
 
 
+def release_buttons(status):
+    buttons = []
+    if status.get("state") == "ready" and not status["recovery_required"]:
+        if status["installable"]:
+            buttons.append([types.InlineKeyboardButton(text="📦 Установить обновление",
+                callback_data="upd_ask_i_" + status["candidate"])])
+        if status["rollbackable"]:
+            buttons.append([types.InlineKeyboardButton(text="↩️ Откатить обновление",
+                callback_data="upd_ask_r_" + status["installed"])])
+    buttons.extend([
+        [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+    ])
+    return types.InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
 @router.callback_query(F.data == "admin_check_updates")
 async def admin_check_updates(callback: types.CallbackQuery):
     if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
         await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
         return
-    await callback.answer("Проверяю канал обновлений…")
+    await callback.answer("Проверяю обновления…")
+    import release_control_client as control
     from release_check import query, describe
+    status = {}
     try:
-        text = describe(await query())
+        discovery = await query()
+        text = describe(discovery)
     except (OSError, ValueError, TimeoutError, RuntimeError):
-        logging.warning("Release checker unavailable")
-        text = "📦 Обновления VPN4US\n\nПроверка обновлений недоступна. Установка не запускалась."
+        text = "📦 Обновления VPN4US\n\nКанал GitHub недоступен."
+    try:
+        status = await control.query()
+        text += "\n\n" + control.describe(status).removeprefix("📦 Обновления VPN4US\n\n")
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        text += "\n\nУстановка через Telegram недоступна."
+    await render_screen(callback.message, text, reply_markup=release_buttons(status))
+
+
+def release_action(callback_data, prefix):
+    import re
+    match = re.fullmatch(prefix + r"([ir])_([0-9a-f]{40})", callback_data)
+    if not match:
+        raise ValueError("Invalid update action")
+    return ("install" if match[1] == "i" else "rollback"), match[2]
+
+
+def release_action_allowed(status, action, target):
+    return status.get("state") == "ready" and not status["recovery_required"] and (
+        (action == "install" and status["installable"] and status["candidate"] == target) or
+        (action == "rollback" and status["rollbackable"] and status["installed"] == target))
+
+
+@router.callback_query(F.data.startswith("upd_ask_"))
+async def release_confirm(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    import release_control_client as control
+    try:
+        action, target = release_action(callback.data, "upd_ask_")
+        status = await control.query()
+        if not release_action_allowed(status, action, target):
+            raise ValueError("Not admitted")
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        await callback.answer("Версия недоступна. Проверьте обновления заново.", show_alert=True)
+        return
+    verb = "Установить обновление" if action == "install" else "Откатить обновление"
+    key = "i" if action == "install" else "r"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+        [types.InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"upd_do_{key}_{target}")],
+        [types.InlineKeyboardButton(text="Отмена", callback_data="admin_check_updates")],
     ])
-    await render_screen(callback.message, text, reply_markup=kb)
+    await render_screen(callback.message, f"{verb}?\n\nВерсия: {target[:12]}\n"
+                        "Бот временно перезапустится. База не заменяется при откате.",
+                        reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("upd_do_"))
+async def release_execute(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    import release_control_client as control
+    try:
+        action, target = release_action(callback.data, "upd_do_")
+    except ValueError:
+        await callback.answer("Некорректная версия.", show_alert=True)
+        return
+    await callback.answer("Передаю запрос исполнителю…")
+    await render_screen(callback.message,
+        "⏳ Передаётся запрос независимому установщику. После перезапуска откройте «Проверить обновления».",
+        reply_markup=release_buttons({}))
+    try:
+        outcome = await control.query(action, target)
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        text = "⚠️ Результат запроса неизвестен. Проверьте статус; не повторяйте установку вслепую."
+    else:
+        text = ("Запрос принят. Итог проверяйте после перезапуска." if outcome["state"] == "accepted"
+                else "Операция не принята. Проверьте статус обновлений.")
+    await render_screen(callback.message, text, reply_markup=release_buttons({}))
 
 
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
