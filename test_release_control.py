@@ -5,11 +5,12 @@ from unittest.mock import patch
 
 from release_control import Controller, parse_request
 from release_engine import locked
-from test_release_engine import EngineTests, BASE, TARGET
+import test_release_engine as fixtures
+from test_release_engine import BASE, TARGET
 
 
 class ControlTests(unittest.TestCase):
-    setUp = EngineTests.setUp
+    setUp = fixtures.EngineTests.setUp
 
     def prepare_controller(self):
         packages = self.state / "packages"
