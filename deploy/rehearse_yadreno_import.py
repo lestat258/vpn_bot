@@ -1,13 +1,17 @@
-"""Rehearse a YadrenoVPN import into an in-memory copy of VPN4US on panel2."""
+"""Rehearse a YadrenoVPN import and optionally save a private test copy."""
 
 import argparse
+import getpass
 import json
+import os
 import sqlite3
+import tempfile
 import uuid
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class ImportBlocked(ValueError):
@@ -197,6 +201,48 @@ def rehearse(source, db, clients, traffic_expiry):
           f"истекли и отсутствуют в панели: {keys['expired_missing']}; "
           f"требуют сверки срока: {keys['expiry_review']}")
     print(f"История платежей: исполнено {paid}, отменено {canceled}; отложено: {held}")
+    return keys["expiry_review"]
+
+
+def restore_existing_links(db, example):
+    from subscription_links import build_subscription_link
+
+    example = example.strip()
+    try:
+        parts = urlsplit(example)
+    except ValueError:
+        raise ImportBlocked("Формат исходной ссылки не поддерживается.") from None
+    sample_sub_id = parts.path.rsplit("/", 1)[-1]
+    rows = db.execute("SELECT id, xui_subid FROM subscriptions").fetchall()
+    if sum(sub_id == sample_sub_id for _, sub_id in rows) != 1 or parts.query or parts.fragment:
+        raise ImportBlocked("Нужна исходная HTTPS-ссылка одного из перенесённых ключей.")
+    base = example.rsplit("/", 1)[0] + "/"
+    try:
+        if build_subscription_link(base, sample_sub_id) != example:
+            raise ValueError
+        links = [(build_subscription_link(base, sub_id), sid) for sid, sub_id in rows]
+    except ValueError:
+        raise ImportBlocked("Формат исходной ссылки не поддерживается.") from None
+    db.executemany("UPDATE subscriptions SET sub_url=? WHERE id=?", links)
+    db.execute("UPDATE servers SET sub_url=?", (base,))
+    return len(links)
+
+
+def save_private_copy(draft, destination):
+    fd, name = tempfile.mkstemp(prefix=".vpn4us-draft-", dir=destination.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        with closing(sqlite3.connect(temporary)) as final:
+            draft.backup(final)
+            if final.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ImportBlocked("Проверка сохранённой копии не пройдена.")
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            raise ImportBlocked("Файл пробной копии уже существует.") from None
+    finally:
+        temporary.unlink()
 
 
 def main():
@@ -204,6 +250,7 @@ def main():
     parser.add_argument("--source", default="/root/YadrenoVPN/database/vpn_bot.db")
     parser.add_argument("--panel", default="/etc/x-ui/x-ui.db")
     parser.add_argument("--target", default="/var/lib/vpn4us/data/data.db")
+    parser.add_argument("--output", type=Path, help="Write a separate SQLite test copy")
     args = parser.parse_args()
     with closing(open_readonly(args.source)) as source, closing(open_readonly(args.panel)) as panel, \
          closing(open_readonly(args.target)) as target, closing(sqlite3.connect(":memory:")) as draft:
@@ -213,7 +260,18 @@ def main():
         draft.execute("BEGIN")
         try:
             panel.execute("BEGIN")
-            rehearse(source, draft, index_clients(panel), index_traffic_expiry(panel))
+            held_expiry = rehearse(source, draft, index_clients(panel), index_traffic_expiry(panel))
+            if args.output:
+                if held_expiry:
+                    raise ImportBlocked("Есть ключи с непроверенным сроком.")
+                if args.output.exists():
+                    raise ImportBlocked("Файл пробной копии уже существует.")
+                example = getpass.getpass("Вставь исходную HTTPS-ссылку подписки из YadrenoVPN: ")
+                linked = restore_existing_links(draft, example)
+                draft.commit()
+                save_private_copy(draft, args.output)
+                print(f"Сохранено ссылок: {linked}")
+                print(f"Тестовая копия: {args.output}")
         except ImportBlocked as exc:
             parser.exit(1, f"Пробный импорт остановлен. {exc}\n")
         except (KeyError, sqlite3.IntegrityError):
