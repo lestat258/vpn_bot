@@ -25,13 +25,13 @@
                 ('text_windows_instruction', '💻 Инструкция для Windows'),
                 ('text_faq', '❓ Вопросы (FAQ)')
             ] %}
-            <div class="mb-4">
-                <label class="form-label fw-semibold fs-5">{{ label }}</label>
+            <details class="message-editor" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
+                <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div style="display:flex;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button></div>
                 <textarea name="{{ key }}" class="form-control form-control-lg"
-                          rows="{% if key == 'text_faq' %}8{% else %}4{% endif %}" 
+                          rows="8" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
                 <div class="text-muted mt-1 small">Поддерживается HTML</div>
-            </div>
+            </details>
             {% endfor %}
 
             <div class="mt-4">
@@ -40,4 +40,12 @@
         </form>
     </div>
 </div>
+<script>
+document.querySelectorAll('.message-editor button[data-tag]').forEach(button=>button.addEventListener('click',()=>{
+ const field=button.closest('details').querySelector('textarea');
+ const tag=button.dataset.tag, start=field.selectionStart,end=field.selectionEnd;
+ field.setRangeText('<'+tag+'>'+field.value.slice(start,end)+'</'+tag+'>',start,end,'end');
+ field.focus();
+}));
+</script>
 {% endblock %}
