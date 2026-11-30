@@ -260,8 +260,10 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     remaining_label = ("Осталось: " + remaining if current else
                        "Срок действия истёк" if available else "Доступ отключён")
 
+    key_name_line = f"🔑 Имя ключа: <code>{escape(email)}</code>\n\n" if email else ""
     text = (
         f"🔑 <b>Ключ: {escape(tariff_name)}</b>\n\n"
+        f"{key_name_line}"
         f"📅 Создан: {datetime.fromisoformat(start_date).strftime('%d.%m.%Y') if start_date else 'Неизвестно'}\n"
         f"📅 {status_label}: {expiry_label}\n"
         f"⏳ {remaining_label}\n\n"
