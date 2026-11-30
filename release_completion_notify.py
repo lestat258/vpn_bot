@@ -12,8 +12,8 @@ from pathlib import Path
 from release_completion import validate, EVENT_ID
 
 OUTBOX = Path("/var/lib/vpn4us-updater/notice-outbox")
-APP = "/opt/vpn4us-test"
-DATA = Path("/var/lib/vpn4us-test/data")
+APP = "/opt/vpn4us"
+DATA = Path("/var/lib/vpn4us/data")
 
 
 def text(event):
@@ -21,7 +21,7 @@ def text(event):
     head = {"succeeded":("✅ Обновление успешно завершено" if event["action"]=="install" else "✅ Откат успешно завершён"),
             "failed":f"⚠️ {action}: операция не выполнена",
             "recovery_required":f"❌ {action}: требуется восстановление"}[event["outcome"]]
-    return (f"{head}\n\nVPN4US · TEST\n"
+    return (f"{head}\n\nVPN4US · STABLE\n"
             f"Запрошенная версия: {event['revision'][:12]}\n"
             f"Установленная версия: {event['installed'][:12]}\n"
             "Подробности: Админ-панель → Проверить обновления.")
@@ -65,9 +65,19 @@ async def deliver(directory, journal, sender, *, reader=read_event):
     return counts
 
 
+def completion_keyboard(app=APP):
+    # The independent sender survives an app rollback. Older app versions
+    # must not receive a button they cannot handle.
+    if not (Path(app)/"update_notice_ui.py").is_file():
+        return None
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="✅ ОК",callback_data="upd_dismiss")]])
+
+
 async def main():
     import pwd
-    if os.getuid()!=pwd.getpwnam("vpn4us-test").pw_uid or os.environ.get("VPN4US_DATA_DIR")!=str(DATA):
+    if os.getuid()!=pwd.getpwnam("vpn4us").pw_uid or os.environ.get("VPN4US_DATA_DIR")!=str(DATA) or os.environ.get("VPN4US_PAYMENT_MODE")!="live":
         raise RuntimeError("Incorrect notification service identity")
     sys.path.insert(0,APP)
     from aiogram import Bot
@@ -79,7 +89,7 @@ async def main():
     bot=Bot(token=decrypt(get_setting("bot_token")))
     try:
         async def send(message):
-            await bot.send_message(admin,message)
+            await bot.send_message(admin,message,reply_markup=completion_keyboard())
         counts=await deliver(OUTBOX,DATA/"updater-notices.db",send)
         print("Updater notifications:",counts)
         if counts["unconfirmed"]:
