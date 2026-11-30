@@ -39,12 +39,19 @@ async def run():
                 os.link(encrypted, archive)
             try:
                 await bot.send_document(admin, FSInputFile(archive), caption="VPN4US: encrypted SQLite backup, integrity check OK")
+                marker = archive.with_suffix(".sent")
+                marker.touch(mode=0o600, exist_ok=False)
             except Exception:
                 logging.error("Backup saved locally; Telegram delivery failed")
+                try:
+                    await bot.send_message(admin, "VPN4US: ошибка доставки резервной копии. Проверьте журнал службы.")
+                except Exception:
+                    logging.error("Backup failure notification could not be delivered")
                 raise
             finally:
                 for old in sorted(directory.glob("db-*.enc"), reverse=True)[keep:]:
                     old.unlink()
+                    old.with_suffix(".sent").unlink(missing_ok=True)
         finally:
             await bot.session.close()
 
