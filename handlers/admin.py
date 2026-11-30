@@ -1927,6 +1927,25 @@ async def admin_settings_menu(callback: types.CallbackQuery):
     await callback.answer()
 
 
+@router.callback_query(F.data == "admin_check_updates")
+async def admin_check_updates(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    await callback.answer("Проверяю канал обновлений…")
+    from release_check import query, describe
+    try:
+        text = describe(await query())
+    except (OSError, ValueError, TimeoutError, RuntimeError):
+        logging.warning("Release checker unavailable")
+        text = "📦 Обновления VPN4US\n\nПроверка обновлений недоступна. Установка не запускалась."
+    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+    ])
+    await render_screen(callback.message, text, reply_markup=kb)
+
+
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
 @router.callback_query()
 async def unknown_callback_help(callback: types.CallbackQuery):
