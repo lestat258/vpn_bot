@@ -944,8 +944,8 @@
 @media (max-width:768px) {
   body { --drawer-width: min(300px, calc(100vw - 56px)); }
   .mobile-menu-bar, .mobile-menu-bar.is-open {
-    position: fixed; top: auto; left: auto;
-    right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    position: fixed; top: auto; right: auto;
+    left: calc(16px + env(safe-area-inset-left, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     min-height: 0; padding: 0; background: transparent;
   }
   .menu-toggle, .mobile-menu-bar.is-open .menu-toggle {
