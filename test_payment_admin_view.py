@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from payment_admin_view import load_journal, safe_receipt_link
 
@@ -23,7 +24,7 @@ class JournalTests(unittest.TestCase):
                   (9,'refund',1,1,1,'paid','2026-11-26 12:33:00'),
                   (10,'canceled',2,1,1,'canceled','2026-11-26 12:34:00'),
                   (11,'review',1,1,120,'paid','2026-11-26 12:35:00'),
-                  (12,'free',1,1,0,'paid','2026-11-26 12:36:00');
+                  (12,'trial:1',1,1,0,'paid','2026-11-26 12:36:00');
                 ALTER TABLE payments ADD COLUMN origin TEXT DEFAULT 'native';
                 UPDATE payments SET origin='historical' WHERE payment_id='old';
                 INSERT INTO payment_processing VALUES
@@ -39,10 +40,21 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(data["payments"][2]["customer"],None)
 
     def test_filters(self):
-        for key,ids in {"new":[11,10,9,8],"historical":[12,1],"review":[11],"refund":[9],
-                        "paid":[12,11,9,1],"canceled":[10],"pending":[8]}.items():
+        for key,ids in {"new":[11,10,9,8],"historical":[1],"trial":[12],"review":[11],"refund":[9],
+                        "paid":[11,9,1],"canceled":[10],"pending":[8]}.items():
             self.assertEqual([p["id"] for p in load_journal(self.path,key)["payments"]],ids)
         self.assertEqual(load_journal(self.path,"' OR 1=1 --")["selected"],"all")
+
+    def test_trial_is_a_free_issue_outside_yookassa(self):
+        item, = load_journal(self.path, "trial")["payments"]
+        self.assertEqual(item["payment_display"]["label"], "Бесплатно")
+        self.assertEqual(item["vpn_display"]["label"], "Выдан")
+        self.assertEqual(item["provider_display"]["label"], "Не применяется")
+        self.assertEqual(item["tax_display"]["label"], "Не применяется")
+        self.assertEqual(item["display_date"], "26.11.2026 15:36:00 МСК")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE payments SET payment_id='other-free' WHERE id=12")
+        self.assertEqual(load_journal(self.path, "trial")["count"], 0)
 
     def test_pagination(self):
         with sqlite3.connect(self.path) as db:

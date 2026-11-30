@@ -110,7 +110,7 @@
                 {% for p in payments %}
                 <tr>
                     <td><strong>#{{ p.id }}</strong><br>
-                        {% if not p.is_new %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
+                        {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                     </td>
                     <td>{{ p.customer or 'Неизвестно' }}<br><small>{{ p.tariff or '—' }}</small></td>
                     <td><strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></td>
@@ -131,7 +131,7 @@
             <article>
                 <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></header>
                 <p>{{ p.customer or 'Неизвестно' }} · {{ p.tariff or '—' }}</p>
-                {% if not p.is_new %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
+                {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                 <dl>
                     <div><dt>ЮKassa</dt><dd>{{ state(p.provider_display) }}</dd></div>
                     <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Подписка #{{ p.subscription_id }}{% endif %}</dd></div>
@@ -150,5 +150,5 @@
         </div>
     </div>
 </div>
-<p style="color:var(--text-muted);font-size:12px;margin-top:12px">Новые платные заказы показаны по МСК; для исторических и бесплатных записей сохранена дата из базы. Статусы отражают локальный журнал, а не живой запрос к ЮKassa или ФНС. «В обработке» может означать незавершённую операцию.</p>
+<p style="color:var(--text-muted);font-size:12px;margin-top:12px">Новые платные заказы и выдача пробных ключей показаны по МСК. Для остальных записей сохранена дата из базы. Статусы отражают локальный журнал, а не живой запрос к ЮKassa или ФНС. «В обработке» может означать незавершённую операцию.</p>
 {% endblock %}
