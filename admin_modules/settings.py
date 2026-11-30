@@ -184,7 +184,9 @@ async def bot_texts_page(request: Request):
     """Страница текстов бота"""
     if not check_auth(request):
         return RedirectResponse("/")
-    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": get_all_settings()})
+    from bot_text_defaults import DEFAULT_TEXTS
+    stored = get_all_settings()
+    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "csrf": activation_token(request)})
 
 @settings_router.post("/bot-texts")
 async def save_bot_texts(request: Request):
@@ -192,11 +194,14 @@ async def save_bot_texts(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     form = await request.form()
-    for key in ['text_start', 'text_about', 'text_support', 'text_payment',
-                'text_success', 'text_instruction', 'text_welcome',
-                'text_install_vpn', 'text_android_instruction',
-                'text_ios_instruction', 'text_windows_instruction', 'text_faq']:
+    from bot_text_defaults import DEFAULT_TEXTS
+    if not hmac.compare_digest(activation_token(request).encode(), str(form.get("csrf","")).encode()):
+        return HTMLResponse("Обновите страницу.", status_code=403)
+    for key, default in DEFAULT_TEXTS.items():
         if key in form:
-            set_setting(key, form[key])
+            value = str(form[key])
+            if value.strip():
+                if value != (get_setting(key) or default):
+                    set_setting(key, value)
     log_admin_action(None, 'edit_texts', 'Изменение текстов бота')
     return RedirectResponse("/bot-texts?saved=1", status_code=302)
