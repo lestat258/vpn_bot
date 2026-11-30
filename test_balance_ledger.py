@@ -21,7 +21,9 @@ class BalanceTests(unittest.TestCase):
                 tariff_id INTEGER,amount_rub REAL,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,is_legacy INTEGER DEFAULT 0,
                 payment_state TEXT,vpn_state TEXT,tax_state TEXT,refund_state TEXT DEFAULT 'none',
-                subscription_id INTEGER,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+                subscription_id INTEGER, receipt_uuid TEXT, receipt_url TEXT,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE tax_receipts(payment_id TEXT, receipt_uuid TEXT);
             CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
             INSERT INTO users VALUES(42,0,0),(43,0,0);
             INSERT INTO settings VALUES('tax_enabled','false');
@@ -171,8 +173,6 @@ class BalanceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.executescript("""
                 ALTER TABLE users ADD COLUMN first_name TEXT;
-                ALTER TABLE payment_processing ADD COLUMN receipt_uuid TEXT;
-                ALTER TABLE payment_processing ADD COLUMN receipt_url TEXT;
                 CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT);
                 INSERT INTO settings VALUES('admin_id','99');
             """)
@@ -228,6 +228,26 @@ class BalanceTests(unittest.TestCase):
         self.assertEqual(self.read("SELECT balance FROM users WHERE telegram_id=42"),[(0,)])
         self.assertEqual(self.read("SELECT delta_kopecks FROM balance_operations ORDER BY rowid"),[(1050,),(-200,),(-850,)])
         self.assertEqual(self.settle_refund("10.50"),"already_settled")
+        self.assertEqual(self.read("SELECT refund_state,tax_state FROM payment_processing"),
+                         [("full_done", "skipped")])
+
+    def test_close_previously_accounted_full_refund_without_another_debit(self):
+        self.prepare_refund_review("10.50")
+        self.assertEqual(self.settle_refund("10.50"), "settled")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE payment_processing SET refund_state='full_review'")
+        self.assertEqual(self.settle_refund("10.50"), "already_settled")
+        self.assertEqual(self.read("SELECT refund_state FROM payment_processing"), [("full_done",)])
+        self.assertEqual(self.read("SELECT delta_kopecks FROM balance_operations ORDER BY rowid"),
+                         [(1050,), (-1050,)])
+
+    def test_full_deposit_refund_with_receipt_stays_in_review(self):
+        self.prepare_refund_review("10.50")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO tax_receipts VALUES ('new', 'receipt-1')")
+        self.assertEqual(self.settle_refund("10.50"), "settled")
+        self.assertEqual(self.read("SELECT refund_state FROM payment_processing"), [("full_review",)])
+
 
     def test_refund_insufficient_balance_remains_held(self):
         self.credit()
