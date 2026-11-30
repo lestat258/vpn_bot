@@ -23,7 +23,7 @@
         </style>
         <div id="monitor-grid" class="monitor-grid">
         {% for row in states %}
-        <div class="monitor-metric" data-monitor-row data-label="{{ row.label }}" data-value="{{ row.value }}" data-active="{{ '1' if row.active else '0' }}">
+        <div class="monitor-metric" data-monitor-row data-label="{{ row.label }}" data-value="{{ row.value }}" data-checked="{{ row.checked_at }}" data-active="{{ '1' if row.active else '0' }}">
             <div class="monitor-line"><strong>{{ row.label }}</strong><span>{{ row.value }}</span></div>
             <small>{{ 'Инцидент открыт' if row.active else 'Нет открытого инцидента' }} · {{ row.checked_at }} МСК</small>
         </div>
@@ -57,6 +57,20 @@
               }
             }
             groups.get(group).append(row);
+          }
+          for(const card of groups.values()){
+            const metrics=[...card.querySelectorAll('[data-monitor-row]')];
+            const incidents=metrics.filter(m=>m.dataset.active==='1');
+            const times=new Set(metrics.map(m=>m.dataset.checked));
+            const status=document.createElement('p');
+            status.style.cssText='font-size:12px;margin:0 0 8px;color:var(--text-secondary)';
+            status.textContent=incidents.length?'Открытых инцидентов: '+incidents.length:'Нет открытых инцидентов';
+            if(incidents.length)status.style.color='var(--danger)';
+            card.querySelector('h3').after(status);
+            if(times.size===1){
+              for(const m of metrics){const small=m.querySelector('small');if(m.dataset.active==='1')small.textContent='Инцидент открыт';else small.remove();}
+              const time=document.createElement('small');time.textContent='Проверка: '+metrics[0].dataset.checked+' МСК';card.append(time);
+            }
           }
         })();
         </script>
