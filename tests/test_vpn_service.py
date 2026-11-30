@@ -9,7 +9,10 @@ import os
 import sys
 import importlib
 sys.path.insert(0, '/opt/vpn-bot/tests')
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from inbound_policy import save_policy
+from vpn_issue_journal import ensure_schema
+from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
 sys.path.insert(0, '/opt/vpn-bot')
@@ -34,6 +37,16 @@ class TestVPNService(unittest.TestCase):
 
         # Создаем тестовый тариф
         self.tariff_id = create_test_tariff(self.temp_db)
+        with sqlite3.connect(self.temp_db) as db:
+            db.executescript("""
+                ALTER TABLE subscriptions ADD COLUMN server_id INTEGER;
+                ALTER TABLE subscriptions ADD COLUMN managed_by_vpn4us INTEGER DEFAULT 0;
+                ALTER TABLE subscriptions ADD COLUMN xui_subid TEXT;
+                CREATE TABLE subscription_inbound_memberships(subscription_id INTEGER, server_id INTEGER, inbound_id INTEGER);
+                INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
+            """)
+            ensure_schema(db)
+        save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
         """Очистка после каждого теста"""
@@ -69,13 +82,15 @@ class TestVPNService(unittest.TestCase):
         
         # Настраиваем мок XUI
         mock_xui_instance = Mock()
-        mock_xui_instance.get_inbounds.return_value = [
-            {'id': 1, 'enable': True, 'settings': '{"clients": []}'}
+        clients = []
+        mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
+            {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
         ]
-        mock_xui_instance.add_client.return_value = {
-            'subId': 'test_subid',
-            'id': 'test_uuid'
-        }
+        def request(method, path, data=None):
+            if path == '/panel/api/clients/add':
+                clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
+            return {'success': True, 'obj': {}}
+        mock_xui_instance._request.side_effect = request
         mock_xui.return_value = mock_xui_instance
 
         result = asyncio.run(
@@ -90,7 +105,10 @@ class TestVPNService(unittest.TestCase):
 
         self.assertTrue(result['success'])
         self.assertIn('test_subid', result['link'])
-        mock_xui_instance.add_client.assert_called_once()
+        self.assertEqual(sum(call.args[1] == '/panel/api/clients/add' for call in mock_xui_instance._request.call_args_list), 1)
+        with sqlite3.connect(self.temp_db) as db:
+            self.assertEqual(db.execute('SELECT state FROM vpn4us_issue_journal').fetchone(), ('verified',))
+            self.assertEqual(db.execute('SELECT server_id,inbound_id FROM subscription_inbound_memberships').fetchall(), [(1,1)])
 
     @patch('services.vpn_service.server_manager')
     @patch('services.vpn_service.XUIClient')
@@ -141,13 +159,15 @@ class TestVPNService(unittest.TestCase):
         # Создаем подписку напрямую в БД
         conn = sqlite3.connect(self.temp_db)
         c = conn.cursor()
-        end_date = (datetime.now() + timedelta(days=30)).isoformat()
+        end_date = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
         c.execute('''
             INSERT INTO subscriptions
             (telegram_id, tariff_id, xui_client_uid, xui_email, end_date, is_active)
             VALUES (?, ?, ?, ?, ?, 1)
         ''', (self.user_id, self.tariff_id, 'test_uuid', 'test@email.com', end_date))
         subscription_id = c.lastrowid
+        c.execute("UPDATE subscriptions SET server_id=1,managed_by_vpn4us=1,xui_subid='sid',xui_client_uid='uid' WHERE id=?", (subscription_id,))
+        c.executemany('INSERT INTO subscription_inbound_memberships VALUES(?,1,?)', [(subscription_id,5),(subscription_id,8)])
         conn.commit()
         conn.close()
 
@@ -157,8 +177,8 @@ class TestVPNService(unittest.TestCase):
             'api_token': 'test_token'
         }
 
-        mock_xui_instance = Mock()
-        mock_xui_instance.update_client_expiry.return_value = True
+        mock_xui_instance = FakePanel(int(datetime.fromisoformat(end_date).timestamp()*1000))
+        mock_xui_instance.client['email'] = 'test@email.com'
         mock_xui.return_value = mock_xui_instance
 
         result = asyncio.run(

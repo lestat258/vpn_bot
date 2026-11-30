@@ -22,7 +22,7 @@ WHERE = {
     "all": "1", "new": "is_new=1", "historical": "is_new=0",
     "paid": "status='paid'", "pending": "status='pending'",
     "canceled": "status='canceled'", "refund": "has_refund=1",
-    "review": "needs_review=1",
+    "review": "is_new=1 AND needs_review=1",
 }
 LABELS = {
     "payment": {"returned":"Возвращён", "paid":"Оплачен", "pending":"Ожидает", "canceled":"Отменён"},

@@ -1,3 +1,4 @@
+from bot_text_defaults import DEFAULT_TEXTS
 """Regression tests for install navigation, isolated from live VPN and Telegram."""
 import logging
 import sqlite3
@@ -32,7 +33,7 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.env=load_functions("handlers/users.py",
             {"device_instruction","install_select_back","render_install_choices","device_key_selected",
              "show_instruction_for_key","back_to_devices","back_to_keys_from_install"},
-            dict(DB_PATH=path,sqlite3=sqlite3,logging=logging,expiry_presentation=expiry_presentation,
+            dict(DEFAULT_TEXTS=DEFAULT_TEXTS, DB_PATH=path,sqlite3=sqlite3,logging=logging,expiry_presentation=expiry_presentation,
                  escape=escape,render_screen=self.screen,vpn_service=self.vpn,get_setting=lambda k:None,
                  get_back_keyboard=lambda x:{"inline_keyboard":[[{"callback_data":x}]]},
                  get_device_keyboard=lambda:"devices",get_tariffs_keyboard=lambda:"tariffs",

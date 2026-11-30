@@ -135,7 +135,15 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
         add("ЮKassa","Не удалось подтвердить данные")
     uid=j.get("receipt_uuid")
     if not uid:
-        add("ФНС","Нет идентификатора чека. Отсутствие чека в ФНС не подтверждено.")
+        if j.get("tax_state") == "skipped" and not receipts and not j.get("receipt_url"):
+            add("ФНС","Формирование чека пропущено по политике операции. Локальных чеков нет.")
+            if provider_ok and j.get("vpn_state") == "done":
+                result["ok"] = True
+                result["summary"] = ("Оплата и возврат подтверждены; налоговая операция пропущена."
+                                     if local_refund == "full_done" else
+                                     "Оплата подтверждена; налоговая операция пропущена.")
+        else:
+            add("ФНС","Нет идентификатора чека. Отсутствие чека в ФНС не подтверждено.")
         return result
     try:
         if (len(receipts)!=1 or receipts[0]["receipt_uuid"]!=uid

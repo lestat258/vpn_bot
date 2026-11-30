@@ -1,3 +1,4 @@
+from bot_text_defaults import DEFAULT_TEXTS
 import tempfile
 import unittest
 from pathlib import Path
@@ -258,7 +259,7 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         render=AsyncMock()
         kb=self.keyboard()
         env=load_functions("handlers/users.py",{"cmd_start"},
-            dict(types=SimpleNamespace(Message=object,InlineKeyboardMarkup=lambda **kw:kw,
+            dict(DEFAULT_TEXTS=DEFAULT_TEXTS, types=SimpleNamespace(Message=object,InlineKeyboardMarkup=lambda **kw:kw,
                                        InlineKeyboardButton=lambda **kw:kw),
                  sqlite3=sqlite3,DB_PATH=path,logging=logging,
                  get_setting=lambda k:None,get_main_keyboard=lambda uid:kb,render_home=render))
@@ -319,7 +320,7 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         render=AsyncMock()
         kb=self.keyboard()
         env=load_functions("handlers/users.py",{"refresh_menu"},
-            dict(types=SimpleNamespace(Message=object),get_main_keyboard=lambda uid:kb,render_home=render))
+            dict(DEFAULT_TEXTS=DEFAULT_TEXTS, types=SimpleNamespace(Message=object),get_main_keyboard=lambda uid:kb,render_home=render))
         user=self.message(command=True,text="/menu")
         await env["refresh_menu"](user)
         render.assert_awaited_once_with(user,"Главное меню VPN4US",keyboard=kb)
@@ -366,7 +367,7 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
             {"current_value":1,"promocode":{"code":"A&B"}}]))
         render=AsyncMock()
         env=load_functions("handlers/users.py",{"cmd_start"},
-            dict(types=SimpleNamespace(Message=object),sqlite3=sqlite3,DB_PATH=path,
+            dict(DEFAULT_TEXTS=DEFAULT_TEXTS, types=SimpleNamespace(Message=object),sqlite3=sqlite3,DB_PATH=path,
                  logging=logging,escape=escape,get_setting=lambda k:None,
                  get_main_keyboard=lambda uid:self.keyboard(),render_home=render))
         user=self.message(command=True,text="/start ref_42")

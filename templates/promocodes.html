@@ -58,7 +58,7 @@
     </div>
     <div class="card-body">
         <div class="table-wrapper">
-            <table class="table">
+            <table class="mobile-records table">
                 <thead>
                     <tr>
                         <th>Код</th>
@@ -72,13 +72,13 @@
                 <tbody>
                     {% for promo in promocodes %}
                     <tr>
-                        <td><code>{{ promo[1] }}</code></td>
-                        <td>
+                        <td data-label="Код"><code>{{ promo[1] }}</code></td>
+                        <td data-label="Скидка">
                             {% if promo[2] > 0 %}{{ promo[2] }}%{% endif %}
                             {% if promo[3] > 0 %}{{ promo[3] }}₽{% endif %}
                             {% if promo[2] == 0 and promo[3] == 0 %}0{% endif %}
                         </td>
-                        <td>
+                        <td data-label="Тип">
                             {% if promo[7] == 'manual' %}
                             <span class="badge badge-secondary">✋ Ручной</span>
                             {% elif promo[7] == 'referrals' %}
@@ -93,15 +93,15 @@
                             <span class="badge badge-secondary">{{ promo[7] }}</span>
                             {% endif %}
                         </td>
-                        <td>{{ promo[6] }}/{{ promo[5] }}</td>
-                        <td>
+                        <td data-label="Использовано">{{ promo[6] }}/{{ promo[5] }}</td>
+                        <td data-label="Статус">
                             {% if promo[8] == 1 %}
                             <span class="badge badge-success">✅ Активен</span>
                             {% else %}
                             <span class="badge badge-danger">❌ Неактивен</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-label="Действия">
                             <div class="btn-group">
                                 <a href="/promocodes/edit/{{ promo[0] }}" class="btn btn-primary btn-sm"><i class="fas fa-pen"></i></a>
                                 <form method="POST" action="/promocodes/delete/{{ promo[0] }}" style="display:inline;">
