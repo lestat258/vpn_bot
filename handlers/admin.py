@@ -2,6 +2,7 @@
 Административные хендлеры бота
 """
 from runtime_config import BACKUP_DIR, DB_PATH
+from admin_user_list import load_users
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN
@@ -67,24 +68,34 @@ extend_temp = {}
 # ============================================================
 
 @router.callback_query(F.data == "admin_users")
+@router.callback_query(F.data.regexp(r"^admin_users:[a-z]+:[0-9]+$"))
 async def admin_users(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
+    parts = callback.data.split(":")
+    selected, page = parts[1:] if len(parts) == 3 else ("all", "1")
+    listing = await asyncio.to_thread(load_users, DB_PATH, selected, page, page_size=12)
+    label = listing["filters"][listing["selected"]]
+    text = (f"👥 <b>Пользователи · {label}</b>\n"
+            f"Найдено: {listing['count']} из {listing['total_users']} · "
+            f"Страница {listing['page']} из {listing['pages']}")
     await render_screen(callback.message,
-        "👥 <b>Выберите пользователя:</b>",
-        reply_markup=get_user_list_keyboard(),
+        text,
+        reply_markup=get_user_list_keyboard(listing),
         parse_mode="HTML"
     )
     await callback.answer()
 
-@router.callback_query(lambda c: c.data.startswith("user_") and not any(c.data.startswith(x) for x in ["user_back_to_", "user_list_", "user_add_", "user_send_", "user_balance_", "user_deposit_", "user_withdraw_", "user_delete_", "user_block_"]))
+@router.callback_query(F.data.regexp(r"^user_[0-9]+(?::[a-z]+:[0-9]+)?$"))
 async def admin_user_card(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
 
-    telegram_id = int(callback.data.replace("user_", ""))
+    identity, *listing = callback.data.removeprefix("user_").split(":")
+    telegram_id = int(identity)
+    return_to = ":".join(["admin_users", *listing])
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -114,7 +125,7 @@ async def admin_user_card(callback: types.CallbackQuery):
 
     await render_screen(callback.message,
         text,
-        reply_markup=get_user_action_keyboard(telegram_id),
+        reply_markup=get_user_action_keyboard(telegram_id, return_to=return_to),
         parse_mode="HTML"
     )
     await callback.answer()

@@ -7,6 +7,8 @@
 <form method="post" action="/payments/{{ p.id }}/check" class="payment-check-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="filter" value="{{ selected }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <input type="hidden" name="q" value="{{ q }}">
     <input type="hidden" name="page" value="{{ page }}">
     <button class="btn btn-secondary btn-sm" type="submit">Сверить</button>
 </form>
@@ -17,6 +19,8 @@
 <form method="post" action="/payments/{{ p.id }}/resend" class="payment-check-form" onsubmit="return confirm('Повторно отправить существующий чек покупателю в Telegram?');">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="filter" value="{{ selected }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <input type="hidden" name="q" value="{{ q }}">
     <input type="hidden" name="page" value="{{ page }}">
     <input type="hidden" name="confirm" value="yes">
     <button class="btn btn-secondary btn-sm" type="submit">Отправить чек повторно</button>
@@ -29,6 +33,7 @@
 .payment-check-form { margin-top:8px; }
 .payment-filter { display:flex; gap:8px; align-items:center; max-width:100%; flex-wrap:wrap; }
 .payment-filter select { width:auto; max-width:100%; }
+.payment-filter input { width:auto; max-width:100%; }
 .payment-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; margin-bottom:16px; }
 .payment-result { padding:16px; margin-bottom:16px; overflow-wrap:anywhere; }
 .payment-result dl { display:grid; grid-template-columns:minmax(100px,1fr) 2fr; gap:8px; }
@@ -103,12 +108,22 @@
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
         <form method="get" action="/payments" class="payment-filter">
             <label for="filter">Фильтр</label>
-            <select id="filter" class="form-control" name="filter" onchange="this.form.submit()">
+            <select id="filter" class="form-control" name="filter">
                 {% for key,label in filters.items() %}
                 <option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
-            <noscript><button class="btn btn-secondary btn-sm" type="submit">Показать</button></noscript>
+            <label for="payment-month">Месяц заказа</label>
+            <select id="payment-month" name="month" class="form-control">
+                <option value="">Все месяцы</option>
+                {% for value in months %}
+                <option value="{{ value }}"{% if month == value %} selected{% endif %}>{{ value[5:] }}.{{ value[:4] }}</option>
+                {% endfor %}
+            </select>
+            <label for="payment-search">Заказ или покупатель</label>
+            <input id="payment-search" name="q" value="{{ q }}" maxlength="100" class="form-control">
+            <button class="btn btn-primary btn-sm" type="submit">Применить</button>
+            <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
         </form>
     </div>
     <div class="card-body" style="padding:0">
@@ -155,8 +170,8 @@
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px">
             <span>Найдено: {{ count }} · Страница {{ page }} из {{ pages }}</span>
-            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/payments?filter={{ selected }}&page={{ page-1 }}">Назад</a>{% endif %}
-            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/payments?filter={{ selected }}&page={{ page+1 }}">Далее</a>{% endif %}
+            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/payments?{{ previous_query }}">Назад</a>{% endif %}
+            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/payments?{{ next_query }}">Далее</a>{% endif %}
         </div>
     </div>
 </div>

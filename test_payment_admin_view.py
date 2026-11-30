@@ -56,6 +56,17 @@ class JournalTests(unittest.TestCase):
             db.execute("UPDATE payments SET payment_id='other-free' WHERE id=12")
         self.assertEqual(load_journal(self.path, "trial")["count"], 0)
 
+    def test_filter_month_and_search_preserve_historical_dates(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET first_name='Александр' WHERE telegram_id=1")
+            db.execute("UPDATE payments SET created_at='2026-11-30 22:00:00' WHERE id IN (1,9)")
+        returned = load_journal(self.path, "returned", month="2026-12", query="АЛЕКСАНДР")
+        self.assertEqual([p["id"] for p in returned["payments"]], [9])
+        self.assertIn("month=2026-12", returned["next_query"])
+        self.assertEqual(load_journal(self.path, "returned", month="2026-11")["count"], 0)
+        self.assertEqual(load_journal(self.path, "historical", month="2026-11", query="#1")["count"], 1)
+        self.assertEqual(load_journal(self.path, month="2026-13")["month"], "")
+
     def test_pagination(self):
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO payments(id,payment_id,telegram_id,tariff_id,amount_rub,status,created_at) VALUES (?, ?,1,1,1,'pending','2026-11-26 12:40:00')",[(i,str(i)) for i in range(20,125)])

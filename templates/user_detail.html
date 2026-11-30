@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
     <h2>👤 Карточка пользователя</h2>
-    <a href="/users" class="btn btn-secondary">🔙 Назад</a>
+    <a href="/users?{{ list_query }}" class="btn btn-secondary">🔙 Назад</a>
 </div>
 
 {% if request.query_params.get('success') %}

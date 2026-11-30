@@ -2,6 +2,9 @@
 
 {% block content %}
 <style>
+.users-filter{display:flex;gap:12px;flex-wrap:wrap;align-items:end;padding:14px}
+.users-filter label{display:grid;gap:4px}
+.users-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px}
 @media(max-width:768px){
 .users-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .users-stats .stat-card{padding:12px 6px;min-width:0}
@@ -33,7 +36,7 @@
     </div>
     <div class="stat-card">
         <div class="number">{{ inactive_users }}</div>
-        <div class="label">Без подписки</div>
+        <div class="label">Без активной подписки</div>
     </div>
     <div class="stat-card">
         <div class="number">{{ blocked_users }}</div>
@@ -45,8 +48,30 @@
 <div class="card">
     <div class="card-header">
         <span><i class="fas fa-list"></i> Список пользователей</span>
-        <span style="color: var(--text-muted); font-size: 12px;">{{ total_users }} записей</span>
+        <span style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count }} из {{ total_users }}</span>
     </div>
+    <form method="get" action="/users" class="users-filter">
+        <label>Статус
+            <select name="status" class="form-control">
+                {% for key, label in filters.items() %}
+                <option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Месяц регистрации
+            <select name="month" class="form-control">
+                <option value="">Все месяцы</option>
+                {% for value in months %}
+                <option value="{{ value }}"{% if month == value %} selected{% endif %}>{{ value[5:] }}.{{ value[:4] }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Имя, username или Telegram ID
+            <input name="q" value="{{ q }}" maxlength="100" class="form-control">
+        </label>
+        <button type="submit" class="btn btn-primary">Применить</button>
+        <a href="/users" class="btn btn-secondary">Сбросить</a>
+    </form>
     <div class="card-body" style="padding: 0;">
         <div class="table-wrapper">
             <table class="table users-table">
@@ -55,6 +80,7 @@
                         <th>ID</th>
                         <th>Имя</th>
                         <th>Username</th>
+                        <th>Регистрация</th>
                         <th>Подписка</th>
                         <th>Статус</th>
                         <th>Действия</th>
@@ -66,6 +92,7 @@
                         <td data-label="ID"><code style="background: var(--bg-hover); padding: 2px 6px; border-radius: 4px;">{{ user[1] }}</code></td>
                         <td data-label="Имя">{{ user[3] or 'Не указано' }}</td>
                         <td data-label="Username">{% if user[2] %}@{{ user[2] }}{% else %}<span style="color: var(--text-muted);">—</span>{% endif %}</td>
+                        <td data-label="Регистрация">{{ user[7][:10] if user[7] else "—" }}</td>
                         <td data-label="Подписка">
                             {% if user[4] %}
                             <span class="badge badge-success">✅ Активна</span>
@@ -82,8 +109,8 @@
                         </td>
                         <td data-label="Действия">
                             <div class="btn-group">
-                                <a href="/users/{{ user[1] }}" class="btn btn-primary btn-sm"><i class="fas fa-eye"></i></a>
-                                <form method="POST" action="/users/toggle-block/{{ user[1] }}" style="display:inline;">
+                                <a href="/users/{{ user[1] }}?{{ list_query }}" class="btn btn-primary btn-sm"><i class="fas fa-eye"></i></a>
+                                <form method="POST" action="/users/toggle-block/{{ user[1] }}?{{ list_query }}" style="display:inline;">
                                     <button type="submit" class="btn btn-sm {% if user[6] %}btn-success{% else %}btn-danger{% endif %}" onclick="return confirm('Изменить статус блокировки?')">
                                         {% if user[6] %}<i class="fas fa-unlock"></i>{% else %}<i class="fas fa-lock"></i>{% endif %}
                                     </button>
@@ -93,7 +120,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
+                        <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
                             <i class="fas fa-users" style="font-size: 32px; display: block; margin-bottom: 8px;"></i>
                             Пользователи не найдены
                         </td>
@@ -102,6 +129,11 @@
                 </tbody>
             </table>
         </div>
+        <nav class="users-pages" aria-label="Страницы пользователей">
+            <span>Страница {{ page }} из {{ pages }}</span>
+            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/users?{{ previous_query }}">Назад</a>{% endif %}
+            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/users?{{ next_query }}">Далее</a>{% endif %}
+        </nav>
     </div>
 </div>
 {% endblock %}

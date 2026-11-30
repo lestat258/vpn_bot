@@ -4,13 +4,16 @@ from datetime import datetime, timezone, timedelta
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlencode
+
+from admin_list_filters import fold, normalize_month, normalize_page, normalize_search
 from payment_origin import native_sql
 
 PAGE_SIZE = 50
 FILTERS = {
-    "all": "Все", "new": "Новые", "paid": "Оплаченные",
+    "all": "Все", "new": "Новые", "paid": "Оплаченные до возвратов",
     "pending": "Ожидают", "canceled": "Отменённые",
-    "refund": "Возвраты", "review": "Требуют сверки",
+    "returned": "Возвращённые полностью", "refund": "Все возвраты", "review": "Требуют сверки",
     "historical": "Исторические", "trial": "Пробные доступы",
 }
 NEW = "__NATIVE_PAYMENT_PREDICATE__"
@@ -21,7 +24,8 @@ REFUND = "(j.refund_state IS NOT NULL AND j.refund_state <> 'none')"
 WHERE = {
     "all": "1", "new": "is_new=1", "historical": "is_new=0 AND is_trial=0",
     "trial": "is_trial=1",
-    "paid": "status='paid' AND amount_rub>0", "pending": "status='pending'",
+    "paid": "status='paid' AND amount_rub>0",
+    "returned": "refund_state='full_done'", "pending": "status='pending'",
     "canceled": "status='canceled'", "refund": "has_refund=1",
     "review": "is_new=1 AND needs_review=1",
 }
@@ -70,14 +74,11 @@ def display_date(value, is_new):
         return str(value) + " (из базы)"
 
 
-def load_journal(path, selected="all", page=1):
-    selected = selected if selected in FILTERS else "all"
-    try:
-        page = max(1, int(page))
-    except (TypeError,ValueError):
-        page = 1
+def load_journal(path, selected="all", page=1, *, month="", query=""):
+    selected = selected if isinstance(selected, str) and selected in FILTERS else "all"
+    page, month, query = normalize_page(page), normalize_month(month), normalize_search(query)
     cte = """WITH journal AS (
-        SELECT p.id,p.amount_rub,p.status,p.created_at,
+        SELECT p.id,p.amount_rub,p.status,p.created_at,p.payment_id,p.telegram_id,
           p.tariff_id,u.first_name AS customer,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
@@ -92,11 +93,27 @@ def load_journal(path, selected="all", page=1):
           LEFT JOIN tariffs t ON t.id=p.tariff_id
           LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
           __ACCESS_JOIN__
+    ), dated AS (
+        SELECT *, CASE WHEN is_new=1 OR is_trial=1
+            THEN strftime('%Y-%m', created_at, '+3 hours')
+            ELSE strftime('%Y-%m', created_at) END AS month
+        FROM journal
     ) """
-    args = ()
-    predicate = WHERE[selected]
+    predicates, args = [WHERE[selected]], []
+    if month:
+        predicates.append("month=?")
+        args.append(month)
+    if query:
+        needle = query.removeprefix("#").removeprefix("@").casefold()
+        if needle:
+            predicates.append("""(CAST(id AS TEXT)=? OR CAST(telegram_id AS TEXT)=?
+                OR instr(fold(customer),?)>0
+                OR fold(payment_id)=?)""")
+            args.extend((needle,)*4)
+    predicate = " AND ".join(predicates)
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.row_factory=sqlite3.Row
+        db.create_function("fold", 1, fold)
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         from refund_access import installed
@@ -114,12 +131,16 @@ def load_journal(path, selected="all", page=1):
               COUNT(CASE WHEN status='canceled' THEN 1 END) AS canceled,
               COUNT(CASE WHEN is_new=1 AND needs_review=1 THEN 1 END) AS review
             FROM journal
-        """,args).fetchone())
-        count=db.execute(cte+"SELECT COUNT(*) FROM journal WHERE "+predicate,args).fetchone()[0]
+        """).fetchone())
+        months = [row[0] for row in db.execute(cte +
+            "SELECT DISTINCT month FROM dated WHERE month IS NOT NULL ORDER BY month DESC")]
+        if month and month not in months:
+            months = sorted([*months, month], reverse=True)
+        count=db.execute(cte+"SELECT COUNT(*) FROM dated WHERE "+predicate,args).fetchone()[0]
         pages=max(1,(count+PAGE_SIZE-1)//PAGE_SIZE)
         page=min(page,pages)
-        rows=db.execute(cte+"SELECT * FROM journal WHERE "+predicate+
-                        " ORDER BY id DESC LIMIT ? OFFSET ?",args+(PAGE_SIZE,(page-1)*PAGE_SIZE)).fetchall()
+        rows=db.execute(cte+"SELECT * FROM dated WHERE "+predicate+
+                        " ORDER BY id DESC LIMIT ? OFFSET ?",(*args,PAGE_SIZE,(page-1)*PAGE_SIZE)).fetchall()
         items=[]
         for raw in rows:
             row=dict(raw)
@@ -145,5 +166,8 @@ def load_journal(path, selected="all", page=1):
                     row[field+"_display"] = {"label":"Не применяется","style":"secondary"}
             row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
+    navigation = {"filter": selected, "month": month, "q": query}
     return {"payments":items,"stats":stats,"filters":FILTERS,"selected":selected,
-            "page":page,"pages":pages,"count":count}
+            "page":page,"pages":pages,"count":count,"month":month,"months":months,"q":query,
+            "previous_query":urlencode({**navigation,"page":max(1,page-1)}),
+            "next_query":urlencode({**navigation,"page":min(pages,page+1)})}

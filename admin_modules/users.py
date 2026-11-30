@@ -3,7 +3,9 @@ from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+import asyncio
 import sqlite3
+from admin_user_list import load_users, user_list_query
 from datetime import datetime
 
 from .auth import check_auth, log_admin_action
@@ -16,43 +18,17 @@ async def users_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT u.id, u.telegram_id, u.username, u.first_name,
-               CASE WHEN s.id IS NOT NULL AND (s.end_date = '' OR datetime(s.end_date) > datetime('now')) THEN 1 ELSE 0 END as has_active,
-               s.end_date, u.is_blocked
-        FROM users u
-        LEFT JOIN subscriptions s ON u.telegram_id = s.telegram_id AND s.is_active = 1
-        GROUP BY u.telegram_id
-        ORDER BY u.created_at DESC LIMIT 100
-    ''')
-    users = c.fetchall()
+    params = request.query_params
+    context = await asyncio.to_thread(
+        load_users, DB_PATH, params.get("status", "all"), params.get("page", "1"),
+        month=params.get("month", ""), query=params.get("q", ""),
+    )
+    current = dict(status=context["selected"], month=context["month"], query=context["q"])
+    context["list_query"] = user_list_query(**current, page=context["page"])
+    context["previous_query"] = user_list_query(**current, page=context["page"]-1)
+    context["next_query"] = user_list_query(**current, page=context["page"]+1)
+    return templates.TemplateResponse("users.html", {"request": request, **context})
 
-    c.execute('SELECT COUNT(*) FROM users')
-    total_users = c.fetchone()[0]
-
-    c.execute('''SELECT COUNT(DISTINCT u.telegram_id) FROM users u
-                 JOIN subscriptions s ON u.telegram_id = s.telegram_id
-                 WHERE s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))''')
-    active_users = c.fetchone()[0]
-
-    c.execute('''SELECT COUNT(*) FROM users
-                 WHERE telegram_id NOT IN (SELECT DISTINCT telegram_id FROM subscriptions WHERE is_active = 1)''')
-    inactive_users = c.fetchone()[0]
-
-    c.execute('SELECT COUNT(*) FROM users WHERE is_blocked = 1')
-    blocked_users = c.fetchone()[0]
-    conn.close()
-
-    return templates.TemplateResponse("users.html", {
-        "request": request,
-        "users": users,
-        "total_users": total_users,
-        "active_users": active_users,
-        "inactive_users": inactive_users,
-        "blocked_users": blocked_users
-    })
 
 @users_router.post("/users/toggle-block/{telegram_id}")
 async def toggle_block_user(request: Request, telegram_id: int):
@@ -66,7 +42,9 @@ async def toggle_block_user(request: Request, telegram_id: int):
     conn.close()
 
     log_admin_action(None, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
-    return RedirectResponse("/users", status_code=302)
+    params = request.query_params
+    back = user_list_query(params.get("status"), params.get("month"), params.get("q"), params.get("page"))
+    return RedirectResponse("/users?" + back, status_code=303)
 
 @users_router.get("/users/{telegram_id}")
 async def user_detail(request: Request, telegram_id: int):
@@ -105,6 +83,8 @@ async def user_detail(request: Request, telegram_id: int):
         "request": request,
         "user": user,
         "subscriptions": subscriptions,
+        "list_query": user_list_query(request.query_params.get("status"), request.query_params.get("month"),
+                                      request.query_params.get("q"), request.query_params.get("page")),
         "payments": payments,
         "tariffs": tariffs,
         "now": datetime.now().isoformat()

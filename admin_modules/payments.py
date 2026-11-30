@@ -31,8 +31,8 @@ def csrf_token(request):
     return hmac.new(_csrf_key, session.encode(), hashlib.sha256).hexdigest()
 
 
-async def render_journal(request, selected="all", page="1", result=None):
-    context = await asyncio.to_thread(load_journal, DB, selected, page)
+async def render_journal(request, selected="all", page="1", result=None, *, month="", query=""):
+    context = await asyncio.to_thread(load_journal, DB, selected, page, month=month, query=query)
     try:
         payment_mode = mode()
     except ValueError:
@@ -51,7 +51,9 @@ async def payments_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     return await render_journal(request, request.query_params.get("filter","all"),
-                                request.query_params.get("page","1"))
+                                request.query_params.get("page","1"),
+                                month=request.query_params.get("month",""),
+                                query=request.query_params.get("q",""))
 
 
 @payments_router.get("/payments/{order_id}/check", include_in_schema=False)
@@ -75,7 +77,8 @@ async def check_payment(request: Request, order_id: int):
         raise HTTPException(status_code=429, detail="Another check is running")
     async with _check_lock:
         result = await check_order(DB,order_id)
-    return await render_journal(request, form.get("filter","all"), form.get("page","1"), result)
+    return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
+                                month=form.get("month",""), query=form.get("q",""))
 
 
 @payments_router.post("/payments/{order_id}/resend", response_class=HTMLResponse)
@@ -97,4 +100,5 @@ async def resend_payment(request: Request, order_id: int):
             result = await resend_order(DB, order_id)
         finally:
             _resend_until = time.monotonic() + 60
-    return await render_journal(request, form.get("filter","all"), form.get("page","1"), result)
+    return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
+                                month=form.get("month",""), query=form.get("q",""))

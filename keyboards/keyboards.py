@@ -105,33 +105,44 @@ def get_keys_keyboard(telegram_id):
     buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_profile")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_user_list_keyboard():
-    """Клавиатура списка пользователей для админа"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT telegram_id, first_name FROM users ORDER BY created_at DESC LIMIT 20')
-    users = c.fetchall()
-    conn.close()
+def get_user_list_keyboard(listing=None):
+    from admin_user_list import load_users
 
-    buttons = []
-    for user in users:
-        telegram_id, first_name = user
-        display_name = first_name or str(telegram_id)
+    if listing is None:
+        listing = load_users(DB_PATH, page_size=12)
+    status, page, pages = listing["selected"], listing["page"], listing["pages"]
+    labels = (("all", "Все"), ("active", "С подпиской"), ("inactive", "Без активной"),
+              ("expired", "Истекли"), ("blocked", "Заблокированы"))
+    filters = [InlineKeyboardButton(
+        text=("✓ " if slug == status else "") + label,
+        callback_data=f"admin_users:{slug}:1",
+    ) for slug, label in labels]
+    buttons = [filters[:2], filters[2:]]
+    for _, telegram_id, _, first_name, *_ in listing["users"]:
+        display_name = (first_name or str(telegram_id))[:44]
         buttons.append([InlineKeyboardButton(
             text=f"👤 {display_name} ({telegram_id})",
-            callback_data=f"user_{telegram_id}"
+            callback_data=f"user_{telegram_id}:{status}:{page}",
         )])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")])
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_users:{status}:{page-1}"))
+    if page < pages:
+        nav.append(InlineKeyboardButton(text="Далее ➡️", callback_data=f"admin_users:{status}:{page+1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton(text="🔙 В админ-меню", callback_data="admin_back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_user_action_keyboard(telegram_id):
+
+def get_user_action_keyboard(telegram_id, *, return_to="admin_users"):
     """Клавиатура карточки пользователя"""
     buttons = [
         [InlineKeyboardButton(text="🔑 Ключи", callback_data=f"user_list_keys_{telegram_id}")],
         [InlineKeyboardButton(text="💬 Написать", callback_data=f"user_send_message_{telegram_id}")],
         [InlineKeyboardButton(text="💰 Баланс", callback_data=f"user_balance_{telegram_id}")],
         [InlineKeyboardButton(text="🚫 Заблокировать", callback_data=f"user_block_{telegram_id}")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_users")]
+        [InlineKeyboardButton(text="🔙 Назад", callback_data=return_to)]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
