@@ -143,7 +143,10 @@ async def process_payment_success(payment_id, data):
         if refunded is not None and money(refunded.value) > 0:
             if refunded.currency != "RUB":
                 raise ValueError("Invalid refund currency")
-            await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(refunded.value))
+            metadata = data['object'].get('metadata', {})
+            await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(refunded.value),
+                                    purchase_verified=metadata.get('action') == 'new_key'
+                                    and not metadata.get('subscription_id'))
             return True
     await asyncio.to_thread(queue_verified, DB_PATH, payment_id)
     return await process_verified_payment(payment_id, data)
@@ -264,16 +267,27 @@ async def fetch_verified_refund(refund_id):
     return await asyncio.to_thread(provider.find_refund, refund_id)
 
 
-async def verify_full_refund(payment_id):
+async def verify_full_refund(payment_id, *, for_access=False):
     from refund_fulfillment import money
     verified, error = await verify_provider_payment(payment_id)
-    if error is not None or verified['object'].get('test') is not False:
+    if error is not None:
+        return False
+    obj = verified['object']
+    if for_access:
+        metadata = obj.get('metadata') or {}
+        if metadata.get('action') != 'new_key' or metadata.get('subscription_id'):
+            return False
+    elif obj.get('test') is not False:
         return False
     rows = await async_get_db_query("SELECT amount_rub FROM payments WHERE payment_id=?", (payment_id,))
     refunded = verified["object"].get("refunded_amount")
     return bool(rows and refunded is not None
                 and refunded.currency == "RUB"
                 and money(refunded.value) == money(rows[0]["amount_rub"]))
+
+
+async def verify_access_refund(payment_id):
+    return await verify_full_refund(payment_id, for_access=True)
 
 
 async def handle_payment_change(event, obj):
@@ -324,7 +338,10 @@ async def handle_payment_change(event, obj):
         else:
             from promo_reservations import settle_verified_success
             await asyncio.to_thread(settle_verified_success, DB_PATH, payment_id, verified["object"])
-            state = await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(aggregate.value))
+            metadata = verified['object']['metadata']
+            state = await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(aggregate.value),
+                                            purchase_verified=metadata.get('action') == 'new_key'
+                                            and not metadata.get('subscription_id'))
     if state.endswith("review"):
         logger.warning("Payment change requires manual reconciliation")
     return web.Response(status=200, text="OK")
@@ -345,6 +362,7 @@ async def tax_worker_context(app):
     from contextlib import suppress
     from tax_fulfillment import drain_queue, interrupted_count
     from refund_fulfillment import drain_refunds
+    from refund_access import drain as drain_access_refunds
     from payment_admin_alerts import alert_worker
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
@@ -363,7 +381,16 @@ async def tax_worker_context(app):
                 logger.error("Fiscal queue unavailable: %s", type(exc).__name__)
             await asyncio.sleep(15)
 
+    async def access_worker():
+        while True:
+            try:
+                await drain_access_refunds(DB_PATH, verify_access_refund)
+            except Exception as exc:
+                logger.error("Refund access queue unavailable: %s", type(exc).__name__)
+            await asyncio.sleep(15)
+
     task = asyncio.create_task(worker())
+    access = asyncio.create_task(access_worker())
     alerts = asyncio.create_task(alert_worker(DB_PATH))
     monitoring = asyncio.create_task(monitor_worker(DB_PATH))
     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
@@ -374,13 +401,14 @@ async def tax_worker_context(app):
         yield
     finally:
         task.cancel()
+        access.cancel()
         alerts.cancel()
         monitoring.cancel()
         monitor_delivery.cancel()
         renewal.cancel()
         referral_delivery.cancel()
         referral_application.cancel()
-        for pending in (task, alerts, monitoring, monitor_delivery, renewal, referral_delivery, referral_application):
+        for pending in (task, access, alerts, monitoring, monitor_delivery, renewal, referral_delivery, referral_application):
             with suppress(asyncio.CancelledError):
                 await pending
 

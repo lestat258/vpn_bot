@@ -78,7 +78,8 @@ class PaymentLedger:
             ''', (payment_id,))
             return 'claimed'
 
-    def complete(self, payment_id, subscription_id, *, duration_days=None, action=None):
+    def complete(self, payment_id, subscription_id, *, duration_days=None, action=None,
+                 refundable_purchase=False):
         """Commit successful VPN effect. Raises if payment is not claimed."""
         if not isinstance(subscription_id, int) or subscription_id <= 0:
             raise ValueError('Missing positive subscription_id')
@@ -100,6 +101,9 @@ class PaymentLedger:
                 "UPDATE payments SET status='paid' WHERE payment_id=?",
                 (payment_id,)
             )
+            if refundable_purchase:
+                from refund_access import remember_purchase
+                remember_purchase(db, payment_id, subscription_id)
             from referral_accrual import record_completed_purchase, record_safely
             record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
 

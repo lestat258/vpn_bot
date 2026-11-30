@@ -61,7 +61,7 @@ def record_canceled(path, payment_id, *, metadata=None, amount=None):
         return "done"
 
 
-def record_refund(path, payment_id, aggregate):
+def record_refund(path, payment_id, aggregate, *, purchase_verified=False):
     """Caller verified succeeded payment and provider's cumulative refunded amount."""
     aggregate = money(aggregate)
     with transaction(path) as db:
@@ -82,6 +82,10 @@ def record_refund(path, payment_id, aggregate):
             return "needs_review"
         if j['tax_state'] == 'queued':
             db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?", (payment_id,))
+        if (purchase_verified and aggregate == amount and state == 'none'
+                and p['status'] == 'paid' and j['vpn_state'] == 'done'):
+            from refund_access import queue
+            queue(db, payment_id)
         # A deliberately skipped fiscal operation has no receipt to cancel.
         # Balance deposits have separate reversal obligations; do not close them here.
         if (aggregate == amount and p["tariff_id"] > 0 and p["status"] == "paid"
@@ -114,7 +118,6 @@ def record_refund(path, payment_id, aggregate):
             UPDATE payment_processing SET refund_state=?,updated_at=CURRENT_TIMESTAMP
             WHERE payment_id=?
         """, (state, payment_id))
-        # Preserve paid status and subscription history. No automatic VPN revocation.
         return state
 
 

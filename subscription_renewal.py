@@ -60,6 +60,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Bonus renewal identity mismatch")
     now_ms=clock or (lambda: time.time_ns()//1000000)
     with renewal_lock(path,subscription_id), closing(sqlite3.connect(path,timeout=15)) as db:
+        from refund_access import blocks_renewal
+        if blocks_renewal(db,subscription_id):
+            raise ValueError("Subscription is blocked for renewal by a refund")
         if pending(db,subscription_id):
             raise ValueError("Automatic renewal awaits reconciliation")
         if auto is not None and (auto.subscription_id,auto.days,auto.tariff_id)!=(subscription_id,paid_days,tariff_id):
@@ -168,7 +171,9 @@ def renewable_subscriptions(path, owner, subscription_id=None):
     sql+=" ORDER BY s.end_date DESC,s.id DESC"
     with closing(sqlite3.connect(path)) as db:
         from auto_renewal import pending
-        return [row for row in db.execute(sql,params).fetchall() if not pending(db,row[0])]
+        from refund_access import blocks_renewal
+        return [row for row in db.execute(sql,params).fetchall()
+                if not pending(db,row[0]) and not blocks_renewal(db,row[0])]
 
 
 def renewal_tariff(path, tariff_id):

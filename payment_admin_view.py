@@ -81,15 +81,17 @@ def load_journal(path, selected="all", page=1):
           p.tariff_id,u.first_name AS customer,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
+          __ACCESS_STATE__ AS access_state,
           CASE WHEN """ + NEW + """ THEN 1 ELSE 0 END AS is_new,
           CASE WHEN p.amount_rub=0 AND p.status='paid' AND p.tariff_id>0
                     AND p.payment_id=('trial:' || p.telegram_id)
                THEN 1 ELSE 0 END AS is_trial,
-          CASE WHEN """ + REVIEW + """ THEN 1 ELSE 0 END AS needs_review,
+          CASE WHEN """ + REVIEW + """ OR __ACCESS_REVIEW__ THEN 1 ELSE 0 END AS needs_review,
           CASE WHEN """ + REFUND + """ THEN 1 ELSE 0 END AS has_refund
         FROM payments p LEFT JOIN users u ON u.telegram_id=p.telegram_id
           LEFT JOIN tariffs t ON t.id=p.tariff_id
           LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
+          __ACCESS_JOIN__
     ) """
     args = ()
     predicate = WHERE[selected]
@@ -97,7 +99,13 @@ def load_journal(path, selected="all", page=1):
         db.row_factory=sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
+        from refund_access import installed
+        has_access = installed(db)
         cte=cte.replace(NEW,native_sql(db))
+        cte=cte.replace("__ACCESS_JOIN__", "LEFT JOIN refunded_subscription_access a ON a.payment_id=p.payment_id"
+                        if has_access else "")
+        cte=cte.replace("__ACCESS_STATE__", "a.state" if has_access else "NULL")
+        cte=cte.replace("__ACCESS_REVIEW__", "a.state IN ('review','unconfirmed')" if has_access else "0")
         stats = dict(db.execute(cte+"""
             SELECT COUNT(*) AS total,
               COALESCE(SUM(CASE WHEN status='paid' AND amount_rub>0 THEN amount_rub ELSE 0 END),0) AS gross,
@@ -119,6 +127,13 @@ def load_journal(path, selected="all", page=1):
             for group,key in (("payment","status"),("provider","payment_state"),("vpn","vpn_state"),
                               ("tax","tax_state"),("refund","refund_state")):
                 row[group+"_display"]=status_display(group,row[key])
+            row["access_display"] = {
+                "queued": {"label": "Ожидает отключения", "style": "warning"},
+                "applying": {"label": "Доступ отключается", "style": "warning"},
+                "done": {"label": "Доступ отключён", "style": "success"},
+                "review": {"label": "Доступ требует сверки", "style": "warning"},
+                "unconfirmed": {"label": "Отключение требует сверки", "style": "danger"},
+            }.get(row["access_state"])
             if row["tariff_id"] == 0 and row["vpn_state"] == "done":
                 row["vpn_display"] = {"label":"Зачислено","style":"success"}
             if row["refund_state"] == "full_done":

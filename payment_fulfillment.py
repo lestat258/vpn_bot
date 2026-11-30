@@ -204,7 +204,9 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         # Commit completion BEFORE any Telegram notification. A notification
         # failure must never result in a second VPN subscription/renewal.
         await asyncio.to_thread(ledger.complete, payment_id, sub_id,
-                                duration_days=duration, action='renew' if renewed else 'new_key')
+                                duration_days=duration, action='renew' if renewed else 'new_key',
+                                refundable_purchase=(metadata.get('action') == 'new_key'
+                                                     and not metadata.get('subscription_id')))
 
     except Exception as exc:
         LOG.error('VPN outcome requires reconciliation: %s', type(exc).__name__)

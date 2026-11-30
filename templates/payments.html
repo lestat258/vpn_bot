@@ -127,7 +127,7 @@
                     <td>{{ state(p.payment_display) }}<br>{{ state(p.provider_display) }}</td>
                     <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Подписка #{{ p.subscription_id }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
-                    <td>{{ state(p.refund_display) }}</td>
+                    <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
                     <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}</td>
                 </tr>
                 {% else %}
@@ -146,7 +146,7 @@
                     <div><dt>ЮKassa</dt><dd>{{ state(p.provider_display) }}</dd></div>
                     <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Подписка #{{ p.subscription_id }}{% endif %}</dd></div>
                     <div><dt>Чек ФНС</dt><dd>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</dd></div>
-                    <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}</dd></div>
+                    <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
                 </dl>
                 <small>{{ p.display_date }}</small>
                 {{ check_form(p) }}{{ resend_form(p) }}

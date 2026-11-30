@@ -285,3 +285,133 @@ class PaymentOriginUpgradeTests(unittest.TestCase):
             db.execute("INSERT INTO payment_processing VALUES('open',0,'done','queued','none')")
         with self.assertRaises(RuntimeError):
             self.upgrade()
+
+
+class RefundAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from unittest.mock import patch
+
+        await test_tax_fulfillment.TaxTests.asyncSetUp(self)
+        self.flags = patch.dict("os.environ", {"VPN4US_REFUND_DISABLE_ACCESS": "1"})
+        self.flags.start()
+        self.addCleanup(self.flags.stop)
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                ALTER TABLE payments ADD COLUMN origin TEXT DEFAULT 'native';
+                UPDATE payments SET origin='historical' WHERE payment_id='old';
+                CREATE TABLE subscriptions(id, telegram_id, end_date, server_id,
+                    xui_email, xui_client_uid, xui_subid, managed_by_vpn4us, is_active, auto_renew);
+                INSERT INTO subscriptions VALUES
+                    (1,100,'2030-01-01T00:00:00+00:00',7,'purchased','uuid1','sub1',1,1,1),
+                    (2,100,'2030-01-01T00:00:00+00:00',7,'other','uuid2','sub2',1,1,0);
+                CREATE TABLE servers(id, url, api_token, is_active);
+                INSERT INTO servers VALUES(7,'https://panel.invalid','token',1);
+                CREATE TABLE vpn4us_issue_journal(subscription_id,state,telegram_id,tariff_id,
+                    server_id,email,client_uuid,subid);
+                INSERT INTO vpn4us_issue_journal VALUES(1,'verified',100,5,7,'purchased','uuid1','sub1');
+                CREATE TABLE subscription_inbound_memberships(subscription_id,server_id,inbound_id);
+                INSERT INTO subscription_inbound_memberships VALUES(1,7,11),(1,7,12),(2,7,11);
+            """)
+        self.posts = []
+        self.active = True
+        self.apply = True
+
+    async def cleanup(self):
+        self.tmp.cleanup()
+
+    def paid(self, *, purchase=True):
+        from payment_ledger import PaymentLedger
+
+        ledger = PaymentLedger(self.path)
+        self.assertEqual(ledger.claim("new"), "claimed")
+        ledger.complete("new", 1, refundable_purchase=purchase)
+
+    def panel(self, **kwargs):
+        return self
+
+    def _request(self, method, endpoint, body=None, *, retries=None):
+        if method == "GET":
+            self.assertEqual(endpoint, "/panel/api/clients/get/purchased")
+            return {"success": True, "obj": {"inboundIds": [11, 12], "client": {
+                "email": "purchased", "id": "uuid1", "subId": "sub1", "enable": self.active,
+                "expiryTime": 1893456000000, "totalGB": 0,
+            }}}
+        self.assertEqual((endpoint, retries), ("/panel/api/clients/bulkDisable", 1))
+        self.posts.append(body)
+        if self.apply:
+            self.active = False
+        raise TimeoutError("ambiguous response")
+
+    async def verified(self, payment_id):
+        return payment_id == "new"
+
+    async def drain(self):
+        from refund_access import drain
+
+        await drain(self.path, self.verified, api_factory=self.panel)
+
+    def access_state(self):
+        from refund_access import installed
+
+        with sqlite3.connect(self.path) as db:
+            if not installed(db):
+                return None
+            return db.execute("SELECT state FROM refunded_subscription_access").fetchone()[0]
+
+    async def test_complete_refund_disables_only_original_subscription(self):
+        from refund_access import blocks_renewal
+        from payment_admin_view import load_journal
+
+        self.paid()
+        record_refund(self.path, "new", 1, purchase_verified=True)
+        with sqlite3.connect(self.path) as db:
+            self.assertTrue(blocks_renewal(db, 1))
+        await asyncio.gather(self.drain(), self.drain())
+        record_refund(self.path, "new", 1, purchase_verified=True)
+        await self.drain()
+        self.assertEqual(self.posts, [{"emails": ["purchased"]}])
+        self.assertEqual(self.access_state(), "done")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id,is_active,auto_renew FROM subscriptions ORDER BY id").fetchall(),
+                             [(1, 0, 0), (2, 1, 0)])
+            self.assertEqual(db.execute("SELECT refund_state FROM payment_processing WHERE payment_id='new'").fetchone(),
+                             ("full_review",))
+            db.executescript("""
+                CREATE TABLE users(telegram_id,first_name);
+                CREATE TABLE tariffs(id,name);
+            """)
+        self.assertIn("Доступ отключён", [p["access_display"]["label"]
+                      for p in load_journal(self.path)["payments"] if p["access_display"]])
+
+    async def test_partial_then_full_requires_manual_access_review(self):
+        self.paid()
+        record_refund(self.path, "new", "0.50", purchase_verified=True)
+        record_refund(self.path, "new", 1, purchase_verified=True)
+        await self.drain()
+        self.assertEqual(self.access_state(), "eligible")
+        self.assertEqual(self.posts, [])
+
+    async def test_renewal_payment_never_enqueues_disable(self):
+        self.paid(purchase=False)
+        record_refund(self.path, "new", 1, purchase_verified=False)
+        await self.drain()
+        self.assertIsNone(self.access_state())
+        self.assertEqual(self.posts, [])
+
+    async def test_later_extension_blocks_disable(self):
+        self.paid()
+        record_refund(self.path, "new", 1, purchase_verified=True)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date='2030-02-01' WHERE id=1")
+        await self.drain()
+        self.assertEqual(self.access_state(), "review")
+        self.assertEqual(self.posts, [])
+
+    async def test_unconfirmed_disable_is_not_retried(self):
+        self.apply = False
+        self.paid()
+        record_refund(self.path, "new", 1, purchase_verified=True)
+        await self.drain()
+        await self.drain()
+        self.assertEqual(self.access_state(), "unconfirmed")
+        self.assertEqual(self.posts, [{"emails": ["purchased"]}])

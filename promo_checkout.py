@@ -42,10 +42,13 @@ def create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,usernam
     if action == "renew":
         from subscription_renewal import renewal_lock
         from auto_renewal import pending, manual_attempt_pending
+        from refund_access import blocks_renewal
         with renewal_lock(path,subscription_id):
             with closing(sqlite3.connect(path)) as db:
                 if pending(db,subscription_id) or manual_attempt_pending(db,subscription_id):
                     raise ReservationBusy("Renewal awaits reconciliation")
+                if blocks_renewal(db,subscription_id):
+                    raise ReservationBusy("Subscription refund awaits reconciliation or access is disabled")
             return _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,
                                     action=action,subscription_id=subscription_id,full_price_token=full_price_token)
     return _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,
