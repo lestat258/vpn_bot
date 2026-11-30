@@ -30,6 +30,7 @@ def _view(db):
              FROM referral_policy_history ORDER BY id DESC LIMIT 10""").fetchall()
     return dict(rows=rows,revision=_revision(db),invalid=error,
                 requested=setting(db,"referral_accrual_enabled")=="true",
+                redemption_requested=setting(db,"referral_redeem_enabled")=="true",
                 admin_process_enabled=enabled(db),history=history)
 
 
