@@ -56,7 +56,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.allowed=True
         self.current=True
         self.env=load_functions("handlers/admin.py",{"release_buttons","release_action","release_action_allowed",
-            "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm"},dict(types=types,ADMIN_ID=42,
+            "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
             private_admin=lambda *args:self.allowed,callback_is_current=lambda *args:self.current,
             render_screen=self.render))
 
@@ -127,3 +127,19 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         with patch.object(client,"query",AsyncMock()) as query:
             await self.env["release_notice_confirm"](self.cb)
             query.assert_not_awaited()
+
+    async def test_dismiss_only_deletes_notification(self):
+        self.cb.data="upd_dismiss"
+        self.cb.message=SimpleNamespace(text="✅ Обновление успешно завершено\n\nVPN4US · TEST\nВерсия: "+TARGET[:12],
+            delete=AsyncMock(),reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="ОК",callback_data=self.cb.data)]]))
+        with patch.object(client,"query",AsyncMock()) as query:
+            await self.env["release_dismiss_notice"](self.cb)
+            self.cb.message.delete.assert_awaited_once()
+            self.allowed=False
+            await self.env["release_dismiss_notice"](self.cb)
+            self.allowed=True
+            self.cb.message.text="Another message"
+            await self.env["release_dismiss_notice"](self.cb)
+            query.assert_not_awaited()
+        self.cb.message.delete.assert_awaited_once()
+        self.render.assert_not_awaited()
