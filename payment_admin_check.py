@@ -120,6 +120,11 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
                 refund_ok=0<refunded<money(p["amount_rub"])
             if not refund_ok:
                 add("Возврат","Расхождение с локальным состоянием возврата")
+        if payment_ok and state == "pending" and refunded in (None, 0) and not j and not receipts:
+            add("ФНС", "Счёт ещё не оплачен. Локального чека пока нет.")
+            result["ok"] = True
+            result["summary"] = "Счёт ожидает оплаты. Статусы в боте и ЮKassa совпадают."
+            return result
         provider_ok=(payment_ok and refund_ok and state=="succeeded"
                      and j.get("payment_state")=="verified"
                      and local_refund in ("none","full_done"))
