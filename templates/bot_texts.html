@@ -55,8 +55,8 @@ function visualHTML(node){
 }
 for(const editor of document.querySelectorAll('.message-editor')){
  const field=editor.querySelector('textarea'), visual=editor.querySelector('.visual-editor'), toggle=editor.querySelector('.visual-toggle');
- let active=false;
- function sync(){if(active)field.value=[...visual.childNodes].map(visualHTML).join('');}
+ let active=false, dirty=false;
+ function sync(){if(active && dirty)field.value=[...visual.childNodes].map(visualHTML).join('');}
  toggle.addEventListener('click',()=>{
   if(active){sync();active=false;visual.hidden=true;field.hidden=false;toggle.textContent='Визуальный режим';return;}
   const source=new DOMParser().parseFromString(field.value,'text/html');
@@ -65,12 +65,12 @@ for(const editor of document.querySelectorAll('.message-editor')){
   visual.replaceChildren();
   function copy(parent,node){if(node.nodeType===3){parent.append(document.createTextNode(node.textContent));return;}if(node.nodeType!==1||!allowed.has(node.tagName))return;const el=document.createElement(node.tagName.toLowerCase());parent.append(el);for(const child of node.childNodes)copy(el,child);}
   for(const node of source.body.childNodes)copy(visual,node);
-  active=true;field.hidden=true;visual.hidden=false;toggle.textContent='HTML-режим';visual.focus();
+  dirty=false;active=true;field.hidden=true;visual.hidden=false;toggle.textContent='HTML-режим';visual.focus();
  });
- visual.addEventListener('input',sync);
- visual.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));sync();});
+ visual.addEventListener('input',()=>{dirty=true;sync();});
+ visual.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));dirty=true;sync();});
  visual.addEventListener('drop',e=>e.preventDefault());
- editor.querySelectorAll('button[data-tag]').forEach(btn=>{btn.addEventListener('mousedown',e=>{if(active)e.preventDefault();});btn.addEventListener('click',e=>{if(active){e.stopImmediatePropagation();visual.focus();document.execCommand(btn.dataset.tag==='b'?'bold':'italic');sync();}},true);});
+ editor.querySelectorAll('button[data-tag]').forEach(btn=>{btn.addEventListener('mousedown',e=>{if(active)e.preventDefault();});btn.addEventListener('click',e=>{if(active){e.stopImmediatePropagation();visual.focus();document.execCommand(btn.dataset.tag==='b'?'bold':'italic');dirty=true;sync();}},true);});
  editor.querySelector('.reset-text').addEventListener('click',()=>{if(active)toggle.click();},true);
  editor.closest('form').addEventListener('submit',sync);
 }
