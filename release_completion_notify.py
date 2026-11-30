@@ -18,7 +18,7 @@ DATA = Path("/var/lib/vpn4us-test/data")
 
 def text(event):
     action = "Обновление" if event["action"]=="install" else "Откат"
-    head = {"succeeded":f"✅ {action} успешно завершено",
+    head = {"succeeded":("✅ Обновление успешно завершено" if event["action"]=="install" else "✅ Откат успешно завершён"),
             "failed":f"⚠️ {action}: операция не выполнена",
             "recovery_required":f"❌ {action}: требуется восстановление"}[event["outcome"]]
     return (f"{head}\n\nVPN4US · TEST\n"
@@ -44,7 +44,7 @@ async def deliver(directory, journal, sender, *, reader=read_event):
     with closing(sqlite3.connect(journal,timeout=10)) as db:
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,state TEXT NOT NULL)")
-        for path in sorted(Path(directory).glob("*.json")):
+        for path in sorted(Path(directory).glob("*.json"), key=lambda p:p.stat().st_mtime_ns):
             event=reader(path)
             if event is None:
                 continue
