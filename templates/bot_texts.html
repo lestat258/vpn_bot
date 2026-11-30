@@ -7,9 +7,10 @@
 
 <div class="alert alert-info">
     <strong>ℹ️</strong> Одно поле = одно сообщение. Поддерживается HTML.
-    Показаны действующие сообщения. Пустые поля не перезаписывают текст.
+    Показаны действующие сообщения. Предпросмотр приблизительный, ссылки неактивны. Пустые поля не перезаписывают текст.
 </div>
 
+{% if request.query_params.get("saved") == "1" %}<div class="alert alert-success">Тексты сохранены.</div>{% endif %}
 <div class="card">
     <div class="card-header">
         📝 Редактирование текстов
@@ -27,7 +28,7 @@
             ] %}
             <details class="message-editor" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
                 <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div style="display:flex;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button></div>
-                <textarea name="{{ key }}" class="form-control form-control-lg"
+                <button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
                           rows="8" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
                 <div class="text-muted mt-1 small">Поддерживается HTML</div>
@@ -41,6 +42,18 @@
     </div>
 </div>
 <script>
+const defaults = {{ defaults|tojson }};
+for(const editor of document.querySelectorAll(".message-editor")){
+ const field=editor.querySelector("textarea"), preview=editor.querySelector(".message-preview");
+ editor.querySelector(".reset-text").addEventListener("click",()=>{if(confirm("Вернуть стандартный текст? Изменение вступит в силу после сохранения.")){field.value=defaults[field.name];preview.hidden=true;}});
+ editor.querySelector(".preview-text").addEventListener("click",()=>{
+  const source=new DOMParser().parseFromString(field.value,"text/html");
+  const allowed=new Set(["B","STRONG","I","EM","U","S","DEL","STRIKE","CODE","PRE","BLOCKQUOTE"]);
+  function appendSafe(parent,node){if(node.nodeType===3){parent.append(document.createTextNode(node.textContent));return;}if(node.nodeType!==1)return;if(["SCRIPT","STYLE","IFRAME","OBJECT"].includes(node.tagName))return;const target=allowed.has(node.tagName)?document.createElement(node.tagName.toLowerCase()):parent;if(target!==parent)parent.append(target);for(const child of node.childNodes)appendSafe(target,child);}
+  preview.replaceChildren();for(const child of source.body.childNodes)appendSafe(preview,child);preview.hidden=false;
+ });
+}
+
 document.querySelectorAll('.message-editor button[data-tag]').forEach(button=>button.addEventListener('click',()=>{
  const field=button.closest('details').querySelector('textarea');
  const tag=button.dataset.tag, start=field.selectionStart,end=field.selectionEnd;
