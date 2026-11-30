@@ -1,6 +1,8 @@
 """Модуль управления бэкапами"""
 from runtime_config import DB_PATH, TEMPLATE_DIR
 import json
+import asyncio
+import hmac
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
@@ -29,11 +31,15 @@ async def backup_page(request: Request):
     except Exception as e:
         print(f"Ошибка: {e}")
     
+    from telegram_backup import status
+    from .settings import activation_token
+    telegram = await asyncio.to_thread(status,DB_PATH)
     return templates.TemplateResponse("backup.html", {
         "request": request,
         "last_backup_time": last_backup_time,
-        "backup_size": backup_size
-    })
+        "backup_size": backup_size,
+        "telegram": telegram, "csrf": activation_token(request)
+    }, headers={"Cache-Control":"no-store"})
 
 @backup_router.post("/create")
 async def create_backup_api(request: Request):
@@ -108,3 +114,37 @@ async def restore_backup(request: Request):
         except:
             return RedirectResponse("/backup?error=1", status_code=302)
     return RedirectResponse("/backup", status_code=302)
+
+
+@backup_router.post("/backup/telegram/settings")
+async def telegram_backup_settings(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from .settings import activation_token
+    from telegram_backup import configure
+    form=await request.form()
+    if not hmac.compare_digest(activation_token(request),str(form.get("csrf",""))):
+        return HTMLResponse("Обновите страницу.",status_code=403)
+    try:
+        await asyncio.to_thread(configure,DB_PATH,form.get("enabled")=="1",int(form.get("hour","0")))
+    except (OSError,ValueError):
+        return RedirectResponse("/backup?telegram=configuration_error",status_code=303)
+    log_admin_action(None,"telegram_backup_config","Изменено расписание резервного копирования")
+    return RedirectResponse("/backup?telegram=saved",status_code=303)
+
+
+@backup_router.post("/backup/telegram/send")
+async def telegram_backup_send(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from .settings import activation_token
+    from telegram_backup import deliver
+    form=await request.form()
+    if not hmac.compare_digest(activation_token(request),str(form.get("csrf",""))):
+        return HTMLResponse("Обновите страницу.",status_code=403)
+    try:
+        result=await deliver(DB_PATH,manual=True)
+    except Exception:
+        result="failed"
+    log_admin_action(None,"telegram_backup_send","Результат отправки: "+result)
+    return RedirectResponse("/backup?telegram="+result,status_code=303)
