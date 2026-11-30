@@ -37,7 +37,11 @@ async def preview(token, username, owner, rows):
         # Render the normal card without attaching controls that need a running bot.
         profile.render_photo_screen = photo_card
         profile.render_screen = text_card
-        callback = SimpleNamespace(from_user=SimpleNamespace(id=owner), message=None)
+        async def preview_photo(photo):
+            await bot.send_photo(owner, photo)
+
+        callback = SimpleNamespace(from_user=SimpleNamespace(id=owner),
+                                   message=SimpleNamespace(answer_photo=preview_photo))
         for (subscription_id,) in rows:
             await profile.render_key_detail(callback, subscription_id)
 
