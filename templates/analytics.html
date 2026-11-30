@@ -17,7 +17,7 @@
     </div>
     <div class="stat-card">
         <div class="number">{{ total_payments }}</div>
-        <div class="label">Оплаченных записей</div>
+        <div class="label">Платных заказов</div><small>Бесплатных записей: {{ free_activations }}</small>
     </div>
     <div class="stat-card">
         <div class="number">{{ "%.2f"|format(total_revenue) }} ₽</div>
