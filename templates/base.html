@@ -788,6 +788,35 @@
             }
         }
 
+        /* Shared mobile layout, including legacy admin templates. */
+        @media (max-width: 768px) {
+            .main-content, .main-content .card, .main-content .card-body,
+            .main-content .row > *, .main-content fieldset {
+                min-width: 0;
+                max-width: 100%;
+            }
+            .main-content .card-header, .page-header, .btn-group {
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+            .main-content .card-body { padding: 14px; }
+            .main-content .card-header { padding: 12px 14px; }
+            .main-content input:not([type="checkbox"]):not([type="radio"]),
+            .main-content select, .main-content textarea {
+                max-width: 100%; min-width: 0; font-size: 16px;
+            }
+            .main-content .btn { min-height: 44px; white-space: normal; max-width: 100%; }
+            .main-content .table-wrapper, .main-content .table-responsive {
+                max-width: 100%; overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .main-content .card-body > .table { display: block; overflow-x: auto; }
+            .main-content code, .main-content pre, .main-content p,
+            .main-content .badge { overflow-wrap: anywhere; }
+            .main-content pre { white-space: pre-wrap; }
+            .main-content img, .main-content canvas { max-width: 100%; }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             .sidebar { transition: none; }
         }
@@ -923,9 +952,6 @@
             <a class="nav-link {% if request.url.path == '/servers' %}active{% endif %}" href="/servers">
                 <i class="fas fa-server"></i> Серверы
             </a>
-            <a class="nav-link {% if request.url.path == '/proxy-users' %}active{% endif %}" href="/proxy-users">
-                <i class="fas fa-network-wired"></i> Прокси-пользователи
-            </a>
             <a class="nav-link {% if request.url.path == '/tariffs' %}active{% endif %}" href="/tariffs">
                 <i class="fas fa-tags"></i> Тарифы
             </a>
@@ -953,7 +979,7 @@
             <a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings">
                 <i class="fas fa-gear"></i> Настройки
             </a>
-            <a class="nav-link {% if request.url.path == '/referral-settings' %}active{% endif %}" href="/referral-settings"><i class="bi bi-gift-fill"></i><span>Реферальная программа</span></a>
+            <a class="nav-link {% if request.url.path == '/referral-settings' %}active{% endif %}" href="/referral-settings"><i class="fas fa-gift"></i><span>Реферальная программа</span></a>
             <a class="nav-link {% if request.url.path == '/tax-settings' %}active{% endif %}" href="/tax-settings">
                 <i class="fas fa-receipt"></i> Налоги
             </a>
