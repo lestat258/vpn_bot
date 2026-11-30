@@ -7,7 +7,7 @@ from admin_user_list import load_users
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN
-from screen_navigation import render_screen
+from screen_navigation import render_screen, render_update_notice
 from contextlib import closing
 from html import escape
 import math
@@ -2021,7 +2021,7 @@ async def release_notice_confirm(callback: types.CallbackQuery):
     if not private_admin(callback, ADMIN_ID) or not notice_button(callback.message, callback.data):
         await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
         return
-    await render_release_confirmation(callback, "install", callback.data.removeprefix("upd_notice_"))
+    await render_release_confirmation(callback, "install", callback.data.removeprefix("upd_notice_"), notice=True)
 
 
 @router.callback_query(F.data.startswith("upd_ask_"))
@@ -2037,7 +2037,7 @@ async def release_confirm(callback: types.CallbackQuery):
     await render_release_confirmation(callback, action, target)
 
 
-async def render_release_confirmation(callback, action, target):
+async def render_release_confirmation(callback, action, target, *, notice=False):
     import release_control_client as control
     try:
         control.revision(target)
@@ -2053,9 +2053,16 @@ async def render_release_confirmation(callback, action, target):
         [types.InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"upd_do_{key}_{target}")],
         [types.InlineKeyboardButton(text="Отмена", callback_data="admin_check_updates")],
     ])
-    await render_screen(callback.message, f"{verb}?\n\nВерсия: {target[:12]}\n"
-                        "Бот временно перезапустится. База не заменяется при откате.",
-                        reply_markup=kb)
+    text = (f"{verb}?\n\nВерсия: {target[:12]}\n"
+            "Бот временно перезапустится. База не заменяется при откате.")
+    if notice:
+        try:
+            await render_update_notice(callback.message, callback.data, text, reply_markup=kb)
+        except ValueError:
+            await callback.answer("Кнопка устарела. Откройте раздел обновлений.", show_alert=True)
+            return
+    else:
+        await render_screen(callback.message, text, reply_markup=kb)
     await callback.answer()
 
 
@@ -2071,17 +2078,23 @@ async def release_execute(callback: types.CallbackQuery):
         await callback.answer("Некорректная версия.", show_alert=True)
         return
     await callback.answer("Передаю запрос исполнителю…")
-    await render_screen(callback.message,
-        "⏳ Передаётся запрос независимому установщику. После перезапуска откройте «Проверить обновления».",
+    verb = "Установка" if action == "install" else "Откат"
+    title = f"📦 Обновления VPN4US\n\n{verb}: {target[:12]}\n\n"
+    screen = await render_screen(callback.message,
+        title + "Запрос передаётся установщику. Итог операции придёт отдельным уведомлением.\n"
+        "Актуальное состояние доступно по кнопке «Проверить обновления».",
         reply_markup=release_buttons({}))
     try:
         outcome = await control.query(action, target)
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
-        text = "⚠️ Результат запроса неизвестен. Проверьте статус; не повторяйте установку вслепую."
+        text = "⚠️ Результат запроса неизвестен. Проверьте статус; не повторяйте операцию вслепую."
     else:
-        text = ("Запрос принят. Итог проверяйте после перезапуска." if outcome["state"] == "accepted"
-                else "Операция не принята. Проверьте статус обновлений.")
-    await render_screen(callback.message, text, reply_markup=release_buttons({}))
+        if outcome["state"] == "accepted":
+            # The installer may stop this very process immediately after its
+            # acknowledgement. The durable screen is already in place.
+            return
+        text = "Операция не принята. Проверьте статус обновлений."
+    await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
 
 
 @router.callback_query(F.data.startswith("upd_history_"))
