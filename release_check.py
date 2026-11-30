@@ -82,7 +82,7 @@ def describe(payload):
     if candidate is None:
         lines.append("Релиз в канале ещё не опубликован.")
     elif candidate == installed:
-        lines.append("Установлена опубликованная версия.")
+        lines.append("Установлена актуальная версия.")
     else:
         lines.extend(["Версия в канале: " + candidate[:12],
                       "Обнаружена другая версия. Допуск к установке пока не проверен."])
