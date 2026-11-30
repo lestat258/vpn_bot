@@ -69,13 +69,13 @@
       ('%.2f ₽'|format(stats.completed_refunds),'Полные возвраты · завершены'),
       (stats.pending,'Ожидают оплаты'),(stats.canceled,'Отменены'),
       (stats.review,'Новые · требуют проверки')] %}
-    <div class="stat-card"><div class="number">{{ value }}</div><div class="label">{{ label }}</div></div>
+    <div class="stat-card"{% if loop.last and stats.review %} style="border:1px solid var(--warning)"{% endif %}><div class="number">{{ value }}</div><div class="label">{{ label }}</div></div>
     {% endfor %}
 </div>
-<p style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">
+<details style="color:var(--text-secondary);font-size:13px;margin-bottom:16px"><summary>Как учитываются платежи</summary><p>
     Данные локального журнала, не банковская выписка. Старые и частичные возвраты могут быть не учтены.
     Импортированные исторические заказы доступны только для просмотра. Новые заказы определяются по признаку происхождения платежа, независимо от даты и номера.
-</p>
+</p></details>
 {% if check_result %}
 <section class="card payment-result" role="status">
     <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
