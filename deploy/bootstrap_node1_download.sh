@@ -114,7 +114,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/var/lib/vpn4us-updater /run/vpn4us-test-release.lock
+ReadWritePaths=/var/lib/vpn4us-updater /run
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 TimeoutStartSec=360
 UNIT
@@ -179,6 +179,7 @@ install -m 0644 "$B/$JOB.timer" "/etc/systemd/system/$JOB.timer"
 systemctl daemon-reload
 flock -u 8
 flock -u 9
+trap 'rc=$?; trap - EXIT; if (( rc != 0 )); then bash "$B/rollback.sh" || echo "ROLLBACK REFUSED: inspect updater state"; fi; exit "$rc"' EXIT
 echo "=== FIRST REAL DOWNLOAD ==="
 systemctl start "$JOB.service"
 journalctl -u "$JOB.service" -n 8 --no-pager -o cat
