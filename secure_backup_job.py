@@ -54,7 +54,8 @@ async def run(*, deliver=True):
                     await bot.session.close()
         finally:
             # Always retain the newly created archive even if delivery failed.
-            for old in sorted(directory.glob("db-*.enc"), reverse=True)[keep:]:
+            others = sorted((p for p in directory.glob("db-*.enc") if p != archive), reverse=True)
+            for old in others[keep - 1:]:
                 old.unlink()
                 old.with_suffix(".sent").unlink(missing_ok=True)
         return archive
