@@ -65,6 +65,12 @@ async def deliver(directory, journal, sender, *, reader=read_event):
     return counts
 
 
+def completion_keyboard():
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="✅ ОК",callback_data="upd_dismiss")]])
+
+
 async def main():
     import pwd
     if os.getuid()!=pwd.getpwnam("vpn4us-test").pw_uid or os.environ.get("VPN4US_DATA_DIR")!=str(DATA):
@@ -79,7 +85,7 @@ async def main():
     bot=Bot(token=decrypt(get_setting("bot_token")))
     try:
         async def send(message):
-            await bot.send_message(admin,message)
+            await bot.send_message(admin,message,reply_markup=completion_keyboard())
         counts=await deliver(OUTBOX,DATA/"updater-notices.db",send)
         print("Updater notifications:",counts)
         if counts["unconfirmed"]:
