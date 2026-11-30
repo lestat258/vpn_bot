@@ -1485,7 +1485,7 @@ async def auto_notify_status(callback: types.CallbackQuery):
         return
     from expiry_reminders import status, KINDS
     counts, heartbeat = await asyncio.to_thread(status, DB_PATH)
-    labels = {3:"За 3 дня",2:"За 2 дня",1:"За 1 день",0:"В день окончания"}
+    labels = {2:"За 2 дня",1:"За 1 день",0:"В день окончания"}
     lines = ["📊 Статистика уведомлений", ""]
     lines.extend(f"{labels[days]}: {counts.get(kind, 0)}" for days, kind in KINDS.items())
     lines.extend([f"Не подтверждены: {counts.get('unconfirmed', 0)}", "",
