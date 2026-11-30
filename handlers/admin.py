@@ -1479,39 +1479,17 @@ async def toggle_auto_renew(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "auto_notify_status")
 async def auto_notify_status(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_3days'")
-    expiring_3days = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_1day'")
-    expiring_1day = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_today'")
-    expiring_today = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expired_yesterday'")
-    expired_yesterday = c.fetchone()[0]
-
-    conn.close()
-
-    text = (
-        f"📊 <b>Статистика уведомлений</b>\n\n"
-        f"📌 За 3 дня: {expiring_3days}\n"
-        f"📌 За 1 день: {expiring_1day}\n"
-        f"📌 Сегодня: {expiring_today}\n"
-        f"📌 Истекли вчера: {expired_yesterday}\n\n"
-        f"🔄 Авто-уведомления работают каждые 6 часов"
-    )
-
-    kb = get_back_keyboard("admin_automation")
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
+    from expiry_reminders import status, KINDS
+    counts, heartbeat = await asyncio.to_thread(status, DB_PATH)
+    labels = {3:"За 3 дня",2:"За 2 дня",1:"За 1 день",0:"В день окончания"}
+    lines = ["📊 Статистика уведомлений", ""]
+    lines.extend(f"{labels[days]}: {counts.get(kind, 0)}" for days, kind in KINDS.items())
+    lines.extend([f"Не подтверждены: {counts.get('unconfirmed', 0)}", "",
+                  f"Последняя проверка: {heartbeat or 'нет данных'}"])
+    await render_screen(callback.message, "\n".join(lines), reply_markup=get_back_keyboard("admin_automation"))
     await callback.answer()
 
 # ============================================================
