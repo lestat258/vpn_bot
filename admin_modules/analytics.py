@@ -40,7 +40,7 @@ async def analytics_page(request: Request):
     c.execute('SELECT COUNT(*) FROM users WHERE is_blocked = 0')
     active_users = c.fetchone()[0]
 
-    c.execute('SELECT COUNT(*), SUM(amount_rub) FROM payments WHERE status = "paid"')
+    c.execute('SELECT COUNT(CASE WHEN amount_rub > 0 THEN 1 END), SUM(amount_rub), COUNT(CASE WHEN amount_rub = 0 THEN 1 END) FROM payments WHERE status = "paid"')
     payments_stats = c.fetchone()
     conn.close()
 
@@ -51,5 +51,6 @@ async def analytics_page(request: Request):
         "total_users": total_users,
         "active_users": active_users,
         "total_payments": payments_stats[0] or 0,
+        "free_activations": payments_stats[2] or 0,
         "total_revenue": payments_stats[1] or 0
     })
