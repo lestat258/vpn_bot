@@ -16,7 +16,8 @@ CHANNELS = {"test", "stable"}
 SOURCE_DIRS = {"handlers", "keyboards", "admin_modules", "services", "utils", "templates", "static"}
 ROOT_BLOCK = {"config.py", "settings.py", "secrets.py", "local_config.py",
               "release_check_worker.py", "release_manifest.py", "release_transaction.py",
-              "release_install_worker.py", "release_sign.py", "release_build.py"}
+              "release_install_worker.py", "release_sign.py", "release_build.py",
+              "release_engine.py", "release_node1.py"}
 
 
 def require(condition, message):
