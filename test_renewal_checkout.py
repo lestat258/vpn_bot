@@ -111,7 +111,9 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         actions=[row[0].callback_data for row in buttons]
         self.assertEqual(actions,["renew_from_key_7","renew_from_key_4","extend_tariff_1_1",
                                   "extend_tariff_1_2","back_to_profile"])
-        self.assertIn("1.00 ₽ / 3 дн.",buttons[2][0].text)
+        self.assertEqual([row[0].text for row in buttons[:-1]],[
+            "🔑 №7 · до 01.05.2099","🔑 №4 · до 01.02.2099",
+            "🔑 №1 · до 01.01.2099","🔑 №2 · истёк 01.01.2000"])
         self.pay.assert_not_awaited()
         self.callback.data=actions[3]
         await self.env["handle_direct_renewal"](self.callback)
