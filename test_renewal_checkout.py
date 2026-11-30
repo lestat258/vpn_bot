@@ -311,3 +311,21 @@ class RetiredAchievementsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("достижени" in label.lower() for label in labels))
         self.assertNotIn('href="/achievements"',(ROOT/"templates/base.html").read_text(encoding="utf-8"))
         self.assertNotIn('value="referrals"',(ROOT/"templates/promocodes.html").read_text(encoding="utf-8"))
+
+
+class AdminUiCleanupTests(unittest.TestCase):
+    def test_proxy_management_removed(self):
+        source=(ROOT/"admin.py").read_text(encoding="utf-8")
+        sidebar=(ROOT/"templates/base.html").read_text(encoding="utf-8")
+        self.assertNotIn("proxy_router",source)
+        self.assertNotIn('href="/proxy-users"',sidebar)
+        self.assertFalse((ROOT/"admin_modules/proxy_users.py").exists())
+        self.assertFalse((ROOT/"templates/proxy_users.html").exists())
+
+    def test_referral_icon_and_mobile_layout(self):
+        base=(ROOT/"templates/base.html").read_text(encoding="utf-8")
+        referral=(ROOT/"templates/referral_settings.html").read_text(encoding="utf-8")
+        self.assertIn('class="fas fa-gift"',base)
+        self.assertIn('href="/referral-settings"',base)
+        self.assertIn(".referral-tier-grid",referral)
+        self.assertIn(".main-content .table-responsive",base)
