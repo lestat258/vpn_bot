@@ -147,6 +147,8 @@ async def deliver(path, *, manual=False, now=None, bot_factory=None):
     """Serialize across admin/webhook; never automatically repeat ambiguous sends."""
     now=now or datetime.now(timezone.utc)
     now=now.astimezone(timezone.utc)
+    if not manual and _settings(path).get(PREFIX+"enabled")!="true":
+        return "not_due"
     lockpath=Path(path).resolve().parent/".telegram-backup.lock"
     fd=os.open(lockpath,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"rb+") as lock:
@@ -179,7 +181,8 @@ async def deliver(path, *, manual=False, now=None, bot_factory=None):
             if chat.id!=owner or chat.type!="private":
                 raise ValueError("Backup requires private administrator chat")
             cfg=_settings(path)
-            if cfg.get("admin_id")!=str(owner) or cfg.get("bot_token")!=token:
+            if (cfg.get("admin_id")!=str(owner) or cfg.get("bot_token")!=token
+                    or (not manual and cfg.get(PREFIX+"enabled")!="true")):
                 raise ValueError("Backup destination changed")
             await bot.send_document(chat_id=owner,
                 document=BufferedInputFile(payload,filename=name),
