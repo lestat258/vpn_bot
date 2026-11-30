@@ -9,9 +9,9 @@ from html import escape
 
 MSK = ZoneInfo("Europe/Moscow")
 LOG = logging.getLogger(__name__)
-KINDS = {3:"expiring_3days", 2:"expiring_2days", 1:"expiring_1day", 0:"expiring_today"}
-TITLES = {3:"До окончания подписки 3 дня", 2:"До окончания подписки 2 дня",
-          1:"Подписка заканчивается завтра", 0:"Сегодня дата окончания подписки"}
+KINDS = {2:"expiring_2days", 1:"expiring_1day", 0:"expiring_today"}
+TITLES = {2:"До окончания подписки 2 дня",
+          1:"Подписка заканчивается завтра", 0:"Сегодня заканчивается подписка"}
 SQL = """SELECT s.id,s.telegram_id,s.end_date,t.name FROM subscriptions s
  JOIN users u ON u.telegram_id=s.telegram_id JOIN tariffs t ON t.id=s.tariff_id
  WHERE s.is_active=1 AND COALESCE(u.is_blocked,0)=0
@@ -74,7 +74,7 @@ def message(row, days):
     return (f"🔔 <b>{TITLES[days]}</b>\n\n"
             f"Ключ №{sid}\nТариф: {escape(str(tariff))}\n"
             f"Дата окончания: {day_of(end):%d.%m.%Y}\n\n"
-            "Проверьте срок действия и продлите нужный ключ: Профиль → Мои ключи.")
+            "Продлите подписку, чтобы сохранить доступ к VPN.")
 
 
 async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):
@@ -114,6 +114,11 @@ def status(path):
         return counts,row[0] if row else None
 
 
+def renewal_keyboard():
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Продлить", callback_data="expiry_renew_select")]])
+
+
 async def main():
     from aiogram import Bot
     from database import get_setting
@@ -122,7 +127,7 @@ async def main():
     bot=Bot(token=decrypt(get_setting("bot_token")))
     try:
         async def send(owner,text):
-            await bot.send_message(owner,text,parse_mode="HTML")
+            await bot.send_message(owner,text,parse_mode="HTML",reply_markup=renewal_keyboard())
         result=await run_cycle(DB_PATH,send)
         print("Expiry reminders:",result)
     finally:
