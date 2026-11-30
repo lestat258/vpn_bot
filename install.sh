@@ -7,6 +7,13 @@ fail() {
     exit 1
 }
 
+check_only=0
+if [[ ${1:-} == --check-only ]]; then
+    check_only=1
+    shift
+fi
+[[ $# == 0 ]] || fail 'Использование: sudo bash install.sh [--check-only]'
+
 payment_mode=${VPN4US_PAYMENT_MODE-live}
 [[ $payment_mode == live || $payment_mode == test ]] ||
     fail 'VPN4US_PAYMENT_MODE должен быть live или test.'
@@ -46,12 +53,24 @@ getent ahostsv4 "$domain" >/dev/null || fail "Добавьте A-запись д
 git -C "$source_dir" cat-file -e HEAD:deploy/setup_https.sh ||
     fail 'Запустите install.sh из Git-репозитория с шагом настройки HTTPS.'
 
+check_ports() {
+    local sockets
+    git -C "$source_dir" show HEAD:deploy/setup_https.sh |
+        bash -s -- --check-only "$domain" "$email"
+    sockets=$(ss -H -ltn '( sport = :8000 or sport = :8081 )')
+    [[ -z $sockets ]] || fail 'Локальный порт 8000 или 8081 уже занят.'
+}
+
+if (( check_only )); then
+    check_ports
+    printf 'Проверка пройдена: %s, ЮKassa %s; порты 8000 и 8081 свободны.\n' "$public_url" "$payment_mode"
+    printf '%s\n' 'Для установки запустите ту же команду без --check-only.'
+    exit 0
+fi
+
 apt-get update
 apt-get install -y python3 python3-venv curl iproute2
-git -C "$source_dir" show HEAD:deploy/setup_https.sh | bash -s -- --check-only "$domain" "$email"
-if [[ -n $(ss -H -ltn '( sport = :8000 or sport = :8081 )') ]]; then
-    fail 'Локальный порт 8000 или 8081 уже занят.'
-fi
+check_ports
 
 umask 022
 install -d -m 0755 "$app_dir"
