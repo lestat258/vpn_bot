@@ -1,0 +1,49 @@
+name: Sign TEST release
+on:
+  push:
+    branches: [automation/release-signing]
+    paths:
+      - deploy/release-request-test.json
+      - deploy/sign_test_release.py
+      - .github/workflows/sign-test-release.yml
+permissions:
+  contents: read
+concurrency:
+  group: vpn4us-test-signing
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-test
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch exact approved signer revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          git init .
+          git remote add origin https://github.com/lestat258/vpn_bot.git
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git -c advice.detachedHead=false checkout --detach "$GITHUB_SHA"
+      - name: Sign and publish verified source bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          python3 deploy/sign_test_release.py
