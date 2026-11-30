@@ -76,7 +76,7 @@ def get_active_subscriptions(telegram_id):
         SELECT s.id, s.tariff_id, s.xui_email, s.end_date, t.name
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+        WHERE s.telegram_id = ? AND s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
         ORDER BY s.end_date DESC
     ''', (telegram_id,))
     subs = c.fetchall()
@@ -203,6 +203,8 @@ def extend_subscription(subscription_id, days_to_add):
         return {'success': False, 'error': 'Подписка не найдена'}
     
     end_date, xui_email = sub
+    if not end_date:
+        return None
     new_end_date = datetime.fromisoformat(end_date) + timedelta(days=days_to_add)
     
     c.execute('UPDATE subscriptions SET end_date = ? WHERE id = ?', (new_end_date.isoformat(), subscription_id))

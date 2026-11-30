@@ -20,7 +20,7 @@ async def users_page(request: Request):
     c = conn.cursor()
     c.execute('''
         SELECT u.id, u.telegram_id, u.username, u.first_name,
-               CASE WHEN s.id IS NOT NULL AND datetime(s.end_date) > datetime('now') THEN 1 ELSE 0 END as has_active,
+               CASE WHEN s.id IS NOT NULL AND (s.end_date = '' OR datetime(s.end_date) > datetime('now')) THEN 1 ELSE 0 END as has_active,
                s.end_date, u.is_blocked
         FROM users u
         LEFT JOIN subscriptions s ON u.telegram_id = s.telegram_id AND s.is_active = 1
@@ -34,7 +34,7 @@ async def users_page(request: Request):
 
     c.execute('''SELECT COUNT(DISTINCT u.telegram_id) FROM users u
                  JOIN subscriptions s ON u.telegram_id = s.telegram_id
-                 WHERE s.is_active = 1 AND datetime(s.end_date) > datetime('now')''')
+                 WHERE s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))''')
     active_users = c.fetchone()[0]
 
     c.execute('''SELECT COUNT(*) FROM users

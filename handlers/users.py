@@ -255,7 +255,7 @@ async def render_install_choices(callback, device, *, force_select=False):
         SELECT s.id, s.xui_email, s.end_date, t.name, s.xui_client_uid
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+        WHERE s.telegram_id = ? AND s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
         ORDER BY s.end_date DESC
     ''', (callback.from_user.id,))
     subs = c.fetchall()
@@ -282,8 +282,9 @@ async def render_install_choices(callback, device, *, force_select=False):
     for sub in subs:
         sub_id, email, end_date, tariff_name, xui_client_uid = sub
         _, date_label, remaining = expiry_presentation(end_date)
+        term = f"до {date_label}, {remaining.lower()}" if end_date else date_label
         buttons.append([types.InlineKeyboardButton(
-            text=f"📦 {tariff_name} (до {date_label}, {remaining.lower()})",
+            text=f"📦 {tariff_name} ({term})",
             callback_data=f"select_device_{device}_{sub_id}"
         )])
 
@@ -328,7 +329,7 @@ async def device_key_selected(callback: types.CallbackQuery):
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
         WHERE s.id = ? AND s.telegram_id = ?
-          AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+          AND s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
     ''', (sub_id, callback.from_user.id))
     sub = c.fetchone()
     conn.close()

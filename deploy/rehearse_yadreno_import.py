@@ -67,19 +67,27 @@ def import_keys(source, db, clients, traffic_expiry, people, tariffs, server_id,
             raise ImportBlocked(f"Ключ #{key['id']}: расхождение между inbound.")
         expiry = expiries.pop()
         is_enabled = enabled.pop() is True
-        if type(expiry) is not int or expiry <= 0:
-            source_end = source.execute("SELECT datetime(?)", (key["expires_at"],)).fetchone()[0]
-            traffic = ", ".join(sorted({describe_expiry(value) for value in
-                                       traffic_expiry.get(key["panel_email"], [])}))
+        source_end = source.execute("SELECT datetime(?)", (key["expires_at"],)).fetchone()[0]
+        raw_source_end = key["expires_at"]
+        traffic_values = traffic_expiry.get(key["panel_email"], [])
+        unlimited = (type(expiry) is int and expiry == 0
+                     and bool(traffic_values)
+                     and all(type(value) is int and value == 0 for value in traffic_values)
+                     and source_end is None
+                     and (raw_source_end is None or isinstance(raw_source_end, str)
+                          and not raw_source_end.strip().lstrip("+-").isdigit()))
+        if not unlimited and (type(expiry) is not int or expiry <= 0):
+            traffic = ", ".join(sorted({describe_expiry(value) for value in traffic_values}))
             print(f"Ключ #{key['id']} требует сверки срока | 3x-ui expiryTime: "
                   f"{describe_expiry(expiry)} | client_traffics: {traffic or 'нет записи'} | "
                   f"срок в YadrenoVPN: {source_end or 'не определён'} | "
                   f"в панели: {'включён' if is_enabled else 'выключен'}")
             counts["expiry_review"] += 1
             continue
-        end = datetime.fromtimestamp(expiry / 1000, timezone.utc)
-        active = is_enabled and end > now
-        if not active and end > now:
+        end = None if unlimited else datetime.fromtimestamp(expiry / 1000, timezone.utc)
+        current = end is None or end > now
+        active = is_enabled and current
+        if not active and current:
             counts["disabled_unexpired"] += 1
         if len({inbound_id for inbound_id, _ in matches}) != len(matches):
             raise ImportBlocked(f"Ключ #{key['id']}: повтор в одном inbound.")
@@ -89,13 +97,15 @@ def import_keys(source, db, clients, traffic_expiry, people, tariffs, server_id,
                is_active, auto_renew, server_id, managed_by_vpn4us, xui_subid)
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)
         """, (people[key["user_id"]], tariffs[key["tariff_id"]], uuids.pop(),
-              key["panel_email"], key["created_at"], end.replace(tzinfo=None).isoformat(),
+              key["panel_email"], key["created_at"],
+              end.replace(tzinfo=None).isoformat() if end is not None else "",
               active, server_id, key["sub_id"])).lastrowid
         db.executemany("""
             INSERT INTO subscription_inbound_memberships (subscription_id, server_id, inbound_id)
             VALUES (?, ?, ?)
         """, ((sub_id, server_id, inbound_id) for inbound_id, _ in matches))
         counts["linked"] += 1
+        counts["unlimited"] += unlimited
         counts["active"] += active
     return counts
 
@@ -182,6 +192,7 @@ def rehearse(source, db, clients, traffic_expiry):
     print(f"Пользователи: {len(people)}; тарифы: {len(tariffs)}; "
           f"ограничения пробного доступа: {db.execute('SELECT count(*) FROM trial_claims').fetchone()[0]}")
     print(f"Ключи с привязкой к 3x-ui: {keys['linked']}; действуют: {keys['active']}; "
+          f"без срока: {keys['unlimited']}; "
           f"выключены до истечения срока: {keys['disabled_unexpired']}; "
           f"истекли и отсутствуют в панели: {keys['expired_missing']}; "
           f"требуют сверки срока: {keys['expiry_review']}")

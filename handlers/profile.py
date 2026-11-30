@@ -59,7 +59,7 @@ async def profile(message: types.Message, *, callback=None):
     c.execute('SELECT first_name, created_at, referrer_id, balance FROM users WHERE telegram_id = ?', (owner,))
     user = c.fetchone()
 
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND datetime(end_date) > datetime("now")', (owner,))
+    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND (end_date = "" OR datetime(end_date) > datetime("now"))', (owner,))
     active_subs_count = c.fetchone()[0]
 
     c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ?', (owner,))
@@ -248,7 +248,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     buttons = [
         [types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"renew_from_key_{sub_id}")],
         [types.InlineKeyboardButton(text=f"🔄 Авто-продление {auto_renew_text}", callback_data=f"toggle_auto_renew_{sub_id}")],
-    ] if available else []
+    ] if available and end_date else []
     if current:
         buttons.append([types.InlineKeyboardButton(text="🛟 Запросить отключение", callback_data=f"delete_key_{sub_id}")])
     buttons.extend([
@@ -258,7 +258,11 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
     status_label = ("Истекает" if current else "Истёк" if available else "Окончание")
     remaining_label = ("Осталось: " + remaining if current else
-                       "Срок действия истёк" if available else "Доступ отключён")
+                       "Срок действия истёк" if available and end_date else "Доступ отключён")
+    if not end_date:
+        status_label = "Срок действия"
+        if current:
+            remaining_label = remaining
 
     key_name_line = f"🔑 Имя ключа: <code>{escape(email)}</code>\n\n" if email else ""
     text = (

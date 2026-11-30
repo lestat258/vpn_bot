@@ -142,6 +142,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
 
 
 def expiry_presentation(end_date, *, now=None):
+    if end_date == "":
+        return True, "Бессрочно", "Без ограничения срока"
     end=datetime.fromisoformat(end_date)
     if now is None:
         now=datetime.now(end.tzinfo)
@@ -158,7 +160,7 @@ def renewable_subscriptions(path, owner, subscription_id=None):
         JOIN servers v ON v.id=s.server_id
         JOIN tariffs t ON t.id=s.tariff_id
         WHERE s.telegram_id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
-          AND u.is_blocked=0 AND v.is_active=1"""
+          AND u.is_blocked=0 AND v.is_active=1 AND s.end_date<>''"""
     params=[owner]
     if subscription_id is not None:
         sql+=" AND s.id=?"
