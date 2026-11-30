@@ -140,8 +140,8 @@ if not BOT_TOKEN:
 
 # Provider configuration is validated through the common payment boundary.
 try:
-    from payment_provider import payment_provider_configured
-    if payment_provider_configured(str(DB_PATH)):
+    from payment_provider import yookassa_configured
+    if yookassa_configured(str(DB_PATH)):
         logger.info("✅ Платёжный провайдер настроен")
     else:
         logger.warning("⚠️ Платёжный провайдер не настроен")

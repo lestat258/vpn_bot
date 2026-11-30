@@ -1,34 +1,15 @@
-"""Provider-neutral payment operations with YooKassa as the first adapter.
-
-Business modules use this small synchronous contract from worker threads:
-``create`` (idempotent checkout), ``find_one``, ``list`` and ``find_refund``.
-The adapter returns the same normalized attribute shape regardless of provider.
-No operation in this module retries a request whose outcome may be uncertain.
-"""
+"""Shared YooKassa client for checkout, webhooks and admin reconciliation."""
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-import base64
 import re
 import sqlite3
-from typing import Protocol
 
 import httpx
 
 
 class ProviderConfigurationError(RuntimeError):
     pass
-
-
-class PaymentProvider(Protocol):
-    """Provider contract consumed by checkout, webhook and reconciliation code."""
-    key: str
-    display_name: str
-
-    def create(self, payload, idempotence_key): ...
-    def find_one(self, payment_id): ...
-    def list(self, params): ...
-    def find_refund(self, refund_id): ...
 
 
 def _namespace(value):
@@ -43,7 +24,7 @@ def _settings(path):
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
         return dict(db.execute(
             "SELECT key,value FROM settings WHERE key IN "
-            "('payment_provider','yookassa_shop_id','yookassa_secret_key','encryption_key')"
+            "('yookassa_shop_id','yookassa_secret_key','encryption_key')"
         ))
 
 
@@ -51,19 +32,17 @@ def _decrypt_secret(settings):
     secret = settings.get("yookassa_secret_key")
     if not secret:
         return None
-    if re.fullmatch(r"(?:live|test)_[A-Za-z0-9_-]+", str(secret)):
-        return str(secret)
     try:
-        from cryptography.fernet import Fernet
-        key = base64.urlsafe_b64decode(settings["encryption_key"])
-        return Fernet(key).decrypt(base64.urlsafe_b64decode(secret)).decode("utf-8")
+        from encryption import cipher_from_stored_key, unwrap_token
+        token = unwrap_token(secret)
+        if token is None:
+            return secret
+        return cipher_from_stored_key(settings["encryption_key"]).decrypt(token).decode("utf-8")
     except Exception as exc:
         raise ProviderConfigurationError("Payment credentials cannot be decrypted") from exc
 
 
-class YooKassaAdapter:
-    key = "yookassa"
-    display_name = "ЮKassa"
+class YooKassaClient:
     api_url = "https://api.yookassa.ru/v3"
 
     def __init__(self, shop_id, secret_key):
@@ -110,9 +89,10 @@ class YooKassaAdapter:
         data = self._request("GET", "/payments", params=params)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise ValueError("Invalid payment list response")
-        page = _namespace({key: value for key, value in data.items() if key != "items"})
-        page.items = [self._payment(item) for item in data["items"]]
-        return page
+        return SimpleNamespace(
+            items=[self._payment(item) for item in data["items"]],
+            next_cursor=data.get("next_cursor"),
+        )
 
     def find_refund(self, refund_id):
         if not isinstance(refund_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", refund_id):
@@ -120,30 +100,17 @@ class YooKassaAdapter:
         return _namespace(self._request("GET", "/refunds/" + refund_id))
 
 
-def get_payment_provider(path):
-    """Build the configured provider. Missing provider name keeps old installs working."""
+def get_yookassa_client(path, *, optional=False):
+    """Read shop credentials from the application database."""
     settings = _settings(path)
-    provider = settings.get("payment_provider") or "yookassa"
-    if provider != "yookassa":
-        raise ProviderConfigurationError("Unsupported payment provider")
     shop_id = settings.get("yookassa_shop_id")
     secret = _decrypt_secret(settings)
+    if optional and not shop_id and not secret:
+        return None
     if not shop_id or not secret:
-        raise ProviderConfigurationError("Payment provider is not configured")
-    return YooKassaAdapter(shop_id, secret)
+        raise ProviderConfigurationError("Incomplete YooKassa credentials")
+    return YooKassaClient(shop_id, secret)
 
 
-def payment_provider_configured(path):
-    """Validate startup configuration without requiring payments to be enabled."""
-    settings = _settings(path)
-    provider = settings.get("payment_provider") or "yookassa"
-    if provider != "yookassa":
-        raise ProviderConfigurationError("Unsupported payment provider")
-    shop_id = settings.get("yookassa_shop_id")
-    secret = _decrypt_secret(settings)
-    if not shop_id and not secret:
-        return False
-    if not shop_id or not secret:
-        raise ProviderConfigurationError("Incomplete payment provider configuration")
-    YooKassaAdapter(shop_id, secret)
-    return True
+def yookassa_configured(path):
+    return get_yookassa_client(path, optional=True) is not None

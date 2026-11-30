@@ -27,9 +27,9 @@ def order_snapshot(path, order_id):
 async def provider_read(path, payment_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",payment_id):
         raise ValueError("Invalid payment id")
-    from payment_provider import get_payment_provider
+    from payment_provider import get_yookassa_client
     from payment_mode import require_provider_mode
-    provider=await asyncio.to_thread(get_payment_provider,path)
+    provider=await asyncio.to_thread(get_yookassa_client,path)
     payment=await asyncio.to_thread(provider.find_one,payment_id)
     require_provider_mode(getattr(payment,"test",None))
     amount=getattr(payment,"amount",None)
@@ -44,7 +44,6 @@ async def provider_read(path, payment_id):
         "captured_at":getattr(payment,"captured_at",None),
         "refunded_amount":({"currency":getattr(refunded,"currency",None),
                             "value":getattr(refunded,"value",None)} if refunded is not None else None),
-        "provider_name":getattr(provider,"display_name","Платёжный провайдер"),
     }
 
 
@@ -104,9 +103,8 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
     try:
         data=await asyncio.wait_for((provider or provider_read)(path,p["payment_id"]),20)
         state,refunded=provider_state(p,data)
-        provider_name=data.get("provider_name","ЮKassa")
-        add(provider_name,{"succeeded":"Оплачен","pending":"Ожидает","canceled":"Отменён","waiting_for_capture":"Ожидает подтверждения"}[state])
-        add(f"Возвращено в {provider_name}",f"{refunded:.2f} ₽" if refunded is not None else "Не указано")
+        add("ЮKassa",{"succeeded":"Оплачен","pending":"Ожидает","canceled":"Отменён","waiting_for_capture":"Ожидает подтверждения"}[state])
+        add("Возвращено в ЮKassa",f"{refunded:.2f} ₽" if refunded is not None else "Не указано")
         expected={"paid":"succeeded","pending":"pending","canceled":"canceled"}.get(p["status"])
         payment_ok=expected==state
         if not payment_ok:

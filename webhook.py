@@ -169,8 +169,8 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
             return None, web.Response(status=404,text="Not Found")
 
     try:
-        from payment_provider import get_payment_provider
-        provider = await asyncio.to_thread(get_payment_provider, DB_PATH)
+        from payment_provider import get_yookassa_client
+        provider = await asyncio.to_thread(get_yookassa_client, DB_PATH)
         verified = await asyncio.to_thread(provider.find_one, payment_id)
     except Exception as exc:
         logger.error(
@@ -259,8 +259,8 @@ async def verify_provider_payment(payment_id, expected_status='succeeded', *, al
 
 async def fetch_verified_refund(refund_id):
     """Look up a refund through the configured provider, never trust the event."""
-    from payment_provider import get_payment_provider
-    provider = await asyncio.to_thread(get_payment_provider, DB_PATH)
+    from payment_provider import get_yookassa_client
+    provider = await asyncio.to_thread(get_yookassa_client, DB_PATH)
     return await asyncio.to_thread(provider.find_refund, refund_id)
 
 
