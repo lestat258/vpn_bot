@@ -939,6 +939,29 @@
 .main-content .mobile-records td[data-label="Действия"]::before{margin-right:auto}
 }
 </style>
+<style>
+.sidebar .nav-section { color: var(--text-secondary); }
+@media (max-width:768px) {
+  body { --drawer-width: min(300px, calc(100vw - 56px)); }
+  .mobile-menu-bar, .mobile-menu-bar.is-open {
+    position: fixed; top: auto; left: auto;
+    right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    min-height: 0; padding: 0; background: transparent;
+  }
+  .menu-toggle, .mobile-menu-bar.is-open .menu-toggle {
+    margin-left: 0; min-height: 48px; padding: 10px 16px;
+    border: 1px solid var(--accent); border-radius: 16px;
+    background: var(--accent); color: #fff;
+  }
+  .menu-toggle i { color: #fff; }
+  .mobile-menu-bar.is-open .menu-toggle span { display: inline; }
+  .sidebar .nav-link { min-height: 44px; font-size: 14px; }
+  .sidebar .nav-section { padding-top: 14px; }
+  .main-content { min-height: 100vh; padding-top: 20px;
+    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+  .sidebar { padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+}
+</style>
 </head>
 <body>
 
@@ -961,65 +984,60 @@
         </div>
 
         <div class="nav">
-            <div class="nav-section">Основное</div>
-            <a class="nav-link {% if request.url.path == '/monitoring' %}active{% endif %}" href="/monitoring">
-                <i class="fas fa-heart-pulse"></i> Мониторинг
-            </a>
+            <div class="nav-section">Обзор</div>
             <a class="nav-link {% if request.url.path == '/dashboard' %}active{% endif %}" href="/dashboard">
                 <i class="fas fa-chart-simple"></i> Дашборд
-            </a>
-            <a class="nav-link {% if request.url.path == '/users' %}active{% endif %}" href="/users">
-                <i class="fas fa-users"></i> Пользователи
-            </a>
-            <a class="nav-link {% if request.url.path == '/servers' %}active{% endif %}" href="/servers">
-                <i class="fas fa-server"></i> Серверы
-            </a>
-            <a class="nav-link {% if request.url.path == '/tariffs' %}active{% endif %}" href="/tariffs">
-                <i class="fas fa-tags"></i> Тарифы
-            </a>
-
-            <div class="nav-section">Финансы</div>
-            <a class="nav-link {% if request.url.path == '/payments' %}active{% endif %}" href="/payments">
-                <i class="fas fa-credit-card"></i> Оплаты
-            </a>
-            <a class="nav-link {% if request.url.path == '/promocodes' %}active{% endif %}" href="/promocodes">
-                <i class="fas fa-ticket"></i> Промокоды
-            </a>
-
-            <div class="nav-section">Инструменты</div>
-            <a class="nav-link {% if request.url.path == '/broadcast' %}active{% endif %}" href="/broadcast">
-                <i class="fas fa-bullhorn"></i> Рассылка
             </a>
             <a class="nav-link {% if request.url.path == '/analytics' %}active{% endif %}" href="/analytics">
                 <i class="fas fa-chart-line"></i> Аналитика
             </a>
-            <a class="nav-link {% if request.url.path == '/bot-texts' %}active{% endif %}" href="/bot-texts">
-                <i class="fas fa-comment-dots"></i> Тексты
+            <div class="nav-section">Клиенты и продажи</div>
+            <a class="nav-link {% if request.url.path == '/users' %}active{% endif %}" href="/users">
+                <i class="fas fa-users"></i> Пользователи
             </a>
-
-            <div class="nav-section">Настройки</div>
-            <a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings">
-                <i class="fas fa-gear"></i> Настройки
+            <a class="nav-link {% if request.url.path == '/tariffs' %}active{% endif %}" href="/tariffs">
+                <i class="fas fa-tags"></i> Тарифы
             </a>
-            <a class="nav-link {% if request.url.path == '/referral-settings' %}active{% endif %}" href="/referral-settings"><i class="fas fa-gift"></i><span>Реферальная программа</span></a>
+            <a class="nav-link {% if request.url.path == '/payments' %}active{% endif %}" href="/payments">
+                <i class="fas fa-credit-card"></i> Оплаты и возвраты
+            </a>
             <a class="nav-link {% if request.url.path == '/tax-settings' %}active{% endif %}" href="/tax-settings">
                 <i class="fas fa-receipt"></i> Налоги
             </a>
-
-            <div class="nav-section">Система</div>
+            <div class="nav-section">Продвижение</div>
+            <a class="nav-link {% if request.url.path == '/promocodes' %}active{% endif %}" href="/promocodes">
+                <i class="fas fa-ticket"></i> Промокоды
+            </a>
+            <a class="nav-link {% if request.url.path == '/referral-settings' %}active{% endif %}" href="/referral-settings"><i class="fas fa-gift"></i><span>Реферальная программа</span></a>
+            <a class="nav-link {% if request.url.path == '/broadcast' %}active{% endif %}" href="/broadcast">
+                <i class="fas fa-bullhorn"></i> Рассылка
+            </a>
+            <div class="nav-section">Управление ботом</div>
+            <a class="nav-link {% if request.url.path == '/bot-texts' %}active{% endif %}" href="/bot-texts">
+                <i class="fas fa-comment-dots"></i> Тексты бота
+            </a>
+            <a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings">
+                <i class="fas fa-gear"></i> Настройки
+            </a>
+            <div class="nav-section">Инфраструктура</div>
+            <a class="nav-link {% if request.url.path == '/servers' %}active{% endif %}" href="/servers">
+                <i class="fas fa-server"></i> Серверы
+            </a>
+            <a class="nav-link {% if request.url.path == '/monitoring' %}active{% endif %}" href="/monitoring">
+                <i class="fas fa-heart-pulse"></i> Мониторинг
+            </a>
             <a class="nav-link {% if request.url.path == '/backup' %}active{% endif %}" href="/backup">
-                <i class="fas fa-archive"></i> Бэкап
+                <i class="fas fa-archive"></i> Резервное копирование
             </a>
-            <a class="nav-link {% if request.url.path == '/admin-logs' %}active{% endif %}" href="/admin-logs">
-                <i class="fas fa-clock-rotate-left"></i> Логи
-            </a>
-
             <div class="nav-section">Безопасность</div>
             <a class="nav-link {% if request.url.path == '/change-credentials' %}active{% endif %}" href="/change-credentials">
-                <i class="fas fa-key"></i> Сменить логин
+                <i class="fas fa-key"></i> Логин и пароль
             </a>
             <a class="nav-link {% if request.url.path == '/2fa' %}active{% endif %}" href="/2fa">
-                <i class="fas fa-shield-halved"></i> 2FA
+                <i class="fas fa-shield-halved"></i> Двухфакторная защита
+            </a>
+            <a class="nav-link {% if request.url.path == '/admin-logs' %}active{% endif %}" href="/admin-logs">
+                <i class="fas fa-clock-rotate-left"></i> Журнал действий
             </a>
         </div>
 
@@ -1134,6 +1152,7 @@
         menuToggle.setAttribute('aria-expanded', String(open));
         menuToggle.setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
         menuToggle.querySelector('i').className = open ? 'fas fa-xmark' : 'fas fa-bars';
+        menuToggle.querySelector('span').textContent = open ? 'Закрыть' : 'Меню';
         if (restoreFocus && mobileMenu.matches) menuToggle.focus();
     }
 
