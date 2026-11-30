@@ -73,4 +73,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m unittest -v test_signed_release test_release_check
+          python -m unittest -v test_signed_release test_release_check test_release_engine
