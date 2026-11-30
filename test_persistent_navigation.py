@@ -110,6 +110,21 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
             await nav.render_update_notice(notice,value,"Подтвердить?",reply_markup=confirmation)
         notice.edit_text.assert_awaited_once()
 
+    async def test_update_notice_failed_edit_no_duplicate_send(self):
+        from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+        target="a"*40
+        value="upd_notice_"+target
+        nav._save(self.key,7,"text")
+        notice=self.message(mid=8,text="📦 Доступно обновление VPN4US · TEST\n\nНовая версия: "+target[:12]+"\n",
+            markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Обновить",callback_data=value)]]))
+        notice.edit_text.side_effect=TelegramNetworkError(method=None,message="timeout")
+        with self.assertRaises(TelegramNetworkError):
+            await nav.render_update_notice(notice,value,"Подтвердить?")
+        notice.answer.assert_not_awaited()
+        notice.delete.assert_not_awaited()
+        self.bot.delete_message.assert_not_awaited()
+        self.assertEqual(nav._read(self.key),(7,"text"))
+
     async def test_update_notice_cannot_promote_other_notification(self):
         m=self.message(mid=8,text="✅ Подписка продлена!")
         with self.assertRaises(ValueError):
