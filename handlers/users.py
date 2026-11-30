@@ -1,3 +1,4 @@
+from bot_text_defaults import DEFAULT_TEXTS
 from runtime_config import DB_PATH
 from screen_navigation import render_screen, render_command, render_home
 from form_navigation import FORM_SCREEN, PROMO_STATE, current_form_input
@@ -117,12 +118,7 @@ async def cmd_start(message: types.Message):
             except Exception as exc:
                 logging.info("Referral notification was not delivered: %s", exc)
 
-    welcome_text = get_setting('text_welcome') or (
-        "🎉 <b>Добро пожаловать в VPN Bot!</b>\n\n"
-        "Мы выдаём VPN-ключи для доступа к быстрым и безопасным серверам на протоколе VLESS.\n"
-        "Просто вставьте ключ в приложение.\n\n"
-        "Меню находится в клавиатуре (≡) — выберите нужный раздел или сразу установите VPN."
-    )
+    welcome_text = get_setting('text_welcome') or DEFAULT_TEXTS['text_welcome']
 
     # The welcome itself carries the permanent keyboard. Do not send a
     # second service message or a redundant inline main-menu button.
@@ -145,14 +141,14 @@ async def start_menu(callback: types.CallbackQuery):
 @router.callback_query(F.data == "paid_key_guide")
 async def paid_key_guide(callback: types.CallbackQuery):
     await callback.answer()
-    text = get_setting('text_install_vpn') or "Выберите ваше устройство:"
+    text = get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn']
     await render_screen(callback.message,text,reply_markup=get_device_keyboard(),parse_mode="HTML",disable_web_page_preview=True)
 
 
 @router.message(Command("install"))
 @router.message(F.text == "📥 Установить VPN")
 async def install_vpn(message: types.Message):
-    text = get_setting('text_install_vpn') or "Выберите ваше устройство:"
+    text = get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn']
     await render_command(message,text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_device_keyboard(), parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("buy"))
@@ -165,21 +161,7 @@ async def buy_key(message: types.Message):
 @router.message(Command("faq"))
 @router.message(F.text == "❓ Вопросы")
 async def faq(message: types.Message):
-    faq_text = get_setting('text_faq') or (
-        "❓ <b>Часто задаваемые вопросы</b>\n\n"
-        "1️⃣ <b>Как установить VPN?</b>\n"
-        "Нажмите «📥 Установить VPN» и выберите ваше устройство.\n\n"
-        "2️⃣ <b>Сколько стоит подписка?</b>\n"
-        "Цены указаны в разделе «📋 Купить ключ»\n\n"
-        "3️⃣ <b>Как оплатить?</b>\n"
-        "Выберите тариф, нажмите «Оплатить» и следуйте инструкциям.\n\n"
-        "4️⃣ <b>Что делать если не работает?</b>\n"
-        "Обратитесь к администратору сервиса\n\n"
-        "5️⃣ <b>Можно ли использовать на нескольких устройствах?</b>\n"
-        "Да, в пределах лимита выбранного тарифа.\n\n"
-        "6️⃣ <b>Как получить бонус за приглашение?</b>\n"
-        "Используйте реферальную ссылку из раздела «🎁 Пригласить друга»"
-    )
+    faq_text = get_setting('text_faq') or DEFAULT_TEXTS['text_faq']
 
     kb = get_back_keyboard("back_to_main")
     await render_command(message,faq_text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
@@ -368,27 +350,9 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
     """Показывает инструкцию для выбранного ключа с возвратом в исходный экран."""
 
     instructions = {
-        'android': get_setting('text_android_instruction') or (
-            "📱 <b>Настройка для Android</b>\n\n"
-            "1. Установите Incy из Google Play\n"
-            "2. Скопируйте ссылку ниже и добавьте подписку в Incy\n"
-            "3. Подтвердите импорт подписки\n"
-            "4. Нажмите «Подключиться»"
-        ),
-        'ios': get_setting('text_ios_instruction') or (
-            "🍏 <b>Настройка для iOS</b>\n\n"
-            "1. Установите Incy из App Store\n"
-            "2. Скопируйте ссылку ниже и добавьте подписку в Incy\n"
-            "3. Подтвердите импорт подписки\n"
-            "4. Нажмите «Подключиться»"
-        ),
-        'windows': get_setting('text_windows_instruction') or (
-            "💻 <b>Настройка для Windows</b>\n\n"
-            "1. Скачайте Incy\n"
-            "2. Скопируйте ссылку ниже\n"
-            "3. Импортируйте ссылку\n"
-            "4. Нажмите «Подключиться»"
-        )
+        'android': get_setting('text_android_instruction') or DEFAULT_TEXTS['text_android_instruction'],
+        'ios': get_setting('text_ios_instruction') or DEFAULT_TEXTS['text_ios_instruction'],
+        'windows': get_setting('text_windows_instruction') or DEFAULT_TEXTS['text_windows_instruction']
     }
 
     # The source of truth is the subscription's stored URL, not a random
