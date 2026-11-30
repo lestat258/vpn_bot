@@ -139,7 +139,9 @@ async def check_order(path,order_id,*,provider=None,fiscal=None):
             add("ФНС","Формирование чека пропущено по политике операции. Локальных чеков нет.")
             if provider_ok and j.get("vpn_state") == "done":
                 result["ok"] = True
-                result["summary"] = "Оплата и возврат подтверждены; налоговая операция пропущена."
+                result["summary"] = ("Оплата и возврат подтверждены; налоговая операция пропущена."
+                                     if local_refund == "full_done" else
+                                     "Оплата подтверждена; налоговая операция пропущена.")
         else:
             add("ФНС","Нет идентификатора чека. Отсутствие чека в ФНС не подтверждено.")
         return result
