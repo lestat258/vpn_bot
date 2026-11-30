@@ -1,11 +1,14 @@
 """Socket-activated worker for the test node; no arbitrary commands."""
 import os
+import grp
+import logging
 import socket
 import sys
 import time
 from pathlib import Path
 
 from release_control import Controller, serve
+from release_completion import publish
 from release_engine import Engine
 from release_manifest import require
 from release_node1 import APP, STATE, DB, UNITS, NodeServices, systemctl
@@ -60,7 +63,14 @@ def main():
     engine = Engine(app=APP,state=STATE,db=DB,public_key=STATE/"test-public.pem",
                     channel="test",services=MaintenanceServices(),
                     lock_path="/run/vpn4us-test-release.lock")
-    serve(sys.stdin.buffer,sys.stdout.buffer,Controller(engine))
+    def completion(event_id, action, revision, outcome, installed):
+        publish(STATE/"notice-outbox",grp.getgrnam("vpn4us-test").gr_gid,
+                event_id,action,revision,outcome,installed)
+        try:
+            systemctl("--no-block","start","vpn4us-test-update-notices.service")
+        except Exception:
+            logging.warning("Completion notification queued for timer delivery")
+    serve(sys.stdin.buffer,sys.stdout.buffer,Controller(engine,completion=completion))
 
 
 if __name__ == "__main__":
