@@ -74,6 +74,7 @@ def get_admin_keyboard():
     buttons = [
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
+        [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
         [InlineKeyboardButton(text="🗄 Бэкап", callback_data="admin_backup_menu")],
         [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
         [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
