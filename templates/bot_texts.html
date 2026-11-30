@@ -28,10 +28,10 @@
             ] %}
             <details class="message-editor" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
                 <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div style="display:flex;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button></div>
-                <button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
-                          rows="8" 
+                <div class="btn-group" style="margin-bottom:8px"><button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button></div><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
+                          rows="10" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
-                <div class="text-muted mt-1 small">Поддерживается HTML</div>
+                
             </details>
             {% endfor %}
 
