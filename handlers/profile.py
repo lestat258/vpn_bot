@@ -4,7 +4,7 @@ from form_navigation import FORM_SCREEN, is_current_screen, current_deposit_inpu
 import asyncio
 import hashlib
 from balance_ledger import validate_deposit_amount, deposit_metadata, register_deposit, rubles
-from subscription_renewal import expiry_presentation, renewable_subscriptions
+from subscription_renewal import expiry_presentation, renewable_subscriptions, renewal_tariff
 from services.vpn_service import vpn_service
 """
 Обработчики профиля и ключей
@@ -293,6 +293,38 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     await render_screen(message,text,reply_markup=kb,parse_mode="HTML")
 
 # ============ ПРОДЛЕНИЕ КЛЮЧА ============
+
+def expiry_renewal_choices(path, owner):
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as db:
+        tariffs = dict(db.execute("SELECT id,tariff_id FROM subscriptions WHERE telegram_id=?", (owner,)))
+    buttons = []
+    for sid, end, name in renewable_subscriptions(path, owner):
+        try:
+            current, label, _ = expiry_presentation(end)
+        except (ValueError, TypeError):
+            continue
+        tariff = renewal_tariff(path, tariffs.get(sid))
+        caption = f"🔑 №{sid} {name} ({'до' if current else 'истёк'} {label})"
+        if tariff:
+            caption += f" · {tariff[2]:.2f} ₽ / {tariff[3]} дн."
+            action = f"extend_tariff_{tariff[0]}_{sid}"
+        else:
+            caption += " · выбрать тариф"
+            action = f"renew_from_key_{sid}"
+        buttons.append([types.InlineKeyboardButton(text=caption, callback_data=action)])
+    return buttons
+
+
+@router.callback_query(F.data == "expiry_renew_select")
+async def expiry_renew_select(callback: types.CallbackQuery):
+    buttons = await asyncio.to_thread(expiry_renewal_choices, DB_PATH, callback.from_user.id)
+    text = ("🔄 <b>Продление подписки</b>\n\nВыберите ключ для продления:"
+            if buttons else "Нет доступных ключей для продления. Обратитесь в поддержку.")
+    buttons.append([types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")])
+    await render_screen(callback.message, text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
+    await callback.answer()
+
 
 @router.callback_query(F.data.startswith("renew_from_key_"))
 async def renew_from_key(callback: types.CallbackQuery):
