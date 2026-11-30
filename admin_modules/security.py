@@ -133,14 +133,36 @@ async def admin_logs_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''SELECT id, admin_id, action, details, ip, created_at
-                 FROM admin_logs ORDER BY created_at DESC LIMIT 100''')
-    logs = c.fetchall()
-    conn.close()
-    
+    from datetime import date
+    from contextlib import closing
+    action = request.query_params.get("action", "")[:100]
+    start = request.query_params.get("start", "")
+    end = request.query_params.get("end", "")
+    try:
+        start = date.fromisoformat(start).isoformat() if start else ""
+        end = date.fromisoformat(end).isoformat() if end else ""
+        page = max(1, int(request.query_params.get("page", "1")))
+    except ValueError:
+        return HTMLResponse("Некорректный период или номер страницы", status_code=400)
+    clauses, args = [], []
+    if action:
+        clauses.append("action = ?")
+        args.append(action)
+    if start:
+        clauses.append("date(created_at, '+3 hours') >= ?")
+        args.append(start)
+    if end:
+        clauses.append("date(created_at, '+3 hours') <= ?")
+        args.append(end)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        actions = [r[0] for r in conn.execute("SELECT DISTINCT action FROM admin_logs ORDER BY action") if r[0]]
+        total = conn.execute("SELECT COUNT(*) FROM admin_logs"+where,args).fetchone()[0]
+        pages = max(1,(total+49)//50)
+        page = min(page,pages)
+        logs = conn.execute("SELECT id, admin_id, action, details, ip, datetime(created_at, '+3 hours') FROM admin_logs"+where+" ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET ?",args+[(page-1)*50]).fetchall()
     return templates.TemplateResponse("admin_logs.html", {
-        "request": request,
-        "logs": logs
+        "request": request, "logs": logs, "actions": actions,
+        "action": action, "start": start, "end": end,
+        "page": page, "pages": pages, "total": total
     })
