@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+.ref-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:14px}
+.ref-filters label{display:grid;gap:4px;flex:1;min-width:120px}
+.ref-cards{display:grid;gap:12px;padding:12px}
+.ref-card{border:1px solid var(--border-color);border-radius:10px;padding:12px;min-width:0}
+.ref-head,.ref-line{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;overflow-wrap:anywhere}
+.ref-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.ref-values div{min-width:0;overflow-wrap:anywhere}
+.ref-values small,.ref-note{display:block;color:var(--text-secondary)}
+.ref-values strong{font-size:18px}
+.ref-friend{border-top:1px solid var(--border-color);padding:8px 0}
+.ref-pager{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px}
+.ref-events{display:grid;gap:8px;padding:12px}
+.ref-event{border-bottom:1px solid var(--border-color);padding:8px 0;overflow-wrap:anywhere}
+@media(max-width:768px){.ref-values{grid-template-columns:repeat(2,minmax(0,1fr))}.ref-filters label{min-width:130px}.ref-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ref-stats .stat-card{padding:10px 6px;min-width:0}}
+</style>
+<div class="page-header"><h1>Рефералы</h1><a class="btn btn-secondary" href="/referral-settings">Настройки</a></div>
+<div class="card"><div class="card-body">
+    <strong>Настройки программы в базе:</strong>
+    Начисление — {{ 'включено' if accrual_requested else 'выключено' }} ·
+    Применение — {{ 'включено' if redemption_requested else 'выключено' }}
+    <small class="ref-note">Фактическая работа также зависит от защитных переключателей служб.</small>
+</div></div>
+<div class="card">
+<form action="/referrals" method="get" class="ref-filters">
+<label>Месяц (МСК)<select name="month" class="form-control"><option value="">Всё время</option>{% for m in months %}<option value="{{ m }}"{% if m==month %} selected{% endif %}>{{ m[5:] }}.{{ m[:4] }}</option>{% endfor %}</select></label>
+<label>Имя / username / ID<input name="q" value="{{ q }}" maxlength="100" class="form-control"></label>
+<label>Уровень<select name="level" class="form-control"><option value="">Все</option><option value="0"{% if level=='0' %} selected{% endif %}>Без уровня</option>{% for l in levels %}<option value="{{ l[0] }}"{% if level==l[0]|string %} selected{% endif %}>{{ l[1] }} ({{ l[2] }}%)</option>{% endfor %}</select></label>
+<label>Статус<select name="status" class="form-control">{% for k,v in statuses.items() %}<option value="{{ k }}"{% if k==status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+{% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+<button class="btn btn-primary" type="submit">Применить</button><a class="btn btn-secondary" href="/referrals">Сбросить</a>
+</form>
+</div>
+<div class="stats-grid ref-stats">
+{% for n,label in [(totals.owners,'Приглашающих'),(totals.invited,'Приглашено · всего'),(totals.paid,'Платящих · всего'),(totals.legacy,'Исторических платящих'),(totals.period_earned,'Начислено дней · период'),(totals.period_applied,'Применено дней · период'),(totals.available,'Доступно дней · всего'),(totals.pending,'В обработке · дней')] %}
+<div class="stat-card"><div class="number">{{ n|ru_number }}</div><div class="label">{{ label }}</div></div>
+{% endfor %}
+</div>
+<p class="ref-note">Месяц фильтрует начисления и применения. Уровень и баланс отражают текущее состояние. Исторический статус не создаёт бонусные дни. Сводка рассчитана по всем найденным пользователям, не только текущей странице.</p>
+<div class="card"><div class="card-header">Пользователи с рефералами · {{ totals.owners|ru_number }}</div>
+<div class="ref-cards">
+{% for r in rows %}
+<article class="ref-card">
+<div class="ref-head"><div><strong>{{ r.name or 'Без имени' }}</strong> {% if r.username %}@{{ r.username }}{% endif %}<div class="ref-note">ID: {{ r.id }}{% if r.blocked %} · Заблокирован{% endif %}</div></div>
+<a class="btn btn-sm btn-secondary" href="/users/{{ r.id }}">Карточка</a></div>
+<div class="ref-line"><strong>{{ r.level }} · {{ r.rate }}%</strong>{% if r.next_level %}<small>До {{ r.next_level[1] }}: {{ r.next_level[0]-r.paid }}</small>{% endif %}</div>
+<div class="ref-values">
+{% for n,label in [(r.invited,'Приглашено'),(r.paid,'Платящих'),(r.legacy,'Исторических'),(r.period_earned,'Начислено за период'),(r.period_applied,'Применено за период'),(r.available,'Доступно всего'),(r.earned,'Начислено всего'),(r.applied,'Применено всего'),(r.pending,'В обработке')] %}
+<div><strong>{{ n|ru_number }}</strong><small>{{ label }}</small></div>
+{% endfor %}
+</div>
+{% if r.invalid or r.review %}<p class="badge badge-warning">Неподтверждённых начислений: {{ r.invalid }} · Продлений на сверке: {{ r.review }}</p>{% endif %}
+<details><summary>Приглашённые пользователи ({{ r.invited|ru_number }})</summary>
+{% for f in r.children %}<div class="ref-friend ref-line"><a href="/users/{{ f.id }}">{{ f.name or f.id }} {% if f.username %}@{{ f.username }}{% endif %}</a><span>{% if f.legacy %}Исторически платящий{% elif f.paid %}Платящий{% else %}Без подтверждения оплаты{% endif %}</span></div>{% endfor %}
+</details>
+<a href="/referrals?owner={{ r.id }}{% if month %}&amp;month={{ month }}{% endif %}">История пользователя</a>
+</article>
+{% else %}<p class="ref-note">Нет пользователей по выбранным фильтрам.</p>{% endfor %}
+</div>
+<nav class="ref-pager">Страница {{ page }} из {{ pages }} {% if page>1 %}<a class="btn btn-secondary btn-sm" href="{{ previous }}">Назад</a>{% endif %}{% if page<pages %}<a class="btn btn-secondary btn-sm" href="{{ next }}">Далее</a>{% endif %}</nav></div>
+<div class="card"><div class="card-header">История начислений · {{ event_count|ru_number }}</div>
+<div class="ref-events">{% for a in events %}<div class="ref-event">
+<div class="ref-line"><strong>{{ a.action }} · {{ a.rate }}%</strong><strong>{% if a.confirmed %}+{% endif %}{{ a.days|ru_number }} дн.</strong></div>
+<div>Кому: <a href="/users/{{ a.owner }}">{{ a.recipient.username or a.recipient.name or a.owner }}</a> · От: <a href="/users/{{ a.payer }}">{{ a.friend.username or a.friend.name or a.payer }}</a></div>
+<small class="ref-note">{{ a.at }} UTC · {{ a.duration }} дн. покупки · {{ 'Подтверждено' if a.confirmed else 'Не учитывается / требует сверки' }}</small></div>
+{% else %}<p class="ref-note">Начислений за выбранный период нет.</p>{% endfor %}</div>
+<nav class="ref-pager">Страница {{ event_page }} из {{ event_pages }} {% if event_page>1 %}<a class="btn btn-secondary btn-sm" href="{{ events_previous }}">Назад</a>{% endif %}{% if event_page<event_pages %}<a class="btn btn-secondary btn-sm" href="{{ events_next }}">Далее</a>{% endif %}</nav></div>
+{% endblock %}
