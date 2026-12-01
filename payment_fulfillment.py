@@ -220,38 +220,23 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
     try:
         if not link:
             link = await vpn_api.get_subscription_link(sub_id)
-        tariff = escape(str(details['name']))
-        if renewed:
-            title = 'Подписка продлена!'
-            date_label = 'Новая дата окончания'
-            end_date = result['new_end_date']
-        else:
-            title = 'Ваш VPN-ключ!'
-            date_label = 'Действует до'
-            end_date = result['end_date']
+        from customer_texts import render, Fragment
+        end_date = result['new_end_date'] if renewed else result['end_date']
         if isinstance(end_date, str):
             end_date = datetime.fromisoformat(end_date)
-        text = f'✅ <b>{title}</b>'
         try:
             key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
         except sqlite3.Error:
             LOG.warning('Could not load the key name for the Telegram card')
             key_name = None
-        if key_name:
-            text += f'\n🔑 Имя ключа: <code>{escape(key_name)}</code>'
-        if link:
-            text += (f'\n\n<code>{escape(link)}</code>\n☝️ Нажмите, чтобы скопировать.'
-                     '\n\n📱 <b>Инструкция</b>\n1. Установите Incy на ваше устройство:'
-                     '\n🍎 <a href="https://apps.apple.com/ru/app/incy/id6756943388">Apple</a>'
-                     '\n🤖 <a href="https://play.google.com/store/apps/details?id=llc.itdev.incy">Android</a>'
-                     '\n💻 <a href="https://github.com/INCY-DEV/incy-platforms">Windows</a>'
-                     '\n2. Скопируйте ссылку выше.'
-                     '\n3. Откройте Incy и нажмите «Вставить».'
-                     '\n4. После импорта выберите подключение.'
-                     '\n5. Нажмите «Подключиться».')
-        text += f'\n\n📦 Тариф: {tariff}\n📅 {date_label}: {end_date:%d.%m.%Y}'
-        if renewed and explicit_id not in (None, ''):
-            text += f'\n📊 +{duration} дней добавлено к вашей подписке'
+        values = {
+            'key_name_line': Fragment(f'\n🔑 Имя ключа: <code>{escape(key_name)}</code>' if key_name else ''),
+            'connection_block': Fragment('\n\n'+render(db_path,'text_paid_connection',subscription_url=link) if link else ''),
+            'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
+        }
+        if renewed:
+            values['added_days_line'] = Fragment(f'\n📊 +{duration} дней добавлено к вашей подписке' if explicit_id not in (None, '') else '')
+        text = render(db_path,'text_paid_renew' if renewed else 'text_paid_key',**values)
         if notifier is None:
             await _telegram_notify(telegram_id, text, link)
         else:

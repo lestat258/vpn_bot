@@ -1,4 +1,5 @@
 from bot_text_defaults import DEFAULT_TEXTS
+from customer_texts import render as customer_text
 from runtime_config import DB_PATH
 from screen_navigation import render_screen, render_command, render_home
 from form_navigation import FORM_SCREEN, PROMO_STATE, current_form_input
@@ -107,11 +108,7 @@ async def cmd_start(message: types.Message):
             try:
                 await message.bot.send_message(
                     chat_id=ref_id,
-                    text=(
-                        "🎉 <b>Новый реферал!</b>\n\n"
-                        "По вашей ссылке зарегистрировался новый пользователь.\n"
-                        "Бонусы начисляются согласно условиям реферальной программы."
-                    ),
+                    text=customer_text(DB_PATH,"text_referral_new"),
                     parse_mode="HTML"
                 )
             except Exception as exc:
@@ -154,7 +151,7 @@ async def install_vpn(message: types.Message):
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
-    await render_command(message,"Выберите подходящий тариф:", keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
+    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
@@ -406,7 +403,7 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
 async def back_to_devices(callback: types.CallbackQuery):
     """Возврат к выбору устройства"""
     await render_screen(callback.message, 
-        "Выберите ваше устройство:",
+        get_setting("text_install_vpn") or DEFAULT_TEXTS["text_install_vpn"],
         reply_markup=get_device_keyboard(),
         parse_mode="HTML"
     )

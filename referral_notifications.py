@@ -59,17 +59,17 @@ def claim(path):
         state="attempting" if valid and available else "skipped"
         db.execute("""UPDATE referral_notification_outbox SET state=?,updated_at=CURRENT_TIMESTAMP
                       WHERE payment_id=? AND state='queued'""",(state,pid))
-        return (pid,recipient,message(name,rate,units,action,promoted,target_ms)) if state=="attempting" else (pid,None,None)
+        return (pid,recipient,message(name,rate,units,action,promoted,target_ms,db=db)) if state=="attempting" else (pid,None,None)
 
 
-def message(name,rate,units,action,promoted,target_ms):
+def message(name,rate,units,action,promoted,target_ms,*,db=None):
+    from customer_texts import render, Fragment
     days=format(Decimal(units)/100,".2f").rstrip("0").rstrip(".").replace(".",",")
-    text=f"🎁 <b>+{days} бонусных дн.</b>\n\n"
-    text+="Ваш друг продлил подписку." if action=="renew" else "Ваш друг оплатил подписку."
-    if promoted:
-        text+=f"\n\n🏆 <b>Новый уровень: {escape(name)}!</b>\nВознаграждение за покупки друзей: {rate}%."
+    description="Ваш друг продлил подписку." if action=="renew" else "Ваш друг оплатил подписку."
+    promotion=Fragment("\n\n"+render(None,"text_referral_promotion",db=db,level=name,rate=rate) if promoted else "")
     expiry=datetime.fromtimestamp(target_ms/1000,timezone.utc).strftime("%d.%m.%Y")
-    return text+f"\n\nСрок действия вашего VPN-ключа увеличен на {days} дн.\n📅 Действует до: {expiry} (UTC)."
+    return render(None,"text_referral_award",db=db,bonus_days=days,purchase_description=description,
+                  promotion_line=promotion,end_date=expiry)
 
 
 def finish(path,pid,state):
