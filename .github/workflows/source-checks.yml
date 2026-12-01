@@ -68,3 +68,8 @@ jobs:
           else
             echo "Payment smoke tests not present in this branch yet"
           fi
+
+      - name: Validate installation and active referral tiers
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -q test_install_navigation test_connect_import test_customer_texts test_referral_accrual test_referral_admin_view test_referral_redemption test_auto_renewal test_referral_settings_policy
