@@ -24,9 +24,9 @@ jobs:
           testdir=$(mktemp -d)
           trap 'rm -rf "$testdir"' EXIT
           mkdir -p "$testdir/data"
-          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" VPN4US_PAYMENT_MODE=test PYTHONDONTWRITEBYTECODE=1 \
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" VPN4US_PAYMENT_MODE=live PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest -v \
-              test_admin_number_key_display test_admin_user_list test_date_display test_dashboard_metrics \
+              test_subscription_traffic test_admin_number_key_display test_admin_user_list test_date_display test_dashboard_metrics \
               test_payment_admin_view test_payment_admin_check test_payment_receipt_resend \
               test_payment_ledger test_payment_fulfillment test_refund_fulfillment \
               test_admin_form_navigation test_persistent_navigation test_callback_navigation test_release_watch_history
