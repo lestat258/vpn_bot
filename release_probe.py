@@ -1,2 +1,2 @@
-"""Harmless marker for autonomous TEST release acceptance."""
-VERSION = "v11-autonomous-release-test"
+"""Harmless marker for STABLE Telegram acceptance."""
+VERSION = "stable-telegram-acceptance-1"
