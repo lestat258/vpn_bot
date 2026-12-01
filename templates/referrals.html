@@ -60,11 +60,16 @@
 {% else %}<p class="ref-note">Нет пользователей по выбранным фильтрам.</p>{% endfor %}
 </div>
 <nav class="ref-pager">Страница {{ page }} из {{ pages }} {% if page>1 %}<a class="btn btn-secondary btn-sm" href="{{ previous }}">Назад</a>{% endif %}{% if page<pages %}<a class="btn btn-secondary btn-sm" href="{{ next }}">Далее</a>{% endif %}</nav></div>
-<div class="card"><div class="card-header">История начислений · {{ event_count|ru_number }}</div>
+<div class="card"><div class="card-header">История начислений и применения · {{ event_count|ru_number }}</div>
 <div class="ref-events">{% for a in events %}<div class="ref-event">
-<div class="ref-line"><strong>{{ a.action }} · {{ a.rate }}%</strong><strong>{% if a.confirmed %}+{% endif %}{{ a.days|ru_number }} дн.</strong></div>
+{% if a.kind=="award" %}<div class="ref-line"><strong>{{ a.action }} · {{ a.rate }}%</strong><strong>{% if a.confirmed %}+{% endif %}{{ a.days|ru_number }} дн.</strong></div>
 <div>Кому: <a href="/users/{{ a.owner }}">{{ a.recipient.username or a.recipient.name or a.owner }}</a> · От: <a href="/users/{{ a.payer }}">{{ a.friend.username or a.friend.name or a.payer }}</a></div>
-<small class="ref-note">{{ a.at }} UTC · {{ a.duration }} дн. покупки · {{ 'Подтверждено' if a.confirmed else 'Не учитывается / требует сверки' }}</small></div>
-{% else %}<p class="ref-note">Начислений за выбранный период нет.</p>{% endfor %}</div>
+<small class="ref-note">{{ a.display_at }} МСК · {{ a.duration }} дн. покупки · {{ 'Подтверждено' if a.confirmed else 'Не учитывается / требует сверки' }}</small>
+{% else %}
+<div class="ref-line"><strong>Применение бонусов</strong><strong>{{ a.days|ru_number }} дн.</strong></div>
+<div>Кому: <a href="/users/{{ a.owner }}">{{ a.recipient.username or a.recipient.name or a.owner }}</a> · Ключ №{{ a.subscription }}</div>
+<small class="ref-note">{{ a.display_at }} МСК · {% if a.state=="done" %}Применено{% elif a.state=="reserved" %}В обработке{% else %}Требует сверки{% endif %}</small>
+{% endif %}</div>
+{% else %}<p class="ref-note">Операций за выбранный период нет.</p>{% endfor %}</div>
 <nav class="ref-pager">Страница {{ event_page }} из {{ event_pages }} {% if event_page>1 %}<a class="btn btn-secondary btn-sm" href="{{ events_previous }}">Назад</a>{% endif %}{% if event_page<event_pages %}<a class="btn btn-secondary btn-sm" href="{{ events_next }}">Далее</a>{% endif %}</nav></div>
 {% endblock %}

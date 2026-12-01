@@ -3,6 +3,8 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing
 from decimal import Decimal
+from datetime import datetime, timezone, timedelta
+from date_display import display_date
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -18,11 +20,22 @@ def days(units):
     return Decimal(units or 0)/100
 
 
+def moscow_date(value):
+    try:
+        stamp=datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            stamp=stamp.replace(tzinfo=timezone.utc)
+        return display_date(stamp.astimezone(timezone(timedelta(hours=3))),with_time=True)
+    except (TypeError,ValueError):
+        return "—"
+
+
 def load_referrals(path, *, month="", query="", level="", status="all", page=1, event_page=1, owner="", page_size=25):
     month=normalize_month(month)
     query=normalize_search(query)
     status=status if status in STATES else "all"
-    owner=str(owner) if str(owner).isascii() and str(owner).isdigit() and 0<int(owner)<2**63 else ""
+    owner=str(owner)
+    owner=owner if 1<=len(owner)<=19 and owner.isascii() and owner.isdigit() and 0<int(owner)<2**63 else ""
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("BEGIN")
         policy=levels(db)
@@ -36,7 +49,7 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
         owners=set(invited)
         awards=defaultdict(list)
         redemptions=defaultdict(list)
-        months=set()
+        months={datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m")}
         if table_exists(db,"referral_purchase_awards"):
             units=credited_units(db)
             valid=valid_predicate(db)
@@ -48,7 +61,7 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
                 owners.add(recipient)
                 if ym: months.add(ym)
                 awards[recipient].append(dict(owner=recipient,payer=payer,action=ACTIONS.get(action,action),
-                    rate=rate,duration=duration,days=days(amount),at=at,month=ym,confirmed=bool(confirmed)))
+                    rate=rate,duration=duration,days=days(amount),at=at,display_at=moscow_date(at),month=ym,confirmed=bool(confirmed)))
         if table_exists(db,"referral_redemptions"):
             for recipient,sub,state,amount,at,ym in db.execute("""
                 SELECT owner,subscription_id,state,centidays,updated_at,strftime('%Y-%m',updated_at,'+3 hours')
@@ -56,7 +69,7 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
             """+unresolved_filter(db)+" ORDER BY updated_at DESC,request_id DESC"):
                 owners.add(recipient)
                 if ym: months.add(ym)
-                redemptions[recipient].append(dict(owner=recipient,subscription=sub,state=state,days=days(amount),at=at,month=ym))
+                redemptions[recipient].append(dict(owner=recipient,subscription=sub,state=state,days=days(amount),at=at,display_at=moscow_date(at),month=ym))
         legacy=defaultdict(set)
         if table_exists(db,"referral_legacy_qualified"):
             for recipient,payer in db.execute("""
@@ -104,11 +117,13 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
         rows.sort(key=lambda r:(-r["paid"],-r["invited"],r["id"]))
         totals={k:sum(r[k] for r in rows) for k in ("invited","paid","legacy","earned","applied","pending","available","period_earned","period_applied","invalid","review")}
         totals["owners"]=len(rows)
-        events=[a for r in rows for a in awards[r["id"]] if selected(a)]
+        events=[dict(a,kind="award") for r in rows for a in awards[r["id"]] if selected(a)]
+        events.extend(dict(a,kind="redemption") for r in rows for a in redemptions[r["id"]] if selected(a))
         events.sort(key=lambda a:a["at"] or "",reverse=True)
         for a in events:
             a["recipient"]=people.get(a["owner"],{})
-            a["friend"]=people.get(a["payer"],{})
+            if a["kind"]=="award":
+                a["friend"]=people.get(a["payer"],{})
         pages=max(1,(len(rows)+page_size-1)//page_size)
         page=min(pages,normalize_page(page))
         event_pages=max(1,(len(events)+49)//50)
