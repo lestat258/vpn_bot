@@ -70,4 +70,6 @@ jobs:
           fi
 
       - name: Validate missing client closure and payment regression
-        run: python -m unittest -v test_admin_key_removal test_refund_fulfillment test_subscription_renewal test_admin_form_navigation test_admin_number_key_display
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -v test_admin_key_removal test_refund_fulfillment test_subscription_renewal test_admin_form_navigation test_admin_number_key_display
