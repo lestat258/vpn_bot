@@ -8,11 +8,12 @@ from urllib.parse import urlencode
 
 from admin_list_filters import fold, normalize_month, normalize_page, normalize_search
 from payment_origin import native_sql
+from admin_date_range import date_range, PERIODS
 
 PAGE_SIZE = 50
 FILTERS = {
     "all": "Все", "new": "Новые", "paid": "Оплаченные до возвратов",
-    "pending": "Ожидают", "canceled": "Отменённые",
+    "no_refund": "Оплачены без возвратов", "pending": "Ожидают", "canceled": "Отменённые",
     "returned": "Возвращённые полностью", "refund": "Все возвраты", "review": "Требуют сверки",
     "historical": "Исторические", "trial": "Пробные доступы",
 }
@@ -25,6 +26,7 @@ WHERE = {
     "all": "1", "new": "is_new=1", "historical": "is_new=0 AND is_trial=0",
     "trial": "is_trial=1",
     "paid": "status='paid' AND amount_rub>0",
+    "no_refund": "status='paid' AND amount_rub>0 AND COALESCE(refund_state,'none')='none'",
     "returned": "refund_state='full_done'", "pending": "status='pending'",
     "canceled": "status='canceled'", "refund": "has_refund=1",
     "review": "is_new=1 AND needs_review=1",
@@ -74,9 +76,10 @@ def display_date(value, is_new):
         return str(value) + " (из базы)"
 
 
-def load_journal(path, selected="all", page=1, *, month="", query=""):
+def load_journal(path, selected="all", page=1, *, month="", query="", period="", start="", end="", all_rows=False):
     selected = selected if isinstance(selected, str) and selected in FILTERS else "all"
     page, month, query = normalize_page(page), normalize_month(month), normalize_search(query)
+    period,month,start,end=date_range(period,month,start,end)
     cte = """WITH journal AS (
         SELECT p.id,p.amount_rub,p.status,p.created_at,p.payment_id,p.telegram_id,
           p.tariff_id,u.first_name AS customer,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
@@ -96,13 +99,14 @@ def load_journal(path, selected="all", page=1, *, month="", query=""):
     ), dated AS (
         SELECT *, CASE WHEN is_new=1 OR is_trial=1
             THEN strftime('%Y-%m', created_at, '+3 hours')
-            ELSE strftime('%Y-%m', created_at) END AS month
+            ELSE strftime('%Y-%m', created_at) END AS month,
+            CASE WHEN is_new=1 OR is_trial=1 THEN date(created_at,'+3 hours') ELSE date(created_at) END AS order_day
         FROM journal
     ) """
     predicates, args = [WHERE[selected]], []
-    if month:
-        predicates.append("month=?")
-        args.append(month)
+    if start:
+        predicates.append("order_day BETWEEN ? AND ?")
+        args.extend((start,end))
     if query:
         needle = query.removeprefix("#").removeprefix("@").casefold()
         if needle:
@@ -138,8 +142,10 @@ def load_journal(path, selected="all", page=1, *, month="", query=""):
         count=db.execute(cte+"SELECT COUNT(*) FROM dated WHERE "+predicate,args).fetchone()[0]
         pages=max(1,(count+PAGE_SIZE-1)//PAGE_SIZE)
         page=min(page,pages)
+        if all_rows and count>20000:
+            raise ValueError("Слишком много записей для Excel (лимит 20 000). Уточните период.")
         rows=db.execute(cte+"SELECT * FROM dated WHERE "+predicate+
-                        " ORDER BY id DESC LIMIT ? OFFSET ?",(*args,PAGE_SIZE,(page-1)*PAGE_SIZE)).fetchall()
+                        " ORDER BY id DESC LIMIT ? OFFSET ?",(*args,count if all_rows else PAGE_SIZE,0 if all_rows else (page-1)*PAGE_SIZE)).fetchall()
         items=[]
         for raw in rows:
             row=dict(raw)
@@ -165,8 +171,9 @@ def load_journal(path, selected="all", page=1, *, month="", query=""):
                     row[field+"_display"] = {"label":"Не применяется","style":"secondary"}
             row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
-    navigation = {"filter": selected, "month": month, "q": query}
+    navigation = {"filter": selected, "month": month, "q": query,"period":period,"start":start,"end":end}
     return {"payments":items,"stats":stats,"filters":FILTERS,"selected":selected,
             "page":page,"pages":pages,"count":count,"month":month,"months":months,"q":query,
+            "period":period,"periods":PERIODS,"start":start,"end":end,"export_query":urlencode(navigation),
             "previous_query":urlencode({**navigation,"page":max(1,page-1)}),
             "next_query":urlencode({**navigation,"page":min(pages,page+1)})}
