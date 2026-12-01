@@ -68,3 +68,8 @@ jobs:
           else
             echo "Payment smoke tests not present in this branch yet"
           fi
+
+      - name: Validate Excel with independent reader and financial filters
+        run: |
+          python -m pip install openpyxl==3.1.5
+          python -m unittest -v test_admin_excel test_payment_admin_view test_admin_user_list
