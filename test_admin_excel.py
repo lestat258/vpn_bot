@@ -68,8 +68,16 @@ class ExcelAndPeriods(unittest.TestCase):
         book=load_workbook(BytesIO(user_report(self.path,query="qa")))
         self.assertEqual(book["Пользователи"].max_row,2)
         self.assertEqual(book["Подписки"].max_row,2)
+        self.assertEqual(book["Пользователи"]["G2"].value,0)
+        self.assertEqual(book["Пользователи"]["H2"].value,"0")
     def test_full_no_secrets(self):
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+              CREATE TABLE referral_purchase_awards(payment_id TEXT,payer_id INTEGER,recipient_id INTEGER,subscription_id INTEGER,duration_days INTEGER,level_name TEXT,rate_percent INTEGER,centidays INTEGER,credited_centidays INTEGER,action TEXT,created_at TEXT);
+              INSERT INTO referral_purchase_awards VALUES('1',2,3,1,30,'Level',15,450,500,'new_key','2026-11-01');
+            """)
         book=load_workbook(BytesIO(full_report(self.path)))
+        self.assertEqual(book["Реферальные начисления"]["I2"].value,5)
         self.assertIn("Оплаты",book.sheetnames)
         self.assertIn("Подписки",book.sheetnames)
         for sheet in book:

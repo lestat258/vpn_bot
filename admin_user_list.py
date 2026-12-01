@@ -78,12 +78,17 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
             ORDER BY datetime(created_at) DESC,id DESC LIMIT ? OFFSET ?
         """, (*values, count if all_rows else page_size, 0 if all_rows else (page-1)*page_size)).fetchall()
         keys_by_user = {}
+        export_details = {}
         if include_keys and users:
             # One batched query in the same read-only snapshot, not one query per card.
             ids = [row[1] for row in users]
             for offset in range(0,len(ids),500):
                 batch=ids[offset:offset+500]
                 placeholders = ",".join("?" for _ in batch)
+                if all_rows:
+                    for tid,balance,referrer in db.execute(
+                        f"SELECT telegram_id,balance,referrer_id FROM users WHERE telegram_id IN ({placeholders})",batch):
+                        export_details[tid]=(balance,referrer)
                 for tid, name, end, state in db.execute(f"""
                     SELECT telegram_id, xui_email, end_date,
                         CASE WHEN is_active=1 AND
@@ -105,4 +110,4 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
     return {"users": users, "total_users": total, "active_users": active,
             "inactive_users": inactive, "blocked_users": blocked, "count": count, "pages": pages,
             "page": page, "selected": status, "filters": USER_FILTERS, "month": month,
-            "months": months, "q": query, "keys_by_user": keys_by_user}
+            "months": months, "q": query, "keys_by_user": keys_by_user,"export_details":export_details}

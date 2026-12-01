@@ -47,6 +47,7 @@ def cell(value,address,header=False):
 def workbook(sheets):
     out=BytesIO()
     total=0
+    xml_size=0
     with ZipFile(out,"w",compression=ZIP_DEFLATED,compresslevel=5) as z:
         links=[];names=[];types=[]
         for i,(name,headers,rows) in enumerate(sheets,1):
@@ -65,7 +66,10 @@ def workbook(sheets):
             parts.append('</cols><sheetData>')
             for r,values in enumerate([headers,*rows],1):
                 if len(values)!=len(headers):raise ValueError("Некорректная строка отчёта")
-                parts.append(f'<row r="{r}">'+''.join(cell(v,column(c)+str(r),r==1) for c,v in enumerate(values,1))+'</row>')
+                row=f'<row r="{r}">'+''.join(cell(v,column(c)+str(r),r==1) for c,v in enumerate(values,1))+'</row>'
+                xml_size+=len(row.encode("utf-8"))
+                if xml_size>32*1024*1024:raise ValueError("Отчёт слишком большой. Используйте фильтры.")
+                parts.append(row)
             parts.append('</sheetData><autoFilter ref="A1:'+last+'"/></worksheet>')
             z.writestr(f"xl/worksheets/sheet{i}.xml","".join(parts))
             names.append(f'<sheet name={quoteattr(name)} sheetId="{i}" r:id="rId{i}"/>')
@@ -105,10 +109,11 @@ def user_report(path,**filters):
     data=load_users(path,include_keys=True,all_rows=True,**filters)
     users=[];keys=[]
     for u in data["users"]:
-        users.append((text_id(u[1]),u[3],u[2],u[7],"Да" if u[4] else "Нет","Да" if u[6] else "Нет"))
+        balance,referrer=data["export_details"][u[1]]
+        users.append((text_id(u[1]),u[3],u[2],u[7],"Да" if u[4] else "Нет","Да" if u[6] else "Нет",balance,text_id(referrer)))
         for k in data["keys_by_user"].get(u[1],[]):
             keys.append((text_id(u[1]),k["name"],k["end_date"],{"active":"Активен","expired":"Истёк","inactive":"Неактивен"}[k["state"]]))
-    return workbook([("Пользователи",("Telegram ID","Имя","Username","Регистрация","Активный ключ","Заблокирован"),users),
+    return workbook([("Пользователи",("Telegram ID","Имя","Username","Регистрация","Активный ключ","Заблокирован","Баланс, руб.","Пригласил"),users),
                      ("Подписки",("Telegram ID","Имя ключа","Дата окончания","Статус"),keys)])
 
 # Every expression is a fixed source-owned allowlist. No SELECT * and no
@@ -140,6 +145,8 @@ def full_report(path):
         for name,table,fields in TABLES:
             if table not in existing:continue
             columns,headers=zip(*fields)
+            if table=="referral_purchase_awards" and "credited_centidays" in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
+                columns=tuple("COALESCE(credited_centidays,centidays)/100.0" if c=="centidays/100.0" else c for c in columns)
             sheets.append((name,headers,select_rows(db,"SELECT "+",".join(columns)+" FROM "+table)))
         sheets.insert(2,("Оплаты",("Заказ","ID платежа","Telegram ID","Тариф ID","Сумма, руб.","Статус","Дата заказа","Происхождение","Статус провайдера","Исполнение","ФНС","Возврат","Подписка"),
             select_rows(db,"""SELECT p.id,p.payment_id,CAST(p.telegram_id AS TEXT),p.tariff_id,p.amount_rub,p.status,p.created_at,p.origin,
