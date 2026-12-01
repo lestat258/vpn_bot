@@ -6,6 +6,7 @@ import sqlite3
 import time
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from referral_accrual import snapshot
+from customer_texts import render, Fragment
 
 
 def days(n):
@@ -30,10 +31,7 @@ def screen(path,user_id,username,page):
             mark="✅" if target<=s["paid"] else "🔒"
             suffix=" — ваш уровень" if target==threshold else ""
             lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nОт {target} платящих друзей")
-        lines.extend(["","<b>Как это работает?</b>",
-                      "Приглашайте друзей и получайте бонусные дни за каждую их платную покупку и продление.",
-                      "Чем больше платящих друзей, тем выше уровень и вознаграждение.",
-                      "Дни автоматически добавляются к действующему ключу. Бонус округляется вверх."])
+        lines.extend(["",render(path,"text_referral_terms")])
         return "\n".join(lines),keyboard(back)
     if page=="history":
         lines=["📊 <b>История начислений</b>","Последние 10 операций:"]
@@ -83,13 +81,7 @@ def screen(path,user_id,username,page):
         if not choices:
             lines.append("Нет действующих ключей.")
         return "\n\n".join(lines),keyboard(*buttons,("🔙 Назад","referral_spend"))
-    lines=["🎁 <b>Реферальная программа</b>","",
-           f"🏅 Ваш уровень: <b>{escape(name)}</b>",
-           f"Вознаграждение: <b>{rate}%</b>","",
-           f"👥 Приглашено друзей: {s['invited']}",
-           f"💳 Платящие рефералы: {s['paid']}",
-           f"🎁 Подтверждено бонусов: {days(s['centidays'])} дн.",
-           f"📅 Начислено за месяц: {days(s['month_centidays'])} дн.",""]
+    lines=[]
     if s["next"]:
         target,label,percent=s["next"]
         filled=min(10,s["paid"]*10//target)
@@ -98,9 +90,10 @@ def screen(path,user_id,username,page):
                       f"Ещё {target-s['paid']} платящих друзей до повышения."])
     else:
         lines.append("🏆 Достигнут максимальный уровень!")
-    lines.extend(["","🔗 Ваша ссылка:",f"<code>https://t.me/{escape(username)}?start=ref_{user_id}</code>"])
-    if not s["enabled"]:
-        lines.append("\n⚠️ Начисление пока не активировано.")
-    return "\n".join(lines),keyboard(("🏆 Все уровни и условия","referral_levels"),
+    text=render(path,"text_referral_main",level=name,rate=rate,invited=s["invited"],paid=s["paid"],
+        earned_days=days(s["centidays"]),month_days=days(s["month_centidays"]),
+        progress=Fragment("\n".join(lines)),referral_url=f"https://t.me/{username}?start=ref_{user_id}",
+        disabled_notice=Fragment("\n⚠️ Начисление пока не активировано." if not s["enabled"] else ""))
+    return text,keyboard(("🏆 Все уровни и условия","referral_levels"),
         ("🎁 Бонусные дни","referral_spend"),("📊 История начислений","referral_history"),
         ("🔙 Назад","back_to_main"))

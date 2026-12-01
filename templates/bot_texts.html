@@ -7,9 +7,10 @@
 
 <div class="alert alert-info">
     <strong>ℹ️</strong> Одно поле = одно сообщение. Поддерживается HTML.
-    Показаны действующие сообщения. Предпросмотр приблизительный, ссылки неактивны. Пустые поля не перезаписывают текст.
+    Показаны действующие сообщения. Переменные в фигурных скобках заменяются актуальными данными. Не удаляйте обязательные переменные. Предпросмотр приблизительный, ссылки неактивны. Пустые поля не перезаписывают текст.
 </div>
 
+{% if validation_error %}<div class="alert alert-danger" role="alert">{{ validation_error }}. Ни одно изменение не сохранено.</div>{% endif %}
 {% if request.query_params.get("saved") == "1" %}<div class="alert alert-success">Тексты сохранены.</div>{% endif %}
 <div class="card">
     <div class="card-header">
@@ -18,21 +19,23 @@
     <div class="card-body">
         <form method="POST" action="/bot-texts">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            {% for key, label in [
-                ('text_welcome', '🎉 Приветственное (первое сообщение)'),
-                ('text_install_vpn', '📥 Установить VPN — общий текст'),
-                ('text_android_instruction', '🤖 Инструкция для Android'),
-                ('text_ios_instruction', '🍏 Инструкция для iOS'),
-                ('text_windows_instruction', '💻 Инструкция для Windows'),
-                ('text_faq', '❓ Вопросы (FAQ)')
-            ] %}
+            {% for group, items in groups.items() %}
+            <h3 style="margin:22px 0 12px;font-size:1.15rem">{{ group }}</h3>
+            {% for item in items %}
+            {% set key = item.key %}
+            {% set label = item.label %}
             <details class="message-editor" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
                 <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div class="mode-switch" role="group" aria-label="Режим редактирования"><button type="button" class="btn visual-toggle" aria-pressed="false">Визуальный</button><button type="button" class="btn html-toggle" aria-pressed="true">HTML</button></div><div class="visual-editor form-control" contenteditable="true" role="textbox" aria-multiline="true" aria-label="{{ label }}" hidden style="white-space:pre-wrap;min-height:180px;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;font-size:16px"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button><button type="button" class="btn btn-secondary" data-tag="u"><u>Ч</u></button><button type="button" class="btn btn-secondary" data-tag="s"><s>З</s></button><button type="button" class="btn btn-secondary insert-link">Ссылка</button></div>
+                {% if item.protected_header %}<p style="font-size:.9rem">Заголовок добавляется автоматически, чтобы сохранить работу кнопок.</p>{% endif %}
+                {% if item.variables %}<div class="template-vars" style="font-size:.9rem;overflow-wrap:anywhere;margin-bottom:8px">Обязательные переменные:
+                    {% for variable in item.variables %}<code>{{ '{' ~ variable ~ '}' }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+                </div>{% endif %}
                 <div class="btn-group" style="margin-bottom:8px"><button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button></div><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
                           rows="10" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
                 
             </details>
+            {% endfor %}
             {% endfor %}
 
             <div class="mt-4">
