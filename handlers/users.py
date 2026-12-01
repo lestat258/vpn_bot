@@ -240,7 +240,8 @@ async def render_install_choices(callback, device, *, force_select=False):
     device_names = {
         'android': 'Android',
         'ios': 'iOS',
-        'windows': 'Windows'
+        'windows': 'Windows',
+        'macos': 'macOS'
     }
     if device not in device_names:
         await callback.answer("Неизвестное устройство", show_alert=True)
@@ -305,7 +306,7 @@ async def device_key_selected(callback: types.CallbackQuery):
     try:
         _, _, device, raw_id = callback.data.split("_")
         sub_id = int(raw_id)
-        if device not in ("android", "ios", "windows") or sub_id <= 0:
+        if device not in ("android", "ios", "windows", "macos") or sub_id <= 0:
             raise ValueError
     except ValueError:
         await callback.answer("Некорректный выбор", show_alert=True)
@@ -314,7 +315,8 @@ async def device_key_selected(callback: types.CallbackQuery):
     device_names = {
         'android': 'Android',
         'ios': 'iOS',
-        'windows': 'Windows'
+        'windows': 'Windows',
+        'macos': 'macOS'
     }
     device_name = device_names.get(device, device)
 
@@ -350,7 +352,8 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
     instructions = {
         'android': get_setting('text_android_instruction') or DEFAULT_TEXTS['text_android_instruction'],
         'ios': get_setting('text_ios_instruction') or DEFAULT_TEXTS['text_ios_instruction'],
-        'windows': get_setting('text_windows_instruction') or DEFAULT_TEXTS['text_windows_instruction']
+        'windows': get_setting('text_windows_instruction') or DEFAULT_TEXTS['text_windows_instruction'],
+        'macos': get_setting('text_macos_instruction') or DEFAULT_TEXTS['text_macos_instruction']
     }
 
     # The source of truth is the subscription's stored URL, not a random
@@ -370,17 +373,19 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
                         "Скопируйте ссылку ниже и добавьте подписку в Incy")
     text = f"📦 <b>Тариф: {escape(tariff_name)}</b>\n\n" + text
 
-    if device == 'windows':
+    if device in ('windows', 'macos'):
         text += f"\n\n🔗 <b>Ваша ссылка:</b>\n<code>{escape(link)}</code>"
+        download = "https://github.com/INCY-DEV/incy-platforms" if device == "windows" else "https://apps.apple.com/us/app/incy/id6756943388"
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
+            [types.InlineKeyboardButton(text="💻 Скачать Incy", url=download)],
             [types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)]
         ])
     else:
         if device == 'ios':
-            app_store_link = "https://apps.apple.com/ru/app/incy/id6756943388"
-            button_text = "📲 Скачать Incy (App Store)"
+            app_store_link = "https://apps.apple.com/ru/app/incy-connect/id6821720827"
+            button_text = "📲 Incy Connect (App Store РФ, аналог)"
         else:
-            app_store_link = "https://play.google.com/store/apps/details?id=llc.itdev.incy"
+            app_store_link = "https://play.google.com/store/apps/details?id=llc.itdev.incy&pcampaignid=web_share"
             button_text = "📲 Скачать Incy (Google Play)"
 
         text += f"\n\n🔗 <b>Ваша ссылка для подключения:</b>\n<code>{escape(link)}</code>"
@@ -393,10 +398,10 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
             if url:
                 text += "\n\n⚡ Нажмите «Установка в 1 клик» и выберите установленный VPN-клиент."
                 buttons.append([types.InlineKeyboardButton(text="⚡ Установка в 1 клик",url=url)])
-        buttons.extend([
-            [types.InlineKeyboardButton(text=button_text, url=app_store_link)],
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)]
-        ])
+        buttons.append([types.InlineKeyboardButton(text=button_text, url=app_store_link)])
+        if device == "ios":
+            buttons.append([types.InlineKeyboardButton(text="📲 Оригинальный Incy (App Store)", url="https://apps.apple.com/us/app/incy/id6756943388")])
+        buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)])
         kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 

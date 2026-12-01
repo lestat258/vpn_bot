@@ -40,6 +40,7 @@ def get_device_keyboard():
         [InlineKeyboardButton(text="🤖 Android", callback_data="device_android")],
         [InlineKeyboardButton(text="🍏 iOS", callback_data="device_ios")],
         [InlineKeyboardButton(text="💻 Windows", callback_data="device_windows")],
+        [InlineKeyboardButton(text="🍎 macOS", callback_data="device_macos")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)

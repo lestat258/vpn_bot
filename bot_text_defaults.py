@@ -24,21 +24,28 @@ DEFAULT_TEXTS = {
 ),
     "text_android_instruction": (
 "📱 <b>Настройка для Android</b>\n\n"
-"1. Установите Incy из Google Play\n"
+"1. Рекомендуем Incy из Google Play\n"
 "2. Скопируйте ссылку ниже и добавьте подписку в Incy\n"
 "3. Подтвердите импорт подписки\n"
 "4. Нажмите «Подключиться»"
 ),
     "text_ios_instruction": (
 "🍏 <b>Настройка для iOS</b>\n\n"
-"1. Установите Incy из App Store\n"
+"1. Рекомендуем Incy. В российском App Store доступен альтернативный Incy Connect.\n"
 "2. Скопируйте ссылку ниже и добавьте подписку в Incy\n"
 "3. Подтвердите импорт подписки\n"
 "4. Нажмите «Подключиться»"
 ),
+    "text_macos_instruction": (
+"🍎 <b>Настройка для macOS</b>\n\n"
+"1. Скачайте рекомендуемый клиент Incy\n"
+"2. Скопируйте ссылку ниже\n"
+"3. Импортируйте подписку в приложении\n"
+"4. Нажмите «Подключиться»"
+),
     "text_windows_instruction": (
 "💻 <b>Настройка для Windows</b>\n\n"
-"1. Скачайте Incy\n"
+"1. Скачайте рекомендуемый клиент Incy\n"
 "2. Скопируйте ссылку ниже\n"
 "3. Импортируйте ссылку\n"
 "4. Нажмите «Подключиться»"
@@ -49,7 +56,7 @@ DEFAULT_TEXTS = {
 CUSTOM_TEXTS = {
     "text_paid_key": ("Покупка и продление", "Выдача оплаченного ключа", "✅ <b>Ваш VPN-ключ!</b>{key_name_line}{connection_block}\n\n📦 Тариф: {tariff}\n📅 Действует до: {end_date}"),
     "text_paid_renew": ("Покупка и продление", "Успешное продление", "✅ <b>Подписка продлена!</b>{key_name_line}{connection_block}\n\n📦 Тариф: {tariff}\n📅 Новая дата окончания: {end_date}{added_days_line}"),
-    "text_paid_connection": ("Покупка и продление", "Инструкция в сообщении выдачи ключа", "<code>{subscription_url}</code>\n☝️ Нажмите, чтобы скопировать.\n\n📱 <b>Инструкция</b>\n1. Установите Incy на ваше устройство:\n🍎 <a href=\"https://apps.apple.com/ru/app/incy/id6756943388\">Apple</a>\n🤖 <a href=\"https://play.google.com/store/apps/details?id=llc.itdev.incy\">Android</a>\n💻 <a href=\"https://github.com/INCY-DEV/incy-platforms\">Windows</a>\n2. Скопируйте ссылку выше.\n3. Откройте Incy и нажмите «Вставить».\n4. После импорта выберите подключение.\n5. Нажмите «Подключиться»."),
+    "text_paid_connection": ("Покупка и продление", "Инструкция в сообщении выдачи ключа", "<code>{subscription_url}</code>\n☝️ Нажмите, чтобы скопировать.\n\n📱 <b>Инструкция</b>\n1. Установите Incy на ваше устройство:\n🍎 <a href=\"https://apps.apple.com/ru/app/incy-connect/id6821720827\">iOS (Incy Connect, аналог для РФ)</a>\n🍏 <a href=\"https://apps.apple.com/us/app/incy/id6756943388\">iOS (оригинальный Incy)</a>\n🤖 <a href=\"https://play.google.com/store/apps/details?id=llc.itdev.incy&amp;pcampaignid=web_share\">Android</a>\n💻 <a href=\"https://github.com/INCY-DEV/incy-platforms\">Windows</a>\n🍎 <a href=\"https://apps.apple.com/us/app/incy/id6756943388\">macOS</a>\n2. Скопируйте ссылку выше.\n3. Откройте Incy и нажмите «Вставить».\n4. После импорта выберите подключение.\n5. Нажмите «Подключиться»."),
     "text_trial_key": ("Покупка и продление", "Выдача пробного ключа (текст под системным заголовком)", "📦 Тариф: {tariff}\n📅 Действует до: {end_date}\n📦 Трафик: 20 ГБ\n📱 Лимит IP: 10\n\n🔗 <b>Ссылка для подключения:</b>\n<code>{subscription_url}</code>\n☝️ Нажмите, чтобы скопировать."),
     "text_trial_unavailable": ("Покупка и продление", "Пробный доступ уже использован", "❌ Вы уже использовали пробный доступ.\n\nДля продолжения выберите платный тариф в разделе «📋 Купить ключ»."),
     "text_trial_link_missing": ("Покупка и продление", "Пробный ключ выдан, ссылка недоступна", "Пробный ключ создан. Откройте «Профиль» → «Мои ключи», чтобы получить ссылку."),
@@ -96,6 +103,7 @@ LEGACY_TEXTS = {
     'text_android_instruction': ('Инструкции', '🤖 Инструкция для Android'),
     'text_ios_instruction': ('Инструкции', '🍏 Инструкция для iOS'),
     'text_windows_instruction': ('Инструкции', '💻 Инструкция для Windows'),
+    'text_macos_instruction': ('Инструкции', '🍎 Инструкция для macOS'),
     'text_faq': ('Основные', '❓ Вопросы (FAQ)'),
 }
 TEXT_LABELS = {**LEGACY_TEXTS, **{key: value[:2] for key,value in CUSTOM_TEXTS.items()}}
