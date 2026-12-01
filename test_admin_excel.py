@@ -77,7 +77,7 @@ class ExcelAndPeriods(unittest.TestCase):
               INSERT INTO referral_purchase_awards VALUES('1',2,3,1,30,'Level',15,450,500,'new_key','2026-11-01');
             """)
         book=load_workbook(BytesIO(full_report(self.path)))
-        self.assertEqual(book["Реферальные начисления"]["I2"].value,5)
+        self.assertEqual(book["Реферальные начисления"]["H2"].value,5)
         self.assertIn("Оплаты",book.sheetnames)
         self.assertIn("Подписки",book.sheetnames)
         for sheet in book:
