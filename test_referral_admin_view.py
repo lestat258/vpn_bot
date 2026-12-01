@@ -65,6 +65,28 @@ class ReferralAdminTests(unittest.TestCase):
         self.assertEqual(load_referrals(self.path,month="2026-11",status="activity")["totals"]["owners"],1)
         self.assertEqual(load_referrals(self.path,month="2026-12",status="review")["totals"]["owners"],1)
         self.assertEqual(load_referrals(self.path,query="@other",level="1")["totals"]["owners"],1)
+    def test_active_tier_separates_history_and_current_clients(self):
+        self.add_awards()
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                INSERT INTO settings VALUES('referral_active_tiers_enabled','true');
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,price_rub REAL);
+                INSERT INTO tariffs VALUES(1,120);
+                CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,
+                    tariff_id INTEGER,is_active INTEGER,end_date TEXT);
+                INSERT INTO subscriptions VALUES(10,2,1,1,'2099-12-01'),
+                    (11,3,1,1,'2000-01-01');
+                ALTER TABLE referral_purchase_awards ADD COLUMN subscription_id INTEGER;
+                UPDATE referral_purchase_awards SET subscription_id=10 WHERE payer_id=2;
+            """)
+        v=load_referrals(self.path,owner="1")
+        self.assertEqual(v["totals"]["paid"],1)
+        self.assertEqual(v["totals"]["historical"],2)
+        self.assertEqual(v["totals"]["legacy"],2)
+        self.assertEqual(v["totals"]["earned"],3)
+        self.assertEqual([(c["paid"],c["historical"]) for c in v["rows"][0]["children"]],
+                         [(True,True),(False,True)])
+
     def test_template_and_no_exposed_payment_identifiers(self):
         self.add_awards()
         v=load_referrals(self.path,owner="1")

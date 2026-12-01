@@ -25,6 +25,7 @@ def screen(path,user_id,username,page):
     except (sqlite3.Error,ValueError,TypeError):
         return "⚠️ Реферальная статистика временно недоступна.",keyboard(("🔙 Назад","back_to_main"))
     threshold,name,rate=s["current"]
+    policy_note="\n\nУровень зависит от друзей с действующей платной подпиской. При окончании срока уровень пересчитывается; ранее заработанные дни сохраняются." if s.get("active_tiers") else ""
     if page=="levels":
         lines=["🏆 <b>Уровни и условия</b>",""]
         for i,(target,label,percent) in enumerate(s["levels"],1):
@@ -32,7 +33,7 @@ def screen(path,user_id,username,page):
             suffix=" — ваш уровень" if target==threshold else ""
             lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nОт {target} платящих друзей")
         lines.extend(["",render(path,"text_referral_terms")])
-        return "\n".join(lines),keyboard(back)
+        return "\n".join(lines)+policy_note,keyboard(back)
     if page=="history":
         lines=[]
         for date,action,duration,percent,units,valid in s["history"]:
@@ -95,6 +96,6 @@ def screen(path,user_id,username,page):
         earned_days=days(s["centidays"]),month_days=days(s["month_centidays"]),
         progress=Fragment("\n".join(lines)),referral_url=f"https://t.me/{username}?start=ref_{user_id}",
         disabled_notice=Fragment("\n⚠️ Начисление пока не активировано." if not s["enabled"] else ""))
-    return text,keyboard(("🏆 Все уровни и условия","referral_levels"),
+    return text+policy_note,keyboard(("🏆 Все уровни и условия","referral_levels"),
         ("🎁 Бонусные дни","referral_spend"),("📊 История начислений","referral_history"),
         ("🔙 Назад","back_to_main"))

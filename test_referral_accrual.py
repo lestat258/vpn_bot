@@ -72,6 +72,60 @@ class ReferralAccrualTests(unittest.TestCase):
         self.sql("INSERT INTO subscriptions VALUES(?,?)",uid*10,uid)
         self.sql("INSERT INTO payments VALUES(?,?,1,120,'pending')",str(uid),uid)
 
+    def enable_active_tiers(self):
+        self.sql("CREATE TABLE tariffs(id INTEGER PRIMARY KEY, price_rub REAL)")
+        self.sql("INSERT INTO tariffs VALUES(1,120),(2,0)")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN tariff_id INTEGER DEFAULT 1")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN end_date TEXT DEFAULT '2099-12-01'")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN is_active INTEGER DEFAULT 1")
+        self.sql("INSERT INTO settings VALUES('referral_active_tiers_enabled','true')")
+
+    def test_active_tier_drops_without_repricing_earned_days(self):
+        for uid in range(11,15):
+            self.add_friend(uid)
+        self.enable_active_tiers()
+        self.finish()
+        for uid in range(11,15):
+            self.finish(str(uid),uid*10)
+        before=snapshot(self.path,3)
+        self.assertEqual(before["current"],(5,"Партнёр",20))
+        self.assertEqual(before["centidays"],1800)
+        self.sql("UPDATE subscriptions SET end_date='2000-01-01' WHERE telegram_id=11")
+        after=snapshot(self.path,3)
+        self.assertEqual(after["paid"],4)
+        self.assertEqual(after["current"],(1,"Новичок",10))
+        self.assertEqual(after["centidays"],1800)
+        self.finish("second",41,30,"renew")
+        self.assertEqual(snapshot(self.path,3)["centidays"],2100)
+        self.sql("UPDATE subscriptions SET end_date='2099-12-01' WHERE telegram_id=11")
+        self.sql("INSERT INTO payments VALUES('renew11',11,1,120,'pending')")
+        self.finish("renew11",110,30,"renew")
+        self.assertEqual(snapshot(self.path,3)["current"],(5,"Партнёр",20))
+        self.assertEqual(snapshot(self.path,3)["centidays"],2700)
+
+    def test_active_tier_legacy_and_trial_and_blocked(self):
+        self.seed_legacy()
+        self.enable_active_tiers()
+        self.sql("UPDATE subscriptions SET is_active=0 WHERE telegram_id=11")
+        self.sql("UPDATE subscriptions SET tariff_id=2 WHERE telegram_id=12")
+        s=snapshot(self.path,3)
+        self.assertEqual(s["paid"],1)
+        self.assertEqual(s["centidays"],0)
+        self.sql("UPDATE users SET is_blocked=1 WHERE telegram_id=4")
+        self.assertEqual(snapshot(self.path,3)["paid"],0)
+        self.assertEqual(snapshot(self.path,3)["current"],(0,"Без уровня",0))
+
+    def test_active_tier_modern_payment_must_match_active_key(self):
+        self.enable_active_tiers()
+        self.finish("first",40)
+        self.assertEqual(snapshot(self.path,3)["paid"],1)
+        self.sql("UPDATE subscriptions SET is_active=0 WHERE id=40")
+        # A second, not yet paid key cannot qualify on the first key's payment.
+        self.assertEqual(snapshot(self.path,3)["paid"],0)
+        self.assertEqual(snapshot(self.path,3)["centidays"],300)
+        self.finish("second",41)
+        self.assertEqual(snapshot(self.path,3)["paid"],1)
+
     def test_only_direct_referrer_receives_reward(self):
         self.finish()
         self.assertEqual(self.awards(),[(3,1,10,300)])

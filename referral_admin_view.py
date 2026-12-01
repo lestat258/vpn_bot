@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from admin_list_filters import normalize_month, normalize_search, normalize_page
-from referral_accrual import table_exists, levels, tier, qualified, valid_predicate, credited_units, setting
+from referral_accrual import table_exists, levels, tier, qualified, level_payers, active_tiers, valid_predicate, credited_units, setting
 from referral_redemption import spent, unresolved_filter
 
 ACTIONS={"new_key":"Новый ключ","renew":"Продление"}
@@ -88,7 +88,8 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
                 continue
             if query and query.removeprefix("@").casefold() not in (" ".join(str(person.get(k) or "") for k in ("id","username","name"))).casefold():
                 continue
-            payers=qualified(db,recipient)
+            history=qualified(db,recipient)
+            payers=level_payers(db,recipient)
             current=tier(policy,len(payers))
             if level and current[0]!=int(level):
                 continue
@@ -109,13 +110,13 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
             children=[]
             for child,registered in sorted(invited[recipient]):
                 c=people.get(child,dict(id=child,username=None,name=None))
-                children.append(dict(c,registered=registered,paid=child in payers,legacy=child in legacy[recipient]))
-            rows.append(dict(person,invited=len(children),paid=len(payers),legacy=len(legacy[recipient]),
+                children.append(dict(c,registered=registered,paid=child in payers,historical=child in history,legacy=child in legacy[recipient]))
+            rows.append(dict(person,invited=len(children),paid=len(payers),historical=len(history),legacy=len(legacy[recipient]),
                 level=current[1],rate=current[2],next_level=next((x for x in policy if x[0]>len(payers)),None),
                 earned=earn,applied=applied,pending=pending,available=earn-days(spent(db,recipient)),
                 period_earned=period_earn,period_applied=period_apply,invalid=invalid,review=review,children=children))
         rows.sort(key=lambda r:(-r["paid"],-r["invited"],r["id"]))
-        totals={k:sum(r[k] for r in rows) for k in ("invited","paid","legacy","earned","applied","pending","available","period_earned","period_applied","invalid","review")}
+        totals={k:sum(r[k] for r in rows) for k in ("invited","paid","historical","legacy","earned","applied","pending","available","period_earned","period_applied","invalid","review")}
         totals["owners"]=len(rows)
         events=[dict(a,kind="award") for r in rows for a in awards[r["id"]] if selected(a)]
         events.extend(dict(a,kind="redemption") for r in rows for a in redemptions[r["id"]] if selected(a))
@@ -138,5 +139,6 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
                     events=events[(event_page-1)*50:event_page*50],event_count=len(events),
                     previous=url(page-1,event_page),next=url(page+1,event_page),
                     events_previous=url(page,event_page-1),events_next=url(page,event_page+1),
+                    active_tiers=active_tiers(db),
                     accrual_requested=setting(db,"referral_accrual_enabled")=="true",
                     redemption_requested=setting(db,"referral_redeem_enabled")=="true")
