@@ -12,7 +12,6 @@ from .analytics import analytics_router
 from .backup import backup_router
 from .settings import settings_router
 from .security import security_router
-from .rate_limits import rate_limits_router
 
 __all__ = [
     'auth_router',
@@ -27,5 +26,4 @@ __all__ = [
     'backup_router',
     'settings_router',
     'security_router',
-    'rate_limits_router',
 ]

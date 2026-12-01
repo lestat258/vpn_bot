@@ -1,6 +1,7 @@
 """
 Вспомогательные функции для бота
 """
+from runtime_config import DB_PATH
 import hashlib
 import sqlite3
 import logging
@@ -11,7 +12,6 @@ from typing import Optional, Tuple, List, Dict
 from xui_client import XUIClient
 from server_manager import server_manager
 
-DB_PATH = '/opt/vpn-bot/data.db'
 
 def generate_short_email(telegram_id, username=None):
     """Генерирует короткий email для клиента"""
@@ -63,16 +63,10 @@ def find_subid_by_email(email):
     return None
 
 def has_used_trial(telegram_id):
-    """Проверяет, использовал ли пользователь пробный тариф"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT COUNT(*) FROM payments
-        WHERE telegram_id = ? AND tariff_id IN (SELECT id FROM tariffs WHERE name LIKE '%Пробный%' OR name LIKE '%Тестовый%') AND status = 'paid'
-    ''', (telegram_id,))
-    count = c.fetchone()[0]
-    conn.close()
-    return count > 0
+    from contextlib import closing
+    from vpn_issue_journal import trial_used
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        return trial_used(db,telegram_id)
 
 def get_active_subscriptions(telegram_id):
     """Возвращает список активных подписок пользователя"""
@@ -82,7 +76,7 @@ def get_active_subscriptions(telegram_id):
         SELECT s.id, s.tariff_id, s.xui_email, s.end_date, t.name
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+        WHERE s.telegram_id = ? AND s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
         ORDER BY s.end_date DESC
     ''', (telegram_id,))
     subs = c.fetchall()
@@ -194,7 +188,7 @@ def get_server_link(server_id, subid):
     if not sub_url:
         sub_url = server_manager.get_sub_url_for_server(server_id)
         if not sub_url:
-            sub_url = "https://node5.vpn4us.ru:2096/sub/"
+            raise ValueError("Subscription URL is not configured for this server")
     return f"{sub_url}{subid}"
 
 def extend_subscription(subscription_id, days_to_add):
@@ -209,6 +203,8 @@ def extend_subscription(subscription_id, days_to_add):
         return {'success': False, 'error': 'Подписка не найдена'}
     
     end_date, xui_email = sub
+    if not end_date:
+        return None
     new_end_date = datetime.fromisoformat(end_date) + timedelta(days=days_to_add)
     
     c.execute('UPDATE subscriptions SET end_date = ? WHERE id = ?', (new_end_date.isoformat(), subscription_id))

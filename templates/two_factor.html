@@ -26,13 +26,18 @@
 
             <div class="card" style="text-align:center; padding:20px;">
                 <div id="qr-loading">⏳ Загрузка QR-кода...</div>
-                <img id="qr-image" style="display:none; max-width:200px; margin:0 auto;" alt="QR Code">
-                <div class="secret-key" id="secret-display" style="display:none; margin-top:10px; font-family:monospace; font-size:14px; background:var(--bg-input); padding:10px; border-radius:6px;"></div>
+                <img id="qr-image" style="display:none; width:200px; max-width:100%; margin:0 auto;" alt="QR Code">
+                <details style="margin-top:12px"><summary>Ключ для ручного ввода</summary><div class="secret-key" id="secret-display" style="display:none; margin-top:10px; font-family:monospace; font-size:14px; background:var(--bg-input); padding:10px; border-radius:6px;overflow-wrap:anywhere;"></div></details>
             </div>
 
+            <details style="margin-bottom:16px"><summary>Создать новый ключ 2FA</summary>
+            <p>Старый QR-код перестанет работать.</p>
+            <input id="rotate-password" type="password" autocomplete="current-password" placeholder="Текущий пароль" class="form-control">
+            <button type="button" class="btn btn-secondary" id="rotate-btn" onclick="rotateKey()">Создать ключ</button>
+            </details>
             <div class="form-group">
                 <label for="code">Код из приложения</label>
-                <input type="text" id="code" class="form-control" placeholder="Введите 6-значный код" maxlength="6" autocomplete="off" style="text-align:center; letter-spacing:4px; font-size:18px;">
+                <input type="text" id="code" class="form-control" inputmode="numeric" pattern="[0-9]{6}" placeholder="6 цифр" maxlength="6" autocomplete="off" style="text-align:center; letter-spacing:4px; font-size:18px;">
             </div>
 
             <button class="btn btn-primary" id="enable-btn" onclick="enable2FA()">✅ Включить 2FA</button>
@@ -43,7 +48,7 @@
 
             <div class="form-group">
                 <label for="disable-code">Код из приложения</label>
-                <input type="text" id="disable-code" class="form-control" placeholder="Введите 6-значный код" maxlength="6" autocomplete="off" style="text-align:center; letter-spacing:4px; font-size:18px;">
+                <input type="text" id="disable-code" class="form-control" inputmode="numeric" pattern="[0-9]{6}" placeholder="6 цифр" maxlength="6" autocomplete="off" style="text-align:center; letter-spacing:4px; font-size:18px;">
             </div>
 
             <button class="btn btn-danger" id="disable-btn" onclick="disable2FA()">❌ Отключить 2FA</button>
@@ -56,7 +61,7 @@
 async function loadQR() {
     {% if not status.enabled %}
     try {
-        const response = await fetch('/2fa/qr');
+        const response = await fetch('/2fa/qr', {cache: 'no-store'});
         const data = await response.json();
         if (data.qr_code) {
             document.getElementById('qr-image').src = 'data:image/png;base64,' + data.qr_code;
@@ -72,6 +77,17 @@ async function loadQR() {
     {% endif %}
 }
 
+async function rotateKey() {
+    const input=document.getElementById('rotate-password'), btn=document.getElementById('rotate-btn');
+    btn.disabled=true;
+    try {
+        const response=await fetch('/2fa/regenerate',{method:'POST',headers:{'Content-Type':'application/json','X-2FA-Action':'regenerate'},body:JSON.stringify({password:input.value})});
+        const data=await response.json();
+        if(!response.ok || !data.success) throw new Error(data.message || 'Не удалось обновить ключ');
+        location.reload();
+    } catch(error) {showMessage(error.message,'danger');}
+    finally {input.value='';btn.disabled=false;}
+}
 async function enable2FA() {
     const code = document.getElementById('code').value;
     const btn = document.getElementById('enable-btn');
@@ -145,7 +161,7 @@ document.addEventListener('DOMContentLoaded', function() {
     loadQR();
     const codeInput = document.getElementById('code');
     if (codeInput) {
-        codeInput.focus();
+
         codeInput.addEventListener('input', function(e) {
             this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6);
         });

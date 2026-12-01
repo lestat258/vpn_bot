@@ -10,6 +10,7 @@
 - Перезапуск при ошибках
 - Health check для мониторинга
 """
+from runtime_config import DATA_DIR, DB_PATH
 import asyncio
 import logging
 import sys
@@ -19,17 +20,18 @@ from datetime import datetime
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
+from callback_navigation import CurrentCallbackNavigation
+from telegram_rate_limit import TelegramRateLimit
+from form_navigation import UserFormNavigation
+from admin_form_navigation import AdminFormNavigation
 from aiogram.types import BotCommand, BotCommandScopeDefault
 
-# Добавляем путь к проекту
-sys.path.insert(0, '/opt/vpn-bot')
 
 from database import init_db, get_setting, get_all_settings
 from encryption import decrypt
 from handlers import users, profile, payments, admin
 from keyboards import get_main_keyboard
-from yookassa import Configuration
 
 # ============================================================
 # НАСТРОЙКА ЛОГИРОВАНИЯ
@@ -39,12 +41,13 @@ LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Настройка логирования в файл и консоль
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format=LOG_FORMAT,
     datefmt=LOG_DATE_FORMAT,
     handlers=[
-        logging.FileHandler('/opt/vpn-bot/bot.log', encoding='utf-8'),
+        logging.FileHandler(str(DATA_DIR / "bot.log"), encoding='utf-8'),
         logging.StreamHandler(sys.stdout)
     ]
 )
@@ -62,9 +65,8 @@ logger = logging.getLogger(__name__)
 
 class Config:
     """Конфигурация приложения"""
-    DB_PATH = '/opt/vpn-bot/data.db'
-    LOCK_FILE = '/opt/vpn-bot/bot.lock'
-    PID_FILE = '/opt/vpn-bot/bot.pid'
+    LOCK_FILE = str(DATA_DIR / "bot.lock")
+    PID_FILE = str(DATA_DIR / "bot.pid")
     
     @classmethod
     def check_single_instance(cls):
@@ -127,21 +129,27 @@ def get_decrypted_setting(key: str) -> str:
         return value
 
 BOT_TOKEN = get_decrypted_setting("bot_token")
-SHOP_ID = get_setting("yookassa_shop_id")
-SECRET_KEY = get_decrypted_setting("yookassa_secret_key")
-ADMIN_ID = int(get_setting("admin_id") or 812021055)
+ADMIN_ID = int(get_setting("admin_id") or 0)
+
+if ADMIN_ID <= 0:
+    logger.error("Configure a positive Telegram administrator ID before starting the bot")
+    sys.exit(1)
 
 if not BOT_TOKEN:
     logger.error("❌ BOT_TOKEN не найден в БД! Бот не запустится.")
     sys.exit(1)
 
-# Настройка ЮKassa
-if SHOP_ID and SECRET_KEY:
-    Configuration.account_id = SHOP_ID
-    Configuration.secret_key = SECRET_KEY
-    logger.info("✅ ЮKassa настроена")
-else:
-    logger.warning("⚠️ ЮKassa не настроена (нужен SHOP_ID и SECRET_KEY)")
+# Provider configuration is validated through the common payment boundary.
+try:
+    from payment_provider import yookassa_configured
+    if yookassa_configured(str(DB_PATH)):
+        logger.info("✅ Платёжный провайдер настроен")
+    else:
+        logger.warning("⚠️ Платёжный провайдер не настроен")
+except Exception as exc:
+    logger.error("Payment provider configuration is invalid: %s", type(exc).__name__)
+    Config.cleanup()
+    sys.exit(1)
 
 # ============================================================
 # СОЗДАНИЕ БОТА И ДИСПЕТЧЕРА
@@ -149,7 +157,14 @@ else:
 
 bot = Bot(token=BOT_TOKEN)
 storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
+dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
+dp.message.outer_middleware(TelegramRateLimit(burst=8, per_second=1))
+dp.callback_query.outer_middleware(TelegramRateLimit(burst=12, per_second=2))
+dp.message.outer_middleware(UserFormNavigation())
+dp.callback_query.outer_middleware(CurrentCallbackNavigation())
+dp.callback_query.outer_middleware(UserFormNavigation())
+dp.message.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
+dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 
 # ============================================================
 # КОМАНДЫ БОТА

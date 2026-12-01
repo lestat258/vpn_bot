@@ -2,7 +2,10 @@
 """
 Webhook сервер для обработки платежей ЮKassa
 """
+from runtime_config import DB_PATH
+from balance_ledger import is_registered, credit_verified, record_deposit_change, metadata_matches, kopecks, rubles
 import logging
+import os
 import json
 import sqlite3
 import asyncio
@@ -33,7 +36,6 @@ logger = logging.getLogger(__name__)
 # КОНСТАНТЫ
 # ============================================================
 
-DB_PATH = '/opt/vpn-bot/data.db'
 
 # ============================================================
 # БАЗА ДАННЫХ (контекстный менеджер)
@@ -107,263 +109,353 @@ async def get_tariff_info(tariff_id: int) -> Optional[Dict]:
 # ОСНОВНАЯ ЛОГИКА ОБРАБОТКИ ПЛАТЕЖА
 # ============================================================
 
-async def process_payment_success(payment_id: str, data: Dict) -> bool:
-    """Обработка успешного платежа с использованием vpn_service"""
-    try:
-        # Проверяем статус платежа
-        query = 'SELECT status, telegram_id, tariff_id FROM payments WHERE payment_id = ?'
-        rows = await async_get_db_query(query, (payment_id,))
-        
-        if not rows:
-            logger.error(f"❌ Платеж {payment_id} не найден в БД")
-            return False
-        
-        payment = dict(rows[0])
-        
-        # Idempotency: проверяем, не обработан ли уже платеж
-        if payment['status'] == 'paid':
-            logger.info(f"ℹ️ Платеж {payment_id} уже обработан")
+async def process_payment_success(payment_id, data):
+    """Fulfill a payment previously verified through YooKassa API."""
+    from payment_fulfillment import process_verified_payment, _telegram_notify
+    from tax_fulfillment import queue_verified
+    if await asyncio.to_thread(is_registered,DB_PATH,payment_id):
+        obj=data["object"]
+        if obj.get("id")!=payment_id:
+            raise ValueError("Deposit payment identity mismatch")
+        refund=obj.get("refunded_amount")
+        # Require an explicit zero refund from the independently verified provider.
+        if refund is None or refund.currency!="RUB":
+            raise ValueError("Deposit refund state unavailable")
+        if kopecks(refund.value)>0:
+            await asyncio.to_thread(record_deposit_change,DB_PATH,payment_id,obj["metadata"],refund=refund.value)
             return True
-        
-        telegram_id = payment['telegram_id']
-        tariff_id = payment['tariff_id']
-        
-        # Получаем информацию о тарифе
-        tariff = await get_tariff_info(tariff_id)
-        if not tariff:
-            logger.error(f"❌ Тариф {tariff_id} не найден")
-            return False
-        
-        tariff_name = tariff['name']
-        days_to_add = tariff['duration_days']
-        traffic_gb = tariff['traffic_gb'] or 0
-        ip_limit = tariff['ip_limit'] or 3
-        
-        # Обновляем статус платежа
-        await async_update_db(
-            'UPDATE payments SET status = "paid" WHERE payment_id = ?',
-            (payment_id,)
-        )
-        
-        # Получаем metadata
-        metadata = data.get('object', {}).get('metadata', {})
-        action = metadata.get('action', 'renew')
-        subscription_id = metadata.get('subscription_id')
-        
-        # Получаем токен бота
-        bot_token = get_setting('bot_token')
-        if not bot_token:
-            logger.error("❌ BOT_TOKEN не найден")
-            return False
-        
-        try:
-            from encryption import decrypt
-            bot_token = decrypt(bot_token)
-        except:
-            pass
-        
-        bot = Bot(token=bot_token)
-        
-        try:
-            if action == 'new_key':
-                # ===== СОЗДАНИЕ НОВОЙ ПОДПИСКИ =====
-                logger.info(f"🆕 Создание нового ключа для {telegram_id}")
-                
-                result = await vpn_service.create_subscription(
-                    telegram_id=telegram_id,
-                    tariff_id=tariff_id,
-                    days=days_to_add,
-                    traffic_gb=traffic_gb,
-                    ip_limit=ip_limit
-                )
-                
-                if result['success']:
-                    await bot.send_message(
-                        chat_id=telegram_id,
-                        text=f"✅ <b>Новая подписка активирована!</b>\n\n"
-                             f"📦 Тариф: {tariff_name}\n"
-                             f"📅 Действует до: {result['end_date'].strftime('%d.%m.%Y')}\n\n"
-                             f"🔗 <b>Ссылка для подключения:</b>\n"
-                             f"<code>{result['link']}</code>",
-                        parse_mode="HTML"
-                    )
-                    logger.info(f"✅ Подписка создана для {telegram_id}")
-                else:
-                    await bot.send_message(
-                        chat_id=telegram_id,
-                        text=f"❌ <b>Ошибка активации подписки</b>\n\n"
-                             f"Пожалуйста, обратитесь в поддержку: @vpn4us_support",
-                        parse_mode="HTML"
-                    )
-                    logger.error(f"❌ Ошибка создания ключа: {result.get('error')}")
-            
-            else:  # renew
-                # ===== ПРОДЛЕНИЕ ПОДПИСКИ =====
-                logger.info(f"🔄 Продление подписки для {telegram_id}")
-                
-                # Если передан конкретный subscription_id - используем его
-                if subscription_id:
-                    # Проверяем, что подписка принадлежит пользователю
-                    query = '''
-                        SELECT id, end_date FROM subscriptions
-                        WHERE id = ? AND telegram_id = ? AND is_active = 1
-                    '''
-                    rows = await async_get_db_query(query, (subscription_id, telegram_id))
-                    
-                    if rows:
-                        # Продлеваем подписку
-                        result = await vpn_service.extend_subscription(
-                            subscription_id=subscription_id,
-                            days_to_add=days_to_add,
-                            tariff_id=tariff_id
-                        )
-                        
-                        if result['success']:
-                            # Получаем ссылку
-                            link = await vpn_service.get_subscription_link(subscription_id)
-                            
-                            await bot.send_message(
-                                chat_id=telegram_id,
-                                text=f"✅ <b>Подписка продлена!</b>\n\n"
-                                     f"📦 Тариф: {tariff_name}\n"
-                                     f"📅 Новая дата окончания: {result['new_end_date'].strftime('%d.%m.%Y')}\n"
-                                     f"📊 +{days_to_add} дней добавлено к вашей подписке\n\n"
-                                     f"🔗 <b>Ссылка для подключения:</b>\n"
-                                     f"<code>{link or 'Недоступна'}</code>",
-                                parse_mode="HTML"
-                            )
-                            logger.info(f"✅ Подписка {subscription_id} продлена для {telegram_id}")
-                        else:
-                            await bot.send_message(
-                                chat_id=telegram_id,
-                                text=f"❌ <b>Ошибка продления подписки</b>\n\n"
-                                     f"Пожалуйста, обратитесь в поддержку: @vpn4us_support",
-                                parse_mode="HTML"
-                            )
-                            logger.error(f"❌ Ошибка продления: {result.get('error')}")
-                    else:
-                        # Подписка не найдена - создаем новую
-                        logger.warning(f"⚠️ Подписка {subscription_id} не найдена, создаем новую")
-                        result = await vpn_service.create_subscription(
-                            telegram_id=telegram_id,
-                            tariff_id=tariff_id,
-                            days=days_to_add,
-                            traffic_gb=traffic_gb,
-                            ip_limit=ip_limit
-                        )
-                        if result['success']:
-                            await bot.send_message(
-                                chat_id=telegram_id,
-                                text=f"✅ <b>Новая подписка активирована!</b>\n\n"
-                                     f"📦 Тариф: {tariff_name}\n"
-                                     f"📅 Действует до: {result['end_date'].strftime('%d.%m.%Y')}\n\n"
-                                     f"🔗 <b>Ссылка для подключения:</b>\n"
-                                     f"<code>{result['link']}</code>",
-                                parse_mode="HTML"
-                            )
-                else:
-                    # Нет subscription_id - ищем активную подписку
-                    active_sub = await get_active_subscription(telegram_id)
-                    
-                    if active_sub:
-                        # Продлеваем активную подписку
-                        result = await vpn_service.extend_subscription(
-                            subscription_id=active_sub['id'],
-                            days_to_add=days_to_add,
-                            tariff_id=tariff_id
-                        )
-                        
-                        if result['success']:
-                            link = await vpn_service.get_subscription_link(active_sub['id'])
-                            await bot.send_message(
-                                chat_id=telegram_id,
-                                text=f"✅ <b>Подписка продлена!</b>\n\n"
-                                     f"📦 Тариф: {tariff_name}\n"
-                                     f"📅 Новая дата окончания: {result['new_end_date'].strftime('%d.%m.%Y')}\n\n"
-                                     f"🔗 <b>Ссылка для подключения:</b>\n"
-                                     f"<code>{link or 'Недоступна'}</code>",
-                                parse_mode="HTML"
-                            )
-                    else:
-                        # Нет активной подписки - создаем новую
-                        logger.info(f"ℹ️ Нет активной подписки, создаем новую для {telegram_id}")
-                        result = await vpn_service.create_subscription(
-                            telegram_id=telegram_id,
-                            tariff_id=tariff_id,
-                            days=days_to_add,
-                            traffic_gb=traffic_gb,
-                            ip_limit=ip_limit
-                        )
-                        if result['success']:
-                            await bot.send_message(
-                                chat_id=telegram_id,
-                                text=f"✅ <b>Новая подписка активирована!</b>\n\n"
-                                     f"📦 Тариф: {tariff_name}\n"
-                                     f"📅 Действует до: {result['end_date'].strftime('%d.%m.%Y')}\n\n"
-                                     f"🔗 <b>Ссылка для подключения:</b>\n"
-                                     f"<code>{result['link']}</code>",
-                                parse_mode="HTML"
-                            )
-        
-        except Exception as e:
-            logger.error(f"❌ Ошибка обработки платежа: {e}")
-            # Уведомляем админа
+        state,owner,balance=await asyncio.to_thread(credit_verified,DB_PATH,payment_id,obj["metadata"])
+        if state=="credited":
             try:
-                admin_id = get_setting('admin_id') or 812021055
-                await bot.send_message(
-                    chat_id=int(admin_id),
-                    text=f"🚨 <b>Ошибка обработки платежа!</b>\n\n"
-                         f"Payment ID: {payment_id}\n"
-                         f"User ID: {telegram_id}\n"
-                         f"Error: {str(e)[:200]}",
-                    parse_mode="HTML"
-                )
-            except:
-                pass
-        
-        finally:
-            await bot.session.close()
-        
-        return True
-        
-    except Exception as e:
-        logger.error(f"❌ Критическая ошибка в process_payment_success: {e}")
+                await _telegram_notify(owner,f"✅ Баланс пополнен.\nБаланс после пополнения: {rubles(balance):.2f} ₽",None,include_guide=False)
+            except Exception:
+                logger.warning("Deposit credited; notification not confirmed")
+        return state in ("credited","done","held")
+    if str(data["object"]["metadata"].get("tariff_id"))=="0":
         return False
+    # Commit verified fiscal work before fulfillment. The dedicated worker
+    # independently rechecks YooKassa and never blocks the VPN response.
+    from refund_fulfillment import scope, record_refund, money
+    from promo_reservations import settle_verified_success
+    await asyncio.to_thread(settle_verified_success, DB_PATH, payment_id, data["object"])
+    if await asyncio.to_thread(scope, DB_PATH, payment_id) == "new":
+        refunded = data["object"].get("refunded_amount")
+        if refunded is not None and money(refunded.value) > 0:
+            if refunded.currency != "RUB":
+                raise ValueError("Invalid refund currency")
+            metadata = data['object'].get('metadata', {})
+            await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(refunded.value),
+                                    purchase_verified=metadata.get('action') == 'new_key'
+                                    and not metadata.get('subscription_id'))
+            return True
+    await asyncio.to_thread(queue_verified, DB_PATH, payment_id)
+    return await process_verified_payment(payment_id, data)
+
 
 # ============================================================
 # ВЕБХУК
 # ============================================================
 
+async def verify_provider_payment(payment_id, expected_status='succeeded', *, allow_recovery=False):
+    """Verify provider state; only webhook may recover a missing local binding."""
+    from decimal import Decimal
+
+    rows = await async_get_db_query(
+        "SELECT telegram_id, tariff_id, amount_rub "
+        "FROM payments WHERE payment_id = ?",
+        (payment_id,)
+    )
+
+    if not rows:
+        from promo_reservations import has_unbound
+        if not allow_recovery or not await asyncio.to_thread(has_unbound,DB_PATH):
+            return None, web.Response(status=404,text="Not Found")
+
+    try:
+        from payment_provider import get_yookassa_client
+        provider = await asyncio.to_thread(get_yookassa_client, DB_PATH)
+        verified = await asyncio.to_thread(provider.find_one, payment_id)
+    except Exception as exc:
+        logger.error(
+            "Payment provider API error: %s",
+            type(exc).__name__
+        )
+        return None, web.Response(status=503, text="Unavailable")
+
+    from payment_mode import require_provider_mode
+    try:
+        require_provider_mode(getattr(verified, "test", None))
+    except ValueError:
+        return None, web.Response(status=403,text="Payment mode mismatch")
+
+    if (
+        str(getattr(verified, "id", "")) != payment_id
+        or verified.status != expected_status
+        or verified.paid is not (expected_status == "succeeded")
+    ):
+        return None, web.Response(status=403, text="Unconfirmed")
+
+    if not rows:
+        from promo_reservations import recover_verified_binding, ReservationConflict
+        try:
+            if verified.amount.currency!="RUB" or (expected_status=="canceled" and getattr(verified,"captured_at",None) is not None):
+                return None,web.Response(status=403,text="Unconfirmed")
+            await asyncio.to_thread(recover_verified_binding,DB_PATH,payment_id,
+                getattr(verified,"metadata",None),verified.amount.value)
+            # Another verifier may have attached it concurrently.
+            rows=await async_get_db_query("SELECT telegram_id, tariff_id, amount_rub FROM payments WHERE payment_id = ?",(payment_id,))
+            if not rows:
+                return None,web.Response(status=404,text="Not Found")
+        except (ReservationConflict,ValueError,sqlite3.Error):
+            return None,web.Response(status=409,text="Review required")
+
+    try:
+        expected = Decimal(
+            f"{float(rows[0]['amount_rub']):.2f}"
+        )
+        actual = Decimal(str(verified.amount.value))
+        valid_amount = (
+            actual == expected
+            and verified.amount.currency == "RUB"
+        )
+    except Exception:
+        valid_amount = False
+
+    if not valid_amount:
+        logger.error("Amount mismatch: %s", payment_id)
+        return None, web.Response(status=403, text="Amount mismatch")
+
+    metadata = getattr(verified, "metadata", None) or {}
+
+    if (
+        not isinstance(metadata, dict)
+        or str(metadata.get("telegram_id")) != str(rows[0]["telegram_id"])
+        or str(metadata.get("tariff_id")) != str(rows[0]["tariff_id"])
+    ):
+        logger.error("Metadata mismatch: %s", payment_id)
+        return None, web.Response(status=403, text="Metadata mismatch")
+
+    if rows[0]["tariff_id"]==0:
+        if not await asyncio.to_thread(is_registered,DB_PATH,payment_id) or not metadata_matches(
+                rows[0]["telegram_id"],kopecks(rows[0]["amount_rub"]),metadata):
+            return None,web.Response(status=403,text="Deposit metadata mismatch")
+
+    from promo_reservations import validate_binding, ReservationConflict
+    try:
+        await asyncio.to_thread(validate_binding, DB_PATH, payment_id, metadata, actual)
+    except (ReservationConflict, ValueError):
+        return None, web.Response(status=403, text="Discount order mismatch")
+
+    verified_data = {
+        "object": {
+            "id": payment_id,
+            "metadata": metadata,
+            "amount_rub": str(actual),
+            "captured_at": getattr(verified, "captured_at", None),
+            "test": getattr(verified, "test", None),
+            "refunded_amount": getattr(verified, "refunded_amount", None)
+        }
+    }
+
+    return verified_data, None
+
+
+async def fetch_verified_refund(refund_id):
+    """Look up a refund through the configured provider, never trust the event."""
+    from payment_provider import get_yookassa_client
+    provider = await asyncio.to_thread(get_yookassa_client, DB_PATH)
+    return await asyncio.to_thread(provider.find_refund, refund_id)
+
+
+async def verify_full_refund(payment_id, *, for_access=False):
+    from refund_fulfillment import money
+    verified, error = await verify_provider_payment(payment_id)
+    if error is not None:
+        return False
+    obj = verified['object']
+    if for_access:
+        metadata = obj.get('metadata') or {}
+        if metadata.get('action') != 'new_key' or metadata.get('subscription_id'):
+            return False
+    elif obj.get('test') is not False:
+        return False
+    rows = await async_get_db_query("SELECT amount_rub FROM payments WHERE payment_id=?", (payment_id,))
+    refunded = verified["object"].get("refunded_amount")
+    return bool(rows and refunded is not None
+                and refunded.currency == "RUB"
+                and money(refunded.value) == money(rows[0]["amount_rub"]))
+
+
+async def verify_access_refund(payment_id):
+    return await verify_full_refund(payment_id, for_access=True)
+
+
+async def handle_payment_change(event, obj):
+    from refund_fulfillment import scope, money, record_canceled, record_refund
+    object_id = obj.get("id")
+    if not isinstance(object_id, str) or not object_id or len(object_id)>128:
+        return web.Response(status=400, text="Bad Request")
+    payment_id = object_id if event == "payment.canceled" else obj.get("payment_id")
+    if not isinstance(payment_id, str) or not payment_id or len(payment_id)>128:
+        return web.Response(status=400, text="Bad Request")
+    category = await asyncio.to_thread(scope, DB_PATH, payment_id)
+    if category == "historical":
+        return web.Response(status=200, text="OK")
+    if category != "new" and not (category=="unknown" and event=="payment.canceled"):
+        return web.Response(status=404, text="Not Found")
+
+    if event == "payment.canceled":
+        verified, error = await verify_provider_payment(payment_id, "canceled", allow_recovery=True)
+        if error is not None:
+            return error
+        if verified["object"].get("captured_at") is not None:
+            return web.Response(status=409, text="Review required")
+        if await asyncio.to_thread(scope, DB_PATH, payment_id)!="new":
+            return web.Response(status=404,text="Not Found")
+        if await asyncio.to_thread(is_registered,DB_PATH,payment_id):
+            state=await asyncio.to_thread(record_deposit_change,DB_PATH,payment_id,
+                                          verified["object"]["metadata"],canceled=True)
+        else:
+            state = await asyncio.to_thread(record_canceled, DB_PATH, payment_id,
+                metadata=verified["object"]["metadata"], amount=verified["object"]["amount_rub"])
+    else:
+        refund = await fetch_verified_refund(object_id)
+        if (str(getattr(refund,"id","")) != object_id
+                or str(getattr(refund,"payment_id","")) != payment_id
+                or refund.status != "succeeded"
+                or refund.amount.currency != "RUB"):
+            return web.Response(status=403, text="Unconfirmed refund")
+        verified, error = await verify_provider_payment(payment_id)
+        if error is not None:
+            return error
+        aggregate = verified["object"].get("refunded_amount")
+        if (aggregate is None or aggregate.currency != "RUB"
+                or not 0 < money(refund.amount.value) <= money(aggregate.value)):
+            return web.Response(status=409, text="Refund mismatch")
+        if await asyncio.to_thread(is_registered,DB_PATH,payment_id):
+            state=await asyncio.to_thread(record_deposit_change,DB_PATH,payment_id,
+                                          verified["object"]["metadata"],refund=aggregate.value)
+        else:
+            from promo_reservations import settle_verified_success
+            await asyncio.to_thread(settle_verified_success, DB_PATH, payment_id, verified["object"])
+            metadata = verified['object']['metadata']
+            state = await asyncio.to_thread(record_refund, DB_PATH, payment_id, money(aggregate.value),
+                                            purchase_verified=metadata.get('action') == 'new_key'
+                                            and not metadata.get('subscription_id'))
+    if state.endswith("review"):
+        logger.warning("Payment change requires manual reconciliation")
+    return web.Response(status=200, text="OK")
+
+
+async def verify_for_tax(payment_id):
+    from tax_fulfillment import TaxReviewRequired, verified_fiscal_time
+
+    verified, error = await verify_provider_payment(payment_id)
+    if error is not None:
+        if error.status >= 500:
+            raise RuntimeError("Provider unavailable")
+        raise TaxReviewRequired("Provider payment mismatch")
+    return verified_fiscal_time(verified['object'])
+
+
+async def tax_worker_context(app):
+    from contextlib import suppress
+    from tax_fulfillment import drain_queue, interrupted_count
+    from refund_fulfillment import drain_refunds
+    from refund_access import drain as drain_access_refunds
+    from payment_admin_alerts import alert_worker
+    from system_monitor import monitor_worker, delivery_worker
+    from auto_renewal_worker import renewal_worker
+    from referral_notifications import notification_worker
+    from referral_application import application_worker
+
+    async def worker():
+        while True:
+            try:
+                count = await asyncio.to_thread(interrupted_count, DB_PATH)
+                if count:
+                    logger.warning("Fiscal processing interrupted: %d require manual reconciliation", count)
+                await drain_queue(DB_PATH, verify_for_tax)
+                await drain_refunds(DB_PATH, verify_full_refund)
+            except Exception as exc:
+                logger.error("Fiscal queue unavailable: %s", type(exc).__name__)
+            await asyncio.sleep(15)
+
+    async def access_worker():
+        while True:
+            try:
+                await drain_access_refunds(DB_PATH, verify_access_refund)
+            except Exception as exc:
+                logger.error("Refund access queue unavailable: %s", type(exc).__name__)
+            await asyncio.sleep(15)
+
+    task = asyncio.create_task(worker())
+    access = asyncio.create_task(access_worker())
+    alerts = asyncio.create_task(alert_worker(DB_PATH))
+    monitoring = asyncio.create_task(monitor_worker(DB_PATH))
+    monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
+    renewal = asyncio.create_task(renewal_worker(DB_PATH))
+    referral_delivery = asyncio.create_task(notification_worker(DB_PATH))
+    referral_application = asyncio.create_task(application_worker(DB_PATH))
+    try:
+        yield
+    finally:
+        task.cancel()
+        access.cancel()
+        alerts.cancel()
+        monitoring.cancel()
+        monitor_delivery.cancel()
+        renewal.cancel()
+        referral_delivery.cancel()
+        referral_application.cancel()
+        for pending in (task, access, alerts, monitoring, monitor_delivery, renewal, referral_delivery, referral_application):
+            with suppress(asyncio.CancelledError):
+                await pending
+
+
 async def handle_webhook(request):
-    """Обработка вебхука от ЮKassa"""
+
     try:
         data = await request.json()
-        logger.info(f"📨 Webhook received: {json.dumps(data, indent=2)}")
-        
-        event = data.get('event')
-        if event != 'payment.succeeded':
-            logger.info(f"ℹ️ Игнорируем событие: {event}")
-            return web.Response(status=200, text='OK')
-        
-        payment_id = data.get('object', {}).get('id')
-        if not payment_id:
-            logger.error("❌ Нет payment_id в вебхуке")
-            return web.Response(status=400, text='Bad Request')
-        
-        # Обрабатываем платеж
-        success = await process_payment_success(payment_id, data)
-        
-        if success:
-            return web.Response(status=200, text='OK')
-        else:
-            return web.Response(status=500, text='Processing failed')
-    
-    except json.JSONDecodeError as e:
-        logger.error(f"❌ Ошибка парсинга JSON: {e}")
-        return web.Response(status=400, text='Invalid JSON')
-    except Exception as e:
-        logger.error(f"❌ Webhook error: {e}")
-        return web.Response(status=500, text='Internal Server Error')
+
+        if not isinstance(data, dict) or data.get("type") != "notification":
+            return web.Response(status=400, text="Bad Request")
+
+        event = data.get("event")
+        if event not in ("payment.succeeded", "payment.canceled", "refund.succeeded"):
+            return web.Response(status=200, text="OK")
+
+        obj = data.get("object")
+        if not isinstance(obj, dict):
+            return web.Response(status=400, text="Bad Request")
+
+        if event != "payment.succeeded":
+            return await handle_payment_change(event, obj)
+
+        payment_id = obj.get("id")
+        if not isinstance(payment_id, str) or not payment_id or len(payment_id) > 128:
+            return web.Response(status=400, text="Bad Request")
+
+        verified_data, error = await verify_provider_payment(payment_id, allow_recovery=True)
+        if error is not None:
+            return error
+
+        success = await process_payment_success(
+            payment_id, verified_data
+        )
+
+        return web.Response(
+            status=200 if success else 500,
+            text="OK" if success else "Processing failed"
+        )
+
+    except Exception as exc:
+        logger.error(
+            "Webhook error: %s",
+            type(exc).__name__
+        )
+        return web.Response(status=500, text="Internal Error")
+
 
 # ============================================================
 # ЗАПУСК
@@ -371,8 +463,10 @@ async def handle_webhook(request):
 
 if __name__ == "__main__":
     app = web.Application()
+    app.cleanup_ctx.append(tax_worker_context)
     app.router.add_post('/webhook/', handle_webhook)
     app.router.add_get('/health', lambda r: web.Response(text='OK'))
     
-    logger.info("🚀 Webhook server started on port 8081")
-    web.run_app(app, host='0.0.0.0', port=8081)
+    port = int(os.environ.get("VPN4US_WEBHOOK_PORT", "8081"))
+    logger.info("🚀 Webhook server started on port %d", port)
+    web.run_app(app, host=os.environ.get("VPN4US_WEBHOOK_BIND", "0.0.0.0"), port=port)
