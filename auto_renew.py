@@ -8,6 +8,7 @@ import time
 import logging
 from datetime import datetime, timedelta
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_setting
 from encryption import decrypt
 from xui_client import XUIClient
@@ -105,7 +106,9 @@ class AutoRenewManager:
                     chat_id=candidate.owner,
                     text=render(self.db_path,"text_auto_renew_success",key_id=candidate.subscription_id,
                         amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
-                    parse_mode="HTML"
+                    parse_mode="HTML",
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{candidate.subscription_id}")]])
                 )
             except Exception as exc:
                 # Notification failures must never repeat the renewal.

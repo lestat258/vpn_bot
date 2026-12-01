@@ -975,7 +975,8 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
                         await callback.bot.send_message(chat_id=user_id,
                             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n📦 Тариф: {escape(tariff[1])}\n"
                                  f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
-                            parse_mode="HTML")
+                            parse_mode="HTML",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
+                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
                     except Exception:
                         result_text+="\nНе удалось подтвердить доставку уведомления."
                 else:

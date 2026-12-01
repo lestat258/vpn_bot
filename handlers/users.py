@@ -298,6 +298,62 @@ async def render_install_choices(callback, device, *, force_select=False):
     )
     await callback.answer()
 
+def owned_install_key(owner, sub_id):
+    from contextlib import closing
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        return db.execute("""
+            SELECT s.xui_email,s.end_date,t.name,s.xui_client_uid
+            FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
+            WHERE s.id=? AND s.telegram_id=? AND s.is_active=1
+              AND (s.end_date='' OR datetime(s.end_date)>datetime('now'))
+        """,(sub_id,owner)).fetchone()
+
+
+@router.callback_query(F.data.startswith("install_key_"))
+async def install_key_platforms(callback: types.CallbackQuery):
+    try:
+        raw=callback.data.removeprefix("install_key_")
+        if not raw.isascii() or not raw.isdigit() or not 1<=len(raw)<=19 or not 0<int(raw)<2**63:
+            raise ValueError
+        sid=int(raw)
+    except ValueError:
+        await callback.answer("Некорректный выбор",show_alert=True)
+        return
+    sub=owned_install_key(callback.from_user.id,sid)
+    if not sub:
+        await render_screen(callback.message,"Действующий ключ не найден. Проверьте раздел «Мои ключи».",
+                            reply_markup=get_back_keyboard("my_keys"),parse_mode="HTML")
+        await callback.answer()
+        return
+    buttons=[[types.InlineKeyboardButton(text=label,callback_data=f"install_platform_{device}_{sid}")]
+             for device,label in (("android","🤖 Android"),("ios","🍏 iOS"),("windows","🖥 Windows"),("macos","💻 macOS"))]
+    buttons.append([types.InlineKeyboardButton(text="🔙 К карточке ключа",callback_data=f"key_{sid}")])
+    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nТариф: {escape(sub[2])}\nВыберите платформу:",
+        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("install_platform_"))
+async def install_key_platform_selected(callback: types.CallbackQuery):
+    names={"android":"Android","ios":"iOS","windows":"Windows","macos":"macOS"}
+    try:
+        device,raw=callback.data.removeprefix("install_platform_").split("_")
+        if device not in names or not raw.isascii() or not raw.isdigit() or not 1<=len(raw)<=19 or not 0<int(raw)<2**63:
+            raise ValueError
+        sid=int(raw)
+    except ValueError:
+        await callback.answer("Некорректный выбор",show_alert=True)
+        return
+    sub=owned_install_key(callback.from_user.id,sid)
+    if not sub:
+        await render_screen(callback.message,"Действующий ключ не найден. Проверьте раздел «Мои ключи».",
+                            reply_markup=get_back_keyboard("my_keys"),parse_mode="HTML")
+        await callback.answer()
+        return
+    email,_,tariff,uid=sub
+    await show_instruction_for_key(callback,device,names[device],sid,email,tariff,uid,back_to=f"install_key_{sid}")
+
+
 @router.callback_query(F.data.startswith("select_device_"))
 async def device_key_selected(callback: types.CallbackQuery):
     """Обработчик выбора ключа для устройства"""

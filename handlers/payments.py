@@ -311,7 +311,7 @@ async def send_trial_card(message,result):
         await message.answer(render(DB_PATH,"text_trial_link_missing"),parse_mode="HTML")
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="⚙️ Настройки подключения",callback_data="paid_key_guide")],
+        [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{result['subscription_id']}")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
     text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
         DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=result['end_date'].strftime('%d.%m.%Y'),
