@@ -18,7 +18,7 @@
     <div class="card-header">📋 Список тарифов</div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-striped table-hover">
+            <table class="mobile-records table table-striped table-hover">
                 <thead>
                     <tr>
                         <th>Название</th>
@@ -33,13 +33,13 @@
                 <tbody>
                     {% for t in tariffs %}
                     <tr>
-                        <td><strong>{{ t[1] }}</strong></td>
-                        <td>{{ t[2] }} ₽</td>
-                        <td>{{ t[3] }} дн.</td>
-                        <td>{% if t[4] %}{{ t[4] }} ГБ{% else %}∞{% endif %}</td>
-                        <td>{{ t[5] }}</td>
-                        <td>{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
-                        <td>
+                        <td data-label="Название"><strong>{{ t[1] }}</strong></td>
+                        <td data-label="Цена">{{ t[2]|ru_money }} ₽</td>
+                        <td data-label="Дней">{{ t[3]|ru_number }} дн.</td>
+                        <td data-label="Трафик">{% if t[4] %}{{ t[4]|ru_number }} ГБ{% else %}∞{% endif %}</td>
+                        <td data-label="IP">{{ t[5]|ru_number }}</td>
+                        <td data-label="Статус">{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
+                        <td data-label="Действия">
                             <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning">✏️</a>
                             <form method="POST" action="/tariffs/delete/{{ t[0] }}" style="display:inline;"
                                   onsubmit="return confirm('Удалить тариф «{{ t[1] }}»? Это действие необратимо.');">

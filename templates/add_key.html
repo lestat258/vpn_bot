@@ -15,7 +15,7 @@
                 <select class="form-control" name="tariff_id" required>
                     {% for tariff in tariffs %}
                     <option value="{{ tariff[0] }}">
-                        {{ tariff[1] }} — {{ tariff[2] }}₽ / {{ tariff[3] }} дн.
+                        {{ tariff[1] }} — {{ tariff[2]|ru_money }}₽ / {{ tariff[3]|ru_number }} дн.
                     </option>
                     {% endfor %}
                 </select>

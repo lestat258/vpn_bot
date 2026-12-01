@@ -1,3 +1,4 @@
+from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi.responses import RedirectResponse
 """Модуль рассылок"""
 import asyncio
@@ -9,7 +10,9 @@ import sqlite3
 from .auth import check_auth, log_admin_action
 
 broadcast_router = APIRouter(tags=["broadcast"])
-templates = Jinja2Templates(directory="/opt/vpn-bot/templates")
+templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 async def process_broadcast(broadcast_id):
     """Обработка рассылки в фоне"""
@@ -27,7 +30,7 @@ async def process_broadcast(broadcast_id):
         pass
 
     bot = Bot(token=bot_token)
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
 
     c.execute('SELECT message, filter FROM broadcasts WHERE id = ?', (broadcast_id,))
@@ -44,7 +47,7 @@ async def process_broadcast(broadcast_id):
     elif filter_type == 'active':
         c.execute('''SELECT DISTINCT u.telegram_id FROM users u
                      JOIN subscriptions s ON u.telegram_id = s.telegram_id
-                     WHERE s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+                     WHERE s.is_active = 1 AND (s.end_date = '' OR datetime(s.end_date) > datetime('now'))
                      AND u.is_blocked = 0''')
     elif filter_type == 'expired':
         c.execute('''SELECT DISTINCT u.telegram_id FROM users u
@@ -66,7 +69,7 @@ async def process_broadcast(broadcast_id):
         except:
             pass
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''UPDATE broadcasts
                  SET sent_at = CURRENT_TIMESTAMP, status = 'sent', total_sent = ?
@@ -82,7 +85,7 @@ async def broadcast_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''SELECT id, message, filter, scheduled_at, sent_at, status, total_sent, created_at
                  FROM broadcasts ORDER BY created_at DESC LIMIT 50''')
@@ -107,7 +110,7 @@ async def send_broadcast(request: Request):
     if not message:
         return RedirectResponse("/broadcast?error=Введите текст сообщения", status_code=302)
 
-    conn = sqlite3.connect('/opt/vpn-bot/data.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''INSERT INTO broadcasts (message, filter, status)
                  VALUES (?, ?, ?)''',
@@ -118,5 +121,5 @@ async def send_broadcast(request: Request):
 
     asyncio.create_task(process_broadcast(broadcast_id))
 
-    log_admin_action(812021055, 'send_broadcast', f'Создана рассылка #{broadcast_id}, фильтр: {filter_type}')
+    log_admin_action(None, 'send_broadcast', f'Создана рассылка #{broadcast_id}, фильтр: {filter_type}')
     return RedirectResponse("/broadcast?sent=1", status_code=302)

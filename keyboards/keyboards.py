@@ -1,11 +1,13 @@
 """
 Все клавиатуры для бота
 """
+from runtime_config import DB_PATH
+from date_display import display_date
+from subscription_renewal import expiry_presentation
 import sqlite3
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from datetime import datetime
 
-DB_PATH = '/opt/vpn-bot/data.db'
 
 def get_main_keyboard(telegram_id=None):
     """Главная клавиатура"""
@@ -23,14 +25,14 @@ def get_main_keyboard(telegram_id=None):
             is_admin = row[0] == 1 if row else False
         except sqlite3.OperationalError:
             from database import get_setting
-            admin_id = int(get_setting('admin_id') or 812021055)
+            admin_id = int(get_setting('admin_id') or 0)
             is_admin = (telegram_id == admin_id)
         conn.close()
         
         if is_admin:
             buttons.append([KeyboardButton(text="🔧 Админ-панель")])
     
-    return ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True, persistent=True)
+    return ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True, is_persistent=True, one_time_keyboard=False)
 
 def get_device_keyboard():
     """Клавиатура выбора устройства"""
@@ -42,21 +44,30 @@ def get_device_keyboard():
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_tariffs_keyboard():
+def get_tariffs_keyboard(subscription_id=None):
     """Клавиатура выбора тарифа"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 ORDER BY price_rub')
+    query = 'SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1'
+    if subscription_id is not None:
+        query += ' AND price_rub>0 AND duration_days>0'
+    if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+        trial=c.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()
+        if trial:
+            query += " AND (price_rub>0 OR (id=CAST((SELECT value FROM settings WHERE key='trial_tariff_id') AS INTEGER) AND price_rub=0 AND duration_days=3 AND traffic_gb=20 AND ip_limit=10))"
+    c.execute(query + ' ORDER BY price_rub')
     tariffs = c.fetchall()
     conn.close()
 
     buttons = []
     for t in tariffs:
         buttons.append([InlineKeyboardButton(
-            text=f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн.",
-            callback_data=f"tariff_{t[0]}"
+            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн."),
+            callback_data=(f"tariff_{t[0]}" if subscription_id is None
+                           else f"extend_tariff_{t[0]}_{subscription_id}")
         )])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад",
+        callback_data=("back_to_main" if subscription_id is None else f"key_{subscription_id}"))])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_admin_keyboard():
@@ -64,9 +75,9 @@ def get_admin_keyboard():
     buttons = [
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
+        [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
         [InlineKeyboardButton(text="🗄 Бэкап", callback_data="admin_backup_menu")],
         [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
-        [InlineKeyboardButton(text="🛡️ Защита от спама", callback_data="admin_rate_limit")],
         [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -86,42 +97,54 @@ def get_keys_keyboard(telegram_id):
     buttons = []
     for sub in subs:
         sub_id, email, end_date, tariff_name = sub
-        days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
-        status = "✅" if days_left > 0 else "❌"
+        current, date_label, _ = expiry_presentation(end_date)
+        status = "✅" if current else "❌"
+        term = f"{'до' if current else 'истёк'} {date_label}" if end_date else date_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {tariff_name} (до {end_date[:10]})",
+            text=f"{status} {tariff_name} ({term})",
             callback_data=f"key_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_profile")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_user_list_keyboard():
-    """Клавиатура списка пользователей для админа"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT telegram_id, first_name FROM users ORDER BY created_at DESC LIMIT 20')
-    users = c.fetchall()
-    conn.close()
+def get_user_list_keyboard(listing=None):
+    from admin_user_list import load_users
 
-    buttons = []
-    for user in users:
-        telegram_id, first_name = user
-        display_name = first_name or str(telegram_id)
+    if listing is None:
+        listing = load_users(DB_PATH, page_size=12)
+    status, page, pages = listing["selected"], listing["page"], listing["pages"]
+    labels = (("all", "Все"), ("active", "С подпиской"), ("inactive", "Без активной"),
+              ("expired", "Истекли"), ("blocked", "Заблокированы"))
+    filters = [InlineKeyboardButton(
+        text=("✓ " if slug == status else "") + label,
+        callback_data=f"admin_users:{slug}:1",
+    ) for slug, label in labels]
+    buttons = [filters[:2], filters[2:]]
+    for _, telegram_id, _, first_name, *_ in listing["users"]:
+        display_name = (first_name or str(telegram_id))[:44]
         buttons.append([InlineKeyboardButton(
             text=f"👤 {display_name} ({telegram_id})",
-            callback_data=f"user_{telegram_id}"
+            callback_data=f"user_{telegram_id}:{status}:{page}",
         )])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")])
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_users:{status}:{page-1}"))
+    if page < pages:
+        nav.append(InlineKeyboardButton(text="Далее ➡️", callback_data=f"admin_users:{status}:{page+1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton(text="🔙 В админ-меню", callback_data="admin_back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_user_action_keyboard(telegram_id):
+
+def get_user_action_keyboard(telegram_id, *, return_to="admin_users"):
     """Клавиатура карточки пользователя"""
     buttons = [
         [InlineKeyboardButton(text="🔑 Ключи", callback_data=f"user_list_keys_{telegram_id}")],
         [InlineKeyboardButton(text="💬 Написать", callback_data=f"user_send_message_{telegram_id}")],
         [InlineKeyboardButton(text="💰 Баланс", callback_data=f"user_balance_{telegram_id}")],
         [InlineKeyboardButton(text="🚫 Заблокировать", callback_data=f"user_block_{telegram_id}")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_users")]
+        [InlineKeyboardButton(text="🔙 Назад", callback_data=return_to)]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -143,7 +166,7 @@ def get_profile_keyboard(has_promocodes=True):
     kb_buttons = [
         [InlineKeyboardButton(text="🔑 Мои ключи", callback_data="my_keys")],
         [InlineKeyboardButton(text="💰 Баланс и авто-продление", callback_data="balance_auto_renew")],
-        [InlineKeyboardButton(text="🎫 Промокоды и достижения", callback_data="promo_achievements")],
+        [InlineKeyboardButton(text="🎫 Промокоды", callback_data="promo_achievements")],
     ]
     kb_buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")])
     return InlineKeyboardMarkup(inline_keyboard=kb_buttons)
@@ -166,7 +189,7 @@ def get_user_keys_admin_keyboard(user_id):
     for s in subs:
         sub_id, tariff_name, end_date, is_active = s
         status = "✅" if is_active else "❌"
-        date_str = end_date[:10] if end_date else "∞"
+        date_str = display_date(end_date, "∞")
         buttons.append([InlineKeyboardButton(
             text=f"{status} {tariff_name} (до {date_str})",
             callback_data=f"admin_key_detail_{sub_id}"
