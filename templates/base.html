@@ -1029,6 +1029,7 @@
                 <i class="fas fa-receipt"></i> Налоги
             </a>
             <div class="nav-section">Продвижение</div>
+            <a class="nav-link {% if request.url.path == '/campaigns' %}active{% endif %}" href="/campaigns"><i class="fas fa-gift"></i><span>Маркетинговые акции</span></a>
             <a class="nav-link {% if request.url.path == '/promocodes' %}active{% endif %}" href="/promocodes">
                 <i class="fas fa-ticket"></i> Промокоды
             </a>
@@ -1051,6 +1052,7 @@
             <a class="nav-link {% if request.url.path == '/monitoring' %}active{% endif %}" href="/monitoring">
                 <i class="fas fa-heart-pulse"></i> Мониторинг
             </a>
+            <a class="nav-link" href="/export/all"><i class="fas fa-file-excel"></i><span>Выгрузить Excel</span></a>
             <a class="nav-link {% if request.url.path == '/backup' %}active{% endif %}" href="/backup">
                 <i class="fas fa-archive"></i> Резервное копирование
             </a>
@@ -1203,6 +1205,16 @@
     });
     mobileMenu.addEventListener('change', () => setSidebar(false));
     setSidebar(false);
+</script>
+<script>
+document.addEventListener("click",function(event){
+    const button=event.target.closest("[data-reveal-secret]");
+    if(!button)return;
+    const template=document.getElementById(button.dataset.revealSecret);
+    if(!template||template.tagName!=="TEMPLATE")return;
+    template.replaceWith(template.content.cloneNode(true));
+    button.remove();
+});
 </script>
 </body>
 </html>

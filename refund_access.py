@@ -60,6 +60,9 @@ def queue(db, payment_id):
 
 
 def blocks_renewal(db, subscription_id):
+    from admin_key_removal import blocked
+    if blocked(db,subscription_id):
+        return True
     return installed(db) and db.execute("""
         SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
           AND state IN ('queued','applying','unconfirmed','done')

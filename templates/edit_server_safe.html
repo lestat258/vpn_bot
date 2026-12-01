@@ -25,7 +25,7 @@ footer{margin-top:1.25rem}
 <label for="url">URL панели 3x-ui (HTTPS)</label>
 <input id="url" name="url" type="url" maxlength="2048" required value="{{ server.url | e }}">
 <label for="api_token">Новый API-токен</label>
-<input id="api_token" name="api_token" type="password" maxlength="4096" autocomplete="new-password" placeholder="Оставить текущий токен">
+<button id="reveal-api-token" type="button" style="margin-top:0">Изменить токен</button><template id="api-token-field"><input id="api_token" name="api_token" type="password" maxlength="4096" autocomplete="new-password" placeholder="Оставить текущий токен"></template>
 <small>Если оставить поле пустым, действующий токен сохранится. Текущий токен не отображается.</small>
 <label for="sub_url">Ссылка на подписку (HTTPS), если используется</label>
 <input id="sub_url" name="sub_url" type="url" maxlength="2048" value="{{ (server.sub_url or '') | e }}">
@@ -34,4 +34,10 @@ footer{margin-top:1.25rem}
 <footer><small>Проверка API и выбор inbound будут добавлены отдельным этапом. Сохранение настроек не изменяет клиентов на VPN-сервере.</small></footer>
 
 <p><a href="/servers/inbounds/{{ server.id }}">Настроить выбор inbound для этого сервера</a></p>
-</main></body></html>
+</main><script>
+document.getElementById("reveal-api-token").addEventListener("click",function(){
+    const field=document.getElementById("api-token-field");
+    field.replaceWith(field.content.cloneNode(true));
+    this.remove();
+});
+</script></body></html>

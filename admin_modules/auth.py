@@ -2,7 +2,9 @@ from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi.responses import RedirectResponse
 """Модуль авторизации и аутентификации"""
 from datetime import datetime, timezone
-import uuid
+import hmac
+import pyotp
+from web_admin_sessions import credentials, create, authenticated, revoke, revoke_all
 import logging
 from fastapi import APIRouter, Request, Form, Response, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,16 +19,14 @@ auth_router = APIRouter(tags=["auth"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 logger = logging.getLogger(__name__)
 
-# Хранилище сессий
-sessions = {}
-
 def check_auth(request: Request):
-    """Проверка аутентификации"""
-    public_paths = ['/', '/login', '/favicon.ico', '/health']
-    if request.url.path in public_paths:
-        return True
-    session_id = request.cookies.get("session_id")
-    return sessions.get(session_id) is True
+    return authenticated(DB_PATH,request.cookies.get("session_id"))
+
+def login_form(request, *, error=None, status=200, remember=False):
+    return templates.TemplateResponse("login.html",{
+        "request":request,"error":error,"remember":remember,
+        "twofa_enabled":get_setting("2fa_enabled")=="true"
+    },status_code=status,headers={"Cache-Control":"no-store"})
 
 def log_admin_action(admin_id, action, details=None, ip=None):
     """Record web-admin actions under the configured ID, or 0 before setup."""
@@ -48,43 +48,36 @@ def log_admin_action(admin_id, action, details=None, ip=None):
 
 @auth_router.get("/", response_class=HTMLResponse)
 async def login_page(request: Request):
-    """Страница входа"""
-    return templates.TemplateResponse("login.html", {"request": request})
+    if check_auth(request):
+        return RedirectResponse("/change-password" if get_setting("first_login")=="true" else "/dashboard",status_code=303)
+    return login_form(request)
 
 @auth_router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    """Обработка входа"""
-    admin_user = get_setting('admin_username')
-    admin_pass = get_setting('admin_password')
-
-    if admin_user and admin_pass and username == admin_user and password == admin_pass:
-        if two_factor_auth.is_enabled:
-            form_data = await request.form()
-            twofa_code = form_data.get('twofa_code', '')
-            if not twofa_code or not two_factor_auth.verify_code(twofa_code):
-                return templates.TemplateResponse("login.html", {
-                    "request": request,
-                    "error": "Неверный код 2FA"
-                }, status_code=401)
-
-        session_id = str(uuid.uuid4())
-        sessions[session_id] = True
-
-        client_ip = request.client.host if request.client else None
-        log_admin_action(None, 'login', 'Успешный вход', ip=client_ip)
-
-        if get_setting('first_login') == 'true':
-            response = RedirectResponse("/change-password", status_code=302)
-        else:
-            response = RedirectResponse("/dashboard", status_code=302)
-
-        response.set_cookie("session_id", session_id, httponly=True, secure=True, samesite="lax")
-        return response
-
-    return templates.TemplateResponse("login.html", {
-        "request": request,
-        "error": "Неверный логин или пароль"
-    }, status_code=401)
+    form=await request.form()
+    remember=form.get("remember")=="1"
+    values=credentials(DB_PATH)
+    admin_user,admin_pass,_,first_login,twofa,secret=values
+    if not admin_user or not admin_pass or not hmac.compare_digest(username.encode(),admin_user.encode()) or not hmac.compare_digest(password.encode(),admin_pass.encode()):
+        return login_form(request,error="Неверный логин или пароль",status=401,remember=remember)
+    if twofa=="true":
+        code=str(form.get("twofa_code",""))
+        try:
+            ok=bool(secret and len(code)==6 and code.isascii() and code.isdigit() and pyotp.TOTP(secret).verify(code))
+        except (ValueError,TypeError):
+            ok=False
+        if not ok:
+            return login_form(request,error="Неверный код 2FA",status=401,remember=remember)
+    try:
+        token,ttl=create(DB_PATH,values,remember)
+    except ValueError:
+        return login_form(request,error="Настройки входа изменились. Повторите вход.",status=401,remember=remember)
+    revoke(DB_PATH,request.cookies.get("session_id"))
+    log_admin_action(None,"login","Успешный вход",ip=request.client.host if request.client else None)
+    response=RedirectResponse("/change-password" if first_login=="true" else "/dashboard",status_code=303)
+    response.set_cookie("session_id",token,max_age=ttl if remember else None,httponly=True,secure=True,samesite="lax",path="/")
+    response.headers["Cache-Control"]="no-store"
+    return response
 
 @auth_router.get("/change-password", response_class=HTMLResponse)
 async def change_password_page(request: Request):
@@ -105,18 +98,20 @@ async def change_password(request: Request, new_password: str = Form(...)):
         })
     set_setting('admin_password', new_password)
     set_setting('first_login', 'false')
+    revoke_all(DB_PATH)
     log_admin_action(None, 'change_password', 'Смена пароля')
-    return RedirectResponse("/dashboard", status_code=302)
+    response=RedirectResponse("/",status_code=303)
+    response.delete_cookie("session_id",secure=True,httponly=True,samesite="lax")
+    return response
 
 @auth_router.get("/logout")
 async def logout(request: Request):
     """Выход из системы"""
     session_id = request.cookies.get("session_id")
-    if session_id:
-        sessions.pop(session_id, None)
+    revoke(DB_PATH,session_id)
     log_admin_action(None, 'logout', 'Выход из админки')
     response = RedirectResponse("/")
-    response.delete_cookie("session_id")
+    response.delete_cookie("session_id",secure=True,httponly=True,samesite="lax")
     return response
 
 @auth_router.get("/health")

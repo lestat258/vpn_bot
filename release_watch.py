@@ -52,7 +52,7 @@ def plan(discovery, status, previous, installed_before):
     return notices
 
 
-async def cycle(journal, discovery, status, sender, *, installed_before=()):
+async def cycle(journal, discovery, status, sender, *, installed_before=(), notes_loader=None):
     counts={"sent":0,"unconfirmed":0}
     release_check.validate(discovery)
     status=control.validate(status,"status",None)
@@ -79,6 +79,13 @@ async def cycle(journal, discovery, status, sender, *, installed_before=()):
                 (channel,discovery["candidate"],now))
         for revision,kind,message in claimed:
             try:
+                if kind=="ready" and notes_loader is not None:
+                    from release_notes import FALLBACK
+                    try:
+                        details=await notes_loader(status["installed"],revision)
+                    except Exception:
+                        details=FALLBACK
+                    message=message.replace("Нажмите «Обновить», чтобы подтвердить установку.",details+"\n\nНажмите «Обновить», чтобы подтвердить установку.")
                 await asyncio.wait_for(sender(message, revision if kind=="ready" else None),timeout=30)
             except Exception:
                 LOG.warning("Release watch delivery unconfirmed")
@@ -115,7 +122,8 @@ async def main():
     try:
         async def send(message, revision):
             await bot.send_message(admin,message,reply_markup=update_keyboard(revision))
-        counts=await cycle(DATA_DIR/"updater-watch.db",discovery,status,send,installed_before=previous)
+        from release_notes import describe
+        counts=await cycle(DATA_DIR/"updater-watch.db",discovery,status,send,installed_before=previous,notes_loader=describe)
         print("Release watch:",counts)
         if counts["unconfirmed"]:
             raise RuntimeError("Unconfirmed release notice")

@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
 from .auth import check_auth, log_admin_action
+from web_admin_sessions import revoke_all
 from database import get_setting, set_setting, get_all_settings
 from two_factor_auth import two_factor_auth
 
@@ -34,6 +35,7 @@ async def enable_2fa(request: Request):
     code = data.get('code')
     if two_factor_auth.verify_code(code):
         two_factor_auth.enable_2fa()
+        revoke_all(DB_PATH)
         log_admin_action(None, '2fa_enable', 'Включена 2FA')
         return {"success": True, "message": "2FA успешно включена"}
     else:
@@ -47,6 +49,7 @@ async def disable_2fa(request: Request):
     code = data.get('code')
     if two_factor_auth.verify_code(code):
         two_factor_auth.disable_2fa()
+        revoke_all(DB_PATH)
         log_admin_action(None, '2fa_disable', 'Выключена 2FA')
         return {"success": True, "message": "2FA успешно выключена"}
     else:
@@ -75,6 +78,7 @@ async def regenerate_2fa(request: Request):
     if not password or data.get("password") != password:
         return JSONResponse({"success": False, "message": "Неверный пароль"}, status_code=403)
     two_factor_auth.generate_secret()
+    revoke_all(DB_PATH)
     log_admin_action(None, "2fa_regenerate", "Обновлён ключ настройки 2FA")
     return JSONResponse({"success": True}, headers={"Cache-Control": "no-store"})
 
@@ -122,6 +126,7 @@ async def change_credentials(request: Request,
     if new_username:
         set_setting('admin_username', new_username)
     set_setting('admin_password', new_password)
+    revoke_all(DB_PATH)
     log_admin_action(None, 'change_credentials', f'Смена логина/пароля')
     return templates.TemplateResponse("change_credentials.html", {
         "request": request,

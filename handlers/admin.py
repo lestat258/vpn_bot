@@ -264,9 +264,13 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
     )
 
-    extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date else []
-    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + [
-        [types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
+    from admin_key_removal import status as removal_status
+    removed=await asyncio.to_thread(removal_status,DB_PATH,sub_id)
+    if removed:
+        text+="\n"+("🗑️ Ключ удалён" if removed=="done" else "⚠️ Удаление требует сверки")
+    extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date and not removed else []
+    delete = [] if removed else [[types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")]]
+    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + delete + [
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
 
@@ -1034,29 +1038,64 @@ async def admin_list_keys_for_user_prepared(message, user_id):
 # АДМИН: УДАЛЕНИЕ КЛЮЧА
 # ============================================================
 
+# One active, short-lived confirmation per admin; restart invalidates it.
+_delete_confirmation = None
+
 @router.callback_query(F.data.startswith("admin_delete_key_confirm_"))
 async def admin_delete_key_confirm(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    global _delete_confirmation
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа",show_alert=True)
         return
-    await callback.message.answer(
-        "⚠️ Удаление через Telegram-админку временно отключено. "
-        "Сначала требуется проверка принадлежности клиента vpn4us и точного "
-        "сервера/inbound, чтобы не затронуть пользователей другой системы."
-    )
+    _delete_confirmation=None
+    import secrets,time
+    from admin_key_removal import preview
+    try:
+        sid,owner=map(int,callback.data.removeprefix("admin_delete_key_confirm_").split("|"))
+        if min(sid,owner)<=0:raise ValueError("Invalid identity")
+        expected=await asyncio.to_thread(preview,DB_PATH,sid,owner)
+    except Exception:
+        await callback.answer("Принадлежность ключа не подтверждена или есть незавершённые операции. Удаление недоступно.",show_alert=True)
+        return
+    token="admin_remove_apply_"+secrets.token_hex(16)
+    _delete_confirmation=(token,sid,owner,expected,time.monotonic()+180)
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🗑️ Подтвердить удаление",callback_data=token)],
+        [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data=f"admin_key_detail_{sid}")]
+    ])
+    await render_screen(callback.message,
+        f"Удалить ключ №{sid}?\n\nДоступ будет прекращён, клиент удалён из 3x-ui. История платежей сохранится. Возврат денег автоматически не выполняется.",
+        reply_markup=kb)
     await callback.answer()
 
+@router.callback_query(F.data.startswith("admin_remove_apply_"))
+async def admin_remove_apply(callback: types.CallbackQuery):
+    global _delete_confirmation
+    import time
+    from admin_key_removal import remove
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    data=_delete_confirmation
+    if not data or data[0]!=callback.data or time.monotonic()>=data[4]:
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    _delete_confirmation=None
+    _,sid,owner,expected,_=data
+    await callback.answer("Проверяю и удаляю ключ")
+    try:
+        outcome=await asyncio.to_thread(remove,DB_PATH,sid,owner,expected,XUIClient)
+    except Exception:
+        outcome="blocked"
+    message={"done":"✅ Ключ удалён. История платежей сохранена.",
+             "review":"⚠️ Результат удаления требует сверки. Повторное удаление и продление заблокированы.",
+             "held":"⚠️ Операция уже зарегистрирована. Требуется сверка.",
+             "blocked":"⚠️ Удаление не подтверждено. Проверьте принадлежность ключа и незавершённые операции."}[outcome]
+    await render_screen(callback.message,message,reply_markup=back_keyboard(f"user_list_keys_{owner}"))
 
 @router.callback_query(F.data.startswith("admin_delete_execute_"))
 async def admin_delete_key_execute(callback: types.CallbackQuery):
-    # Historic confirmation callbacks must remain fail-closed.
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-    await callback.answer(
-        "Удаление отключено до внедрения проверки принадлежности клиента.",
-        show_alert=True,
-    )
+    await callback.answer("Подтверждение устарело. Откройте карточку ключа.",show_alert=True)
 
 
 # ============================================================
@@ -1986,6 +2025,9 @@ async def admin_check_updates(callback: types.CallbackQuery):
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         status = {}
     text = release_status_text(discovery, status)
+    if status.get("state")=="ready" and status["installable"] and not status["recovery_required"]:
+        from release_notes import describe
+        text += "\n\n" + await describe(status["installed"],status["candidate"])
     await render_screen(callback.message, text, reply_markup=release_buttons(status))
 
 
@@ -2057,6 +2099,9 @@ async def render_release_confirmation(callback, action, target, *, notice=False)
     ])
     text = (f"{verb}?\n\nВерсия: {target[:12]}\n"
             "Бот временно перезапустится. База не заменяется при откате.")
+    if action == "install":
+        from release_notes import describe
+        text += "\n\n" + await describe(status["installed"],target)
     if notice:
         try:
             await render_update_notice(callback.message, callback.data, text, reply_markup=kb)
