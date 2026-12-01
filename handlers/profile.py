@@ -1,5 +1,6 @@
 from runtime_config import DB_PATH
 from date_display import display_date
+from subscription_traffic import usage as live_subscription_usage, usage_label
 from screen_navigation import render_screen, render_command, render_photo_screen
 from form_navigation import FORM_SCREEN, is_current_screen, current_deposit_input
 import asyncio
@@ -226,7 +227,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     tariff = get_tariff_by_id(tariff_id)
     traffic_limit = tariff[4] if tariff else 0
     ip_limit = tariff[5] if tariff else 3
-    traffic_used_gb = traffic_used or 0
+    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, callback.from_user.id))
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -273,7 +274,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
         f"📅 {status_label}: {expiry_label}\n"
         f"⏳ {remaining_label}\n\n"
         f"📊 <b>Трафик:</b>\n"
-        f"   • Использовано: {traffic_used_gb:.2f} ГБ\n"
+        f"   • Использовано: {traffic_text}\n"
         f"   • Лимит: {traffic_limit_str}\n"
         f"📱 Лимит IP: {ip_limit}\n\n"
         f"💳 <b>Баланс:</b> {user_balance:.2f} ₽\n"
