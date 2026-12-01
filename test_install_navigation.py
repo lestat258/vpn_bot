@@ -94,3 +94,25 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.env["device_key_selected"](self.callback)
         self.assertNotIn("Добавить в 1 клик",self.screen.await_args.args[1])
         self.assertIn("Скопируйте ссылку",self.screen.await_args.args[1])
+
+    async def test_mobile_import_is_opt_in_and_keeps_manual_link(self):
+        from urllib.parse import urlsplit, parse_qs
+        self.env["get_setting"]=lambda k:"true" if k=="connect_import_enabled" else None
+        for device in ("ios","android"):
+            self.callback.data=f"select_device_{device}_1"
+            await self.env["device_key_selected"](self.callback)
+            buttons=self.buttons()
+            urls=[b["url"] for b in buttons if "url" in b]
+            launch=urlsplit(urls[0])
+            self.assertEqual(launch.netloc,"vpn4us.ru")
+            self.assertEqual(launch.query,"")
+            self.assertEqual(parse_qs(launch.fragment),{"url":["https://example.org/sub"],"device":[device]})
+            self.assertIn("<code>https://example.org/sub</code>",self.screen.await_args.args[1])
+            self.assertEqual(buttons[-1]["callback_data"],f"install_select_{device}")
+        self.callback.data="select_device_windows_1"
+        await self.env["device_key_selected"](self.callback)
+        self.assertFalse(any("url" in b for b in self.buttons()))
+        self.env["get_setting"]=lambda k:None
+        self.callback.data="select_device_ios_1"
+        await self.env["device_key_selected"](self.callback)
+        self.assertFalse(any("vpn4us.ru/connect/" in b.get("url","") for b in self.buttons()))

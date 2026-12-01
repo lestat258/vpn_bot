@@ -1,4 +1,4 @@
-name: Customer message editor validation
+name: Mobile import validation
 on:
   push:
     branches: [automation/admin-display-validation]
@@ -31,5 +31,27 @@ jobs:
               test_payment_admin_view test_payment_admin_check test_payment_receipt_resend \
               test_payment_ledger test_payment_fulfillment test_refund_fulfillment \
               test_admin_form_navigation test_persistent_navigation test_callback_navigation test_release_watch_history \
-              test_customer_texts test_expiry_reminders test_install_navigation test_renewal_checkout \
+              test_connect_import test_customer_texts test_expiry_reminders test_install_navigation test_renewal_checkout \
               test_deposit_form_navigation test_promo_form_navigation test_auto_renewal test_ui_wiring test_screen_navigation
+      - name: Validate browser-only import script
+        run: |
+          node --check static/connect_import.js
+          node <<'JS'
+          const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
+          const source=fs.readFileSync('static/connect_import.js','utf8');
+          const key='https://example.invalid:2096/sub/a%2Fb?x=1&y=%2B';
+          for (const raw of [key,'javascript:alert(1)','https://user:pass@example.invalid/sub','https://example.invalid/sub#x']) {
+            const nodes=Object.fromEntries(['incy','hiddify','manual','status','copy','error','choices'].map(id=>[id,{hidden:true,addEventListener(){}}]));
+            let scrubbed=false;
+            vm.runInNewContext(source,{URL,URLSearchParams,location:{hash:'#url='+encodeURIComponent(raw)+'&device=ios',pathname:'/connect/'},history:{replaceState(){scrubbed=true}},document:{getElementById:id=>nodes[id]}});
+            if(raw===key) {
+              assert.equal(nodes.incy.href,'incy://import/'+key);
+              assert.equal(nodes.hiddify.href,'hiddify://import/'+key);
+              assert.equal(nodes.choices.hidden,false);
+              assert.equal(scrubbed,true);
+            } else {
+              assert.equal(nodes.incy.href,undefined);
+              assert.equal(nodes.choices.hidden,true);
+            }
+          }
+          JS

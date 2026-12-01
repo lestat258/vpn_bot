@@ -386,10 +386,18 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
         text += f"\n\n🔗 <b>Ваша ссылка для подключения:</b>\n<code>{escape(link)}</code>"
         text += "\n\n👆 Коснитесь ссылки, чтобы скопировать её в буфер обмена"
 
-        kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        from connect_import import launch_url
+        buttons=[]
+        if get_setting("connect_import_enabled") == "true":
+            url=launch_url(link,device)
+            if url:
+                text += "\n\n⚡ Нажмите «Добавить в приложение» и выберите установленный VPN-клиент."
+                buttons.append([types.InlineKeyboardButton(text="⚡ Добавить в приложение",url=url)])
+        buttons.extend([
             [types.InlineKeyboardButton(text=button_text, url=app_store_link)],
             [types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)]
         ])
+        kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
         text,
