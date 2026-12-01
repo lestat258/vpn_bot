@@ -46,7 +46,7 @@ def user_list_query(status="all", month="", query="", page=1):
                       "q": normalize_search(query), "page": normalize_page(page)})
 
 
-def load_users(path, status="all", page=1, *, month="", query="", page_size=25):
+def load_users(path, status="all", page=1, *, month="", query="", page_size=25, include_keys=False):
     status = status if isinstance(status, str) and status in USER_FILTERS else "all"
     month, query = normalize_month(month), normalize_search(query)
     predicates, values = [USER_WHERE[status]], []
@@ -75,6 +75,23 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25):
             FROM listing WHERE """ + where + """
             ORDER BY datetime(created_at) DESC,id DESC LIMIT ? OFFSET ?
         """, (*values, page_size, (page-1)*page_size)).fetchall()
+        keys_by_user = {}
+        if include_keys and users:
+            # One batched query in the same read-only snapshot, not one query per card.
+            ids = [row[1] for row in users]
+            placeholders = ",".join("?" for _ in ids)
+            for tid, name, end, state in db.execute(f"""
+                SELECT telegram_id, xui_email, end_date,
+                    CASE WHEN is_active=1 AND
+                        (end_date='' OR datetime(end_date)>datetime('now')) THEN 'active'
+                         WHEN datetime(end_date)<=datetime('now') THEN 'expired'
+                         ELSE 'inactive' END AS state
+                FROM subscriptions WHERE telegram_id IN ({placeholders})
+                ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'expired' THEN 1 ELSE 2 END,
+                         datetime(end_date) DESC, id DESC
+            """, ids):
+                keys_by_user.setdefault(tid, []).append(
+                    {"name": name, "end_date": end, "state": state})
         months = [r[0] for r in db.execute(f"""
             SELECT DISTINCT {USER_MONTH} AS month FROM users u
             WHERE {USER_MONTH} IS NOT NULL ORDER BY month DESC
@@ -84,4 +101,4 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25):
     return {"users": users, "total_users": total, "active_users": active,
             "inactive_users": inactive, "blocked_users": blocked, "count": count, "pages": pages,
             "page": page, "selected": status, "filters": USER_FILTERS, "month": month,
-            "months": months, "q": query}
+            "months": months, "q": query, "keys_by_user": keys_by_user}
