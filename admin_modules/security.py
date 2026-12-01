@@ -11,6 +11,8 @@ from two_factor_auth import two_factor_auth
 
 security_router = APIRouter(tags=["security"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 # ============ 2FA ============
 

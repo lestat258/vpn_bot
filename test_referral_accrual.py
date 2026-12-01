@@ -118,6 +118,52 @@ class ReferralAccrualTests(unittest.TestCase):
         self.finish()
         self.assertEqual(self.awards(),[(3,1,10,300)])
 
+    def seed_legacy(self):
+        self.sql("""CREATE TABLE referral_legacy_qualified(
+            recipient_id INTEGER NOT NULL,payer_id INTEGER NOT NULL,
+            historical_payment_count INTEGER NOT NULL,source TEXT NOT NULL,
+            PRIMARY KEY(recipient_id,payer_id))""")
+        for uid in (11,12,13):
+            self.add_friend(uid)
+        self.sql("""INSERT INTO referral_legacy_qualified VALUES
+            (3,4,5,'yadreno-cutover'),(3,11,1,'yadreno-cutover'),
+            (3,12,1,'yadreno-cutover')""")
+
+    def test_legacy_qualifications_only_count_toward_level(self):
+        self.seed_legacy()
+        before=snapshot(self.path,3)
+        self.assertEqual(before["paid"],3)
+        self.assertEqual(before["centidays"],0)
+        self.assertEqual(before["available_centidays"],0)
+        self.assertEqual(before["history"],[])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='referral_purchase_awards'"),[])
+        self.finish()
+        after=snapshot(self.path,3)
+        self.assertEqual(after["paid"],3)
+        self.assertEqual(after["centidays"],300)
+        self.assertEqual(self.awards(),[(3,3,10,300)])
+        self.assertEqual(self.ledger.claim("first"),"done")
+        self.finish("13",130)
+        self.assertEqual(snapshot(self.path,3)["paid"],4)
+        self.add_friend(14)
+        self.finish("14",140)
+        self.assertEqual(snapshot(self.path,3)["paid"],5)
+        self.assertEqual(snapshot(self.path,3)["current"],(5,"Партнёр",20))
+        self.assertEqual(snapshot(self.path,3)["centidays"],1200)
+        self.assertEqual(self.sql("SELECT qualifying_count,rate_percent FROM referral_purchase_awards WHERE payment_id='14'"),[(5,20)])
+
+    def test_legacy_remains_after_new_purchase_refund_and_checks_parent(self):
+        self.seed_legacy()
+        self.finish("first",40)
+        self.sql("UPDATE payment_processing SET refund_state='full_review' WHERE payment_id='first'")
+        self.assertEqual(snapshot(self.path,3)["paid"],3)
+        self.assertEqual(snapshot(self.path,3)["centidays"],0)
+        self.sql("UPDATE users SET referrer_id=0 WHERE telegram_id=11")
+        self.assertEqual(snapshot(self.path,3)["paid"],2)
+        self.sql("INSERT INTO referral_legacy_qualified VALUES(3,13,1,'unverified')")
+        self.assertEqual(snapshot(self.path,3)["paid"],2)
+
+
     def test_no_referrer_no_award(self):
         self.sql("UPDATE users SET referrer_id=0 WHERE telegram_id=4")
         self.finish()

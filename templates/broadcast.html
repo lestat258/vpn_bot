@@ -67,7 +67,7 @@
                             <span class="badge badge-info">{{ b[5] }}</span>
                             {% endif %}
                         </td>
-                        <td>{{ b[6] or 0 }}</td>
+                        <td>{{ (b[6] or 0)|ru_number }}</td>
                         <td>{{ b[7][:16] if b[7] else '-' }}</td>
                     </tr>
                     {% endfor %}

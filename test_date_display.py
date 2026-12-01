@@ -27,6 +27,8 @@ class DisplayDateTests(unittest.TestCase):
         from jinja2 import Environment, FileSystemLoader
         env=Environment(loader=FileSystemLoader("templates"))
         env.filters["display_date"]=display_date
+        from admin_number_format import register_number_filters
+        register_number_filters(env)
         template=env.from_string("{{ value|display_date('Неизвестно', with_time=true) }}")
         self.assertEqual(template.render(value="2026-11-30T18:19:00"),"30.11.2026 18:19")
         self.assertEqual(template.render(value=None),"Неизвестно")

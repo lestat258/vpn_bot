@@ -74,15 +74,15 @@
         {% else %}
             <span class="badge badge-warning">ЮKassa · Режим не определён</span>
         {% endif %}
-        <span style="color:var(--text-secondary)">Записей: {{ stats.total }}</span>
+        <span style="color:var(--text-secondary)">Записей: {{ stats.total|ru_number }}</span>
     </div>
 </div>
 <div class="payment-summary">
     {% for value,label in [
-      ('%.2f ₽'|format(stats.gross),'Оплачено · до возвратов'),
-      ('%.2f ₽'|format(stats.completed_refunds),'Полные возвраты · завершены'),
-      (stats.pending,'Ожидают оплаты'),(stats.canceled,'Отменены'),
-      (stats.review,'Новые · требуют проверки')] %}
+      ((stats.gross|ru_money) ~ ' ₽','Оплачено · до возвратов'),
+      ((stats.completed_refunds|ru_money) ~ ' ₽','Полные возвраты · завершены'),
+      (stats.pending|ru_number,'Ожидают оплаты'),(stats.canceled|ru_number,'Отменены'),
+      (stats.review|ru_number,'Новые · требуют проверки')] %}
     <div class="stat-card"{% if loop.last and stats.review %} style="border:1px solid var(--warning)"{% endif %}><div class="number">{{ value }}</div><div class="label">{{ label }}</div></div>
     {% endfor %}
 </div>
@@ -138,7 +138,7 @@
                         {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                     </td>
                     <td>{{ p.customer or 'Неизвестно' }}<br><small>{{ p.tariff or '—' }}</small></td>
-                    <td><strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></td>
+                    <td><strong>{{ p.amount_rub|ru_money }} ₽</strong></td>
                     <td>{{ state(p.payment_display) }}<br>{{ state(p.provider_display) }}</td>
                     <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Подписка #{{ p.subscription_id }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
@@ -154,7 +154,7 @@
         <div class="payment-mobile">
         {% for p in payments %}
             <article>
-                <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ '%.2f'|format(p.amount_rub) }} ₽</strong></header>
+                <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ p.amount_rub|ru_money }} ₽</strong></header>
                 <p>{{ p.customer or 'Неизвестно' }} · {{ p.tariff or '—' }}</p>
                 {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                 <dl>
@@ -169,7 +169,7 @@
         {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px">
-            <span>Найдено: {{ count }} · Страница {{ page }} из {{ pages }}</span>
+            <span>Найдено: {{ count|ru_number }} · Страница {{ page|ru_number }} из {{ pages|ru_number }}</span>
             {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/payments?{{ previous_query }}">Назад</a>{% endif %}
             {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/payments?{{ next_query }}">Далее</a>{% endif %}
         </div>

@@ -75,6 +75,8 @@ class DashboardTests(unittest.TestCase):
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
         from date_display import display_date
         env.filters["display_date"]=display_date
+        from admin_number_format import register_number_filters
+        register_number_filters(env)
         html=env.get_template("dashboard.html").render(
             request=SimpleNamespace(url=SimpleNamespace(path="/dashboard")),
             metrics={"cpu":"90%","memory":"75%","disk":"Нет данных","uptime":"1 д.",
