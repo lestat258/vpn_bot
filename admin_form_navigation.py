@@ -64,7 +64,7 @@ def active_keyboard(current,fields):
     parent=parent_for(current,fields)
     buttons=[]
     if fields.get(HISTORY):
-        buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data=fields[BACK_TOKEN])])
+        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=fields[BACK_TOKEN])])
     if current in CONFIRM_STATES:
         buttons.insert(0,[types.InlineKeyboardButton(text="✅ Подтвердить",callback_data=fields[CONFIRM_TOKEN])])
     if current in SELECT_STATES and fields.get(SELECT_KEYBOARD):
@@ -114,7 +114,7 @@ async def go_back(callback,state,current,fields):
 
 def back_keyboard(parent):
     return types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data=parent)]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data=parent)]
     ])
 
 
@@ -200,6 +200,11 @@ class AdminFormNavigation(BaseMiddleware):
         self.admin_id = admin_id
 
     async def __call__(self, handler, event, data):
+        # Dismissing an updater notice never changes the current form.
+        if getattr(event, "data", None) == "upd_dismiss":
+            from callback_navigation import notice_button
+            if notice_button(getattr(event, "message", None), event.data):
+                return await handler(event, data)
         state = data.get("state")
         if state is None:
             return await handler(event, data)

@@ -54,7 +54,7 @@
                                 <span class="badge bg-danger">🔴 Недоступен</span>
                             {% endif %}
                         </td>
-                        <td data-label="Онлайн" class="text-center">{{ server[6] or 0 }}</td>
+                        <td data-label="Онлайн" class="text-center">{{ (server[6] or 0)|ru_number }}</td>
                         <td data-label="Действия">
                             <form method="POST" action="/servers/check/{{ server[0] }}" style="display:inline;">
                                 <button type="submit" class="btn btn-sm btn-info">🔄 Проверить</button>

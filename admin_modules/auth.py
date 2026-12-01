@@ -1,6 +1,7 @@
 from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi.responses import RedirectResponse
 """Модуль авторизации и аутентификации"""
+from datetime import datetime, timezone
 import uuid
 import logging
 from fastapi import APIRouter, Request, Form, Response, HTTPException
@@ -121,4 +122,4 @@ async def logout(request: Request):
 @auth_router.get("/health")
 async def health_check():
     """Health check для мониторинга"""
-    return {"status": "ok", "timestamp": "2026-07-24T17:45:00.000000"}
+    return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}

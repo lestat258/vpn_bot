@@ -10,6 +10,8 @@ from .auth import check_auth, log_admin_action
 
 tariffs_router = APIRouter(tags=["tariffs"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 @tariffs_router.get("/tariffs", response_class=HTMLResponse)
 async def tariffs_page(request: Request):

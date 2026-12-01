@@ -34,10 +34,10 @@
                     {% for t in tariffs %}
                     <tr>
                         <td data-label="Название"><strong>{{ t[1] }}</strong></td>
-                        <td data-label="Цена">{{ t[2] }} ₽</td>
-                        <td data-label="Дней">{{ t[3] }} дн.</td>
-                        <td data-label="Трафик">{% if t[4] %}{{ t[4] }} ГБ{% else %}∞{% endif %}</td>
-                        <td data-label="IP">{{ t[5] }}</td>
+                        <td data-label="Цена">{{ t[2]|ru_money }} ₽</td>
+                        <td data-label="Дней">{{ t[3]|ru_number }} дн.</td>
+                        <td data-label="Трафик">{% if t[4] %}{{ t[4]|ru_number }} ГБ{% else %}∞{% endif %}</td>
+                        <td data-label="IP">{{ t[5]|ru_number }}</td>
                         <td data-label="Статус">{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
                         <td data-label="Действия">
                             <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning">✏️</a>

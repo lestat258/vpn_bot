@@ -106,12 +106,28 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.messages), 1)
         self.assertIn('<b>Ваш VPN-ключ!</b>', self.messages[0][1])
         self.assertIn('Имя ключа: <code>panel-key-8</code>', self.messages[0][1])
-        for platform in ('Apple', 'Android', 'Windows'):
+        for platform in ('iOS (Incy Connect, аналог для РФ)', 'iOS (оригинальный Incy)', 'Android', 'Windows', 'macOS'):
             self.assertIn(f'>{platform}</a>', self.messages[0][1])
         self.assertIn('«Вставить»', self.messages[0][1])
         self.assertIn('📦 Тариф: 120 руб', self.messages[0][1])
         self.assertIn('Действует до: 24.12.2026', self.messages[0][1])
         self.assertIn('<code>https://example.invalid/sub/test</code>', self.messages[0][1])
+
+    async def test_custom_key_message_uses_real_data_after_payment(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2026-12-24','panel-key-8')")
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.executemany("INSERT INTO settings VALUES(?,?)",[
+                ("text_paid_key","<b>Готово!</b>{key_name_line}{connection_block}\\n{tariff} · {end_date}".replace("\\n","\n")),
+                ("text_paid_connection","Скопируйте <code>{subscription_url}</code>"),
+            ])
+        vpn = FakeVpn(existing_id=8)
+        self.assertTrue(await self.run_payment('new1', self.payload('new1'), vpn))
+        self.assertEqual(self.row('new1'), ('paid', 'done', 8))
+        self.assertIn("<b>Готово!</b>",self.messages[0][1])
+        self.assertIn("<code>https://example.invalid/sub/test</code>",self.messages[0][1])
+        self.assertIn("120 руб · 24.12.2026",self.messages[0][1])
+        self.assertIn("panel-key-8",self.messages[0][1])
 
     async def test_renewal_with_known_subscription(self):
         vpn = FakeVpn()

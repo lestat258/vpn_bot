@@ -24,29 +24,28 @@
         <i class="fas fa-circle" style="color: var(--success); font-size: 8px;"></i>
         Админ-панель доступна
     </span>
-    <a href="/monitoring" class="btn btn-secondary"><i class="fas fa-heart-pulse"></i> Мониторинг</a>
 </div>
 
 <!-- ===== СТАТИСТИКА (4 карточки) ===== -->
 <div class="stats-grid dashboard-stats">
     <div class="stat-card">
         <div class="icon"><i class="fas fa-users"></i></div>
-        <div class="number">{{ users_count }}</div>
+        <div class="number">{{ users_count|ru_number }}</div>
         <div class="label">Пользователей</div>
     </div>
     <div class="stat-card">
         <div class="icon"><i class="fas fa-key"></i></div>
-        <div class="number">{{ active_subs }}</div>
+        <div class="number">{{ active_subs|ru_number }}</div>
         <div class="label">Активных подписок</div>
     </div>
     <div class="stat-card">
         <div class="icon"><i class="fas fa-credit-card"></i></div>
-        <div class="number">{{ payments_count }}</div>
+        <div class="number">{{ payments_count|ru_number }}</div>
         <div class="label">Оплаченных заказов</div>
     </div>
     <div class="stat-card">
         <div class="icon"><i class="fas fa-server"></i></div>
-        <div class="number">{{ servers_count }}</div>
+        <div class="number">{{ servers_count|ru_number }}</div>
         <div class="label">Серверов</div>
     </div>
 </div>
@@ -61,6 +60,7 @@
         <div class="card">
             <div class="card-header">
                 <span><i class="fas fa-server" style="color: var(--accent);"></i> Ресурсы сервера админки</span>
+                <a href="/monitoring" class="btn btn-secondary"><i class="fas fa-heart-pulse"></i> Мониторинг</a>
             </div>
             <div class="card-body" style="padding: 16px 20px;">
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-color);">
@@ -97,10 +97,10 @@
                 <div style="padding: 8px 0; border-bottom: 1px solid var(--border-color);">
                     <strong>{{ period.label }}</strong>
                     <div class="dashboard-metric" style="display:flex;justify-content:space-between;padding:6px 0;">
-                        <span>Оплачено</span><span style="color:var(--success);">{{ period.gross }} ₽</span>
+                        <span>Оплачено</span><span style="color:var(--success);">{{ period.gross|ru_money }} ₽</span>
                     </div>
                     <div class="dashboard-metric" style="display:flex;justify-content:space-between;padding:6px 0;">
-                        <span>Полные возвраты (завершены)</span><span>{{ period.refunded }} ₽</span>
+                        <span>Полные возвраты (завершены)</span><span>{{ period.refunded|ru_money }} ₽</span>
                     </div>
                 </div>
                 {% endfor %}
@@ -121,15 +121,15 @@
             <div class="card-body" style="padding: 16px 20px;">
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-color);">
                     <span style="color: var(--text-secondary);">Новых пользователей</span>
-                    <span style="font-weight: 600; color: var(--accent);">{{ new_users_today }}</span>
+                    <span style="font-weight: 600; color: var(--accent);">{{ new_users_today|ru_number }}</span>
                 </div>
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-color);">
                     <span style="color: var(--text-secondary);">Ожидают оплаты</span>
-                    <span style="font-weight: 600; color: var(--warning);">{{ pending_count }}</span>
+                    <span style="font-weight: 600; color: var(--warning);">{{ pending_count|ru_number }}</span>
                 </div>
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0;">
                     <span style="color: var(--text-secondary);">Оплаченных заказов</span>
-                    <span style="font-weight: 600;">{{ payments_count }}</span>
+                    <span style="font-weight: 600;">{{ payments_count|ru_number }}</span>
                 </div>
             </div>
         </div>
@@ -142,11 +142,11 @@
             <div class="card-body" style="padding: 16px 20px;">
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-color);">
                     <span style="color: var(--text-secondary);">Всего серверов</span>
-                    <span style="font-weight: 600;">{{ servers_count }}</span>
+                    <span style="font-weight: 600;">{{ servers_count|ru_number }}</span>
                 </div>
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0;">
                     <span style="color: var(--text-secondary);">Включены в настройках</span>
-                    <span style="font-weight: 600;">{{ enabled_servers }}</span>
+                    <span style="font-weight: 600;">{{ enabled_servers|ru_number }}</span>
                 </div>
                 <div id="panel-states" style="padding-top:12px;overflow-wrap:anywhere;" aria-live="polite">Проверка API…</div>
                 <p style="font-size:12px;color:var(--text-secondary);margin-top:8px;">Доступность API 3x-ui с сервера админки, не проверка VPN-туннеля.</p>
@@ -184,10 +184,10 @@
         <div class="card-body" style="min-height: 200px; display: flex; align-items: flex-end; gap: 4px; padding: 16px 10px; overflow-x: auto;">
             {% if payments_daily %}
                 {% for item in payments_daily %}
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 20px;">
-                        <span style="font-size:12px;color:var(--text-primary);">{{ item.count }}</span>
+                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 62px;">
+                        <span style="font-size:12px;color:var(--text-primary);">{{ item.count|ru_number }}</span>
                         <div style="width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; height: {{ item.height }}px;"></div>
-                        <span style="font-size:10px;color:var(--text-secondary);margin-top:4px;white-space:nowrap;">{{ item.date[8:10] }}.{{ item.date[5:7] }}</span>
+                        <span style="font-size:10px;color:var(--text-secondary);margin-top:4px;white-space:nowrap;">{{ item.date|display_date }}</span>
                     </div>
                 {% endfor %}
             {% else %}
@@ -206,7 +206,7 @@
                     <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border-color);">
                         <span style="color: var(--text-secondary);">{{ tariff.name }}</span>
                         <span style="font-weight: 600;">
-                            {{ tariff.count }}
+                            {{ tariff.count|ru_number }}
                             <span style="color: var(--text-secondary); font-weight: 400;">{% if tariff.count % 100 in [11,12,13,14] %}подписок{% elif tariff.count % 10 == 1 %}подписка{% elif tariff.count % 10 in [2,3,4] %}подписки{% else %}подписок{% endif %}</span>
                         </span>
                     </div>

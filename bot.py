@@ -176,7 +176,7 @@ async def set_commands():
         BotCommand(command="start", description="🚀 Запустить бота"),
         BotCommand(command="menu", description="📋 Показать меню"),
         BotCommand(command="profile", description="👤 Мой профиль"),
-        BotCommand(command="buy", description="📋 Купить ключ"),
+        BotCommand(command="buy", description="💳 Купить ключ"),
         BotCommand(command="install", description="📥 Установить VPN"),
         BotCommand(command="faq", description="❓ Вопросы"),
         BotCommand(command="referral", description="🎁 Пригласить друга"),
@@ -184,7 +184,7 @@ async def set_commands():
     ]
     
     if ADMIN_ID:
-        commands.append(BotCommand(command="admin", description="🔧 Админ-панель"))
+        commands.append(BotCommand(command="admin", description="⚙️ Админ-панель"))
     
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     logger.info("✅ Команды бота установлены")
@@ -232,7 +232,7 @@ async def on_startup():
         await bot.send_message(
             chat_id=ADMIN_ID,
             text=f"🤖 <b>VPN Bot запущен!</b>\n\n"
-                 f"🕐 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                 f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n"
                  f"📊 Статус: ✅ Работает",
             parse_mode="HTML"
         )
@@ -249,7 +249,7 @@ async def on_shutdown():
         await bot.send_message(
             chat_id=ADMIN_ID,
             text=f"🛑 <b>VPN Bot остановлен</b>\n\n"
-                 f"🕐 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                 f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
             parse_mode="HTML"
         )
     except Exception:

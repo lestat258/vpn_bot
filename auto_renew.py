@@ -8,6 +8,7 @@ import time
 import logging
 from datetime import datetime, timedelta
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_setting
 from encryption import decrypt
 from xui_client import XUIClient
@@ -100,13 +101,14 @@ class AutoRenewManager:
 
             renewed += 1
             try:
+                from customer_texts import render
                 await self.bot.send_message(
                     chat_id=candidate.owner,
-                    text=(
-                        f"✅ Подписка №{candidate.subscription_id} автоматически продлена!\n\n"
-                        f"С баланса списано: {rubles(candidate.price):.2f} ₽\n"
-                        f"Новая дата окончания: {new_end:%d.%m.%Y %H:%M}"
-                    )
+                    text=render(self.db_path,"text_auto_renew_success",key_id=candidate.subscription_id,
+                        amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
+                    parse_mode="HTML",
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{candidate.subscription_id}")]])
                 )
             except Exception as exc:
                 # Notification failures must never repeat the renewal.
@@ -154,7 +156,7 @@ class AutoRenewManager:
                          f"⏳ Подписка истекает через {days_left} дн.\n"
                          f"💰 Стоимость продления: {price:.0f} ₽\n"
                          f"💳 На балансе: {balance:.2f} ₽\n\n"
-                         f"Авто-продление включено. Убедитесь, что на балансе достаточно средств.\n"
+                         f"Автопродление включено. Убедитесь, что на балансе достаточно средств.\n"
                          f"Пополнить баланс: 👤 Профиль → 💰 Пополнить баланс",
                     parse_mode="HTML"
                 )

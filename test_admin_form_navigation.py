@@ -461,7 +461,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.enter("Test","server_name")
         await self.enter("abc","server_url")
         buttons=self.screen.reply_markup.inline_keyboard
-        self.assertEqual(buttons[0][0].text,"🔙 Назад")
+        self.assertEqual(buttons[0][0].text,"⬅️ Назад")
         self.assertEqual(buttons[-1][0].text,"❌ Отмена")
         await self.press_previous()
         self.assertEqual(self.state.current,AddServer.name.state)

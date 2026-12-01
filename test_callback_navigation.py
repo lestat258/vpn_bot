@@ -153,6 +153,52 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.dispatch(self.event("back_to_tariffs"))
         self.handler.assert_awaited_once()
 
+    async def test_expiry_renewal_notice_only_allows_read_only_entry(self):
+        self.message.reply_markup = self.keyboard("expiry_renew_select", "extend_tariff_1_2")
+        await self.rejected(self.event("expiry_renew_select"))
+        for headline in guard.EXPIRY_RENEW_PREFIXES:
+            self.message.text = headline + "Ключ"
+            self.assertTrue(nav.significant_message(self.message))
+            await self.dispatch(self.event("expiry_renew_select"))
+            await self.rejected(self.event("extend_tariff_1_2"))
+        self.assertEqual(self.handler.await_count,3)
+        await self.rejected(self.event("expiry_renew_select",from_user=Object(id=43)))
+
+    async def test_update_notice_allows_confirmation_entry_only(self):
+        target="a"*40
+        entry="upd_notice_"+target
+        direct="upd_do_i_"+target
+        self.message.reply_markup=self.keyboard(entry,direct,"back_to_tariffs")
+        await self.rejected(self.event(entry))
+        self.message.text="📦 Доступно обновление VPN4US · TEST\n\nНовая версия: "+target[:12]+"\n"
+        self.assertTrue(nav.significant_message(self.message))
+        await self.dispatch(self.event(entry))
+        await self.rejected(self.event(direct))
+        await self.rejected(self.event("back_to_tariffs"))
+        await self.rejected(self.event(entry,from_user=Object(id=43)))
+        self.message.text=self.message.text.replace(target[:12],"b"*12)
+        await self.rejected(self.event(entry))
+        self.handler.assert_awaited_once()
+
+    async def test_dismiss_is_limited_to_update_notifications(self):
+        value="upd_dismiss"
+        self.message.reply_markup=self.keyboard(value,"back_to_tariffs")
+        await self.rejected(self.event(value))
+        for headline in guard.UPDATE_RESULT_PREFIXES:
+            self.message.text=headline+"\nVPN4US · TEST\nВерсия: abc"
+            self.assertTrue(nav.significant_message(self.message))
+            await self.dispatch(self.event(value))
+            await self.rejected(self.event("back_to_tariffs"))
+        for headline in guard.UPDATE_NOTICE_PREFIXES+guard.UPDATE_DISCOVERY_PREFIXES:
+            self.message.text=headline+"\nВерсия: abc"
+            await self.dispatch(self.event(value))
+            await self.rejected(self.event("back_to_tariffs"))
+        await self.rejected(self.event(value,from_user=Object(id=43)))
+        self.message.text="✅ Обновление успешно завершено\n\nWrong service"
+        await self.rejected(self.event(value))
+        self.handler.assert_awaited()
+        self.assertEqual(self.handler.await_count,len(guard.UPDATE_MESSAGE_PREFIXES))
+
     async def test_navigation_db_error_fails_closed(self):
         token, = self.publish("admin_backup_menu")
         with patch.object(guard,"consume",side_effect=__import__("sqlite3").OperationalError("locked")):

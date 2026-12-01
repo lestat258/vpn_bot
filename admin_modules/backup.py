@@ -13,6 +13,8 @@ from .auth import check_auth, log_admin_action
 
 backup_router = APIRouter(tags=["backup"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 def archives():
     return sorted((Path(BACKUP_DIR) / "secure").glob("db-*.enc"), reverse=True)

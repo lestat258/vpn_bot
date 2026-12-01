@@ -1,82 +1,64 @@
 {% extends "base.html" %}
-
 {% block content %}
-<div class="page-header">
-    <h1><i class="fas fa-bullhorn"></i> Рассылка</h1>
-    <a href="/dashboard" class="back-link">← Вернуться</a>
-</div>
-
-{% if request.query_params.get('sent') %}
-<div class="alert alert-success">✅ Рассылка отправлена!</div>
-{% endif %}
-{% if request.query_params.get('error') %}
-<div class="alert alert-danger">❌ Ошибка: {{ request.query_params.get('error') }}</div>
-{% endif %}
-
+<style>
+.broadcast-preview{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border-color);border-radius:10px;padding:14px}
+.broadcast-history td{overflow-wrap:anywhere}
+.broadcast-history [data-label="Статус"] .badge{white-space:normal;word-break:normal}
+@media(max-width:768px){.broadcast-history td[data-label="Сообщение"]{display:block}.broadcast-history td[data-label="Сообщение"]::before{display:block;margin-bottom:6px}}
+</style>
+<div class="page-header"><h1><i class="fas fa-bullhorn"></i> Рассылка</h1></div>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if request.query_params.get("queued")=="1" %}<div class="alert alert-info">Рассылка принята к обработке. Результат появится в истории.</div>{% endif %}
 <div class="card">
-    <div class="card-header">✏️ Создать рассылку</div>
-    <div class="card-body">
-        <form method="POST" action="/broadcast/send">
-            <div class="form-group">
-                <label>Текст сообщения</label>
-                <textarea class="form-control" name="message" placeholder="Введите текст сообщения... Поддерживается HTML" required></textarea>
-            </div>
-            <div class="row">
-                <div class="form-group">
-                    <label>Фильтр получателей</label>
-                    <select class="form-control" name="filter">
-                        <option value="all">Все пользователи</option>
-                        <option value="active">С активной подпиской</option>
-                        <option value="expired">С истекшей подпиской</option>
-                    </select>
-                </div>
-            </div>
-            <button type="submit" class="btn btn-primary" onclick="return confirm('Отправить рассылку?')">📨 Отправить</button>
-        </form>
-    </div>
-</div>
-
+<div class="card-header">Создать рассылку</div>
+<div class="card-body">
+<form method="post" action="/broadcast/preview">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="form-group"><label for="broadcast-message">Текст сообщения (HTML)</label>
+<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000" required>{{ message }}</textarea></div>
+<div class="form-group"><label for="broadcast-filter">Получатели</label>
+<select id="broadcast-filter" class="form-control" name="filter">
+{% for value,label in audiences.items() %}<option value="{{ value }}"{% if value==kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+</select></div>
+<div class="form-group" id="broadcast-id-field"><label for="broadcast-ids">Telegram ID (через пробел или запятую, до 100)</label><input id="broadcast-ids" class="form-control" name="ids" value="{{ ids }}" maxlength="2000"></div>
+<p class="text-muted">Фильтры прошлых покупок используют локальные оплаченные заказы, без пополнений баланса. Заблокированные исключены.</p>
+<button type="submit" class="btn btn-primary">Предпросмотр и подсчёт</button>
+</form>
+</div></div>
+{% if preview %}
 <div class="card">
-    <div class="card-header">📋 История рассылок</div>
-    <div class="card-body">
-        {% if broadcasts %}
-        <div class="table-wrapper">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Сообщение</th>
-                        <th>Фильтр</th>
-                        <th>Статус</th>
-                        <th>Отправлено</th>
-                        <th>Дата</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for b in broadcasts %}
-                    <tr>
-                        <td>#{{ b[0] }}</td>
-                        <td>{{ b[1][:50] }}...</td>
-                        <td>{{ b[2] }}</td>
-                        <td>
-                            {% if b[5] == 'sent' %}
-                            <span class="badge badge-success">✅ Отправлено</span>
-                            {% elif b[5] == 'pending' %}
-                            <span class="badge badge-warning">⏳ В обработке</span>
-                            {% else %}
-                            <span class="badge badge-info">{{ b[5] }}</span>
-                            {% endif %}
-                        </td>
-                        <td>{{ b[6] or 0 }}</td>
-                        <td>{{ b[7][:16] if b[7] else '-' }}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <p class="text-muted text-center">Нет отправленных рассылок</p>
-        {% endif %}
-    </div>
-</div>
+<div class="card-header">Подтвердите отправку</div>
+<div class="card-body">
+<p><strong>{{ preview.label }}</strong> · {{ preview.count|ru_number }} получателей</p>
+<p class="text-muted">Текст без форматирования и активных ссылок. Предпросмотр действует 5 минут.</p>
+<div class="broadcast-preview">{{ preview.text }}</div>
+<form method="post" action="/broadcast/send" style="margin-top:16px" onsubmit="return confirm('Отправить сообщение выбранным получателям?')">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="preview_token" value="{{ preview.token }}">
+<button type="submit" class="btn btn-primary">Отправить {{ preview.count|ru_number }} получателям</button>
+<a class="btn btn-secondary" href="/broadcast">Отмена</a>
+</form></div></div>
+{% endif %}
+<div class="card"><div class="card-header">История · последние 50 рассылок</div>
+<div class="card-body">
+<p class="text-muted">«Доставлено» означает успешный ответ Telegram API, а не прочтение сообщения. Прерванные рассылки не повторяются автоматически.</p>
+{% if broadcasts %}
+<div class="table-wrapper"><table class="table mobile-records broadcast-history">
+<thead><tr><th>ID</th><th>Сообщение</th><th>Получатели</th><th>Статус</th><th>Доставлено</th><th>Не подтверждено</th><th>Дата</th></tr></thead>
+<tbody>{% for b in broadcasts %}
+<tr><td data-label="ID">#{{ b[0] }}</td>
+<td data-label="Сообщение">{{ b[1][:100] }}{% if b[1]|length>100 %}…{% endif %}</td>
+<td data-label="Получатели">{{ audiences.get(b[2],b[2]) }}{% if b[6] is not none %} · {{ b[6]|ru_number }}{% endif %}</td>
+<td data-label="Статус"><span class="badge {{ 'badge-success' if b[3]=='sent' else 'badge-warning' }}">{{ {'sent':'Отправлено','pending':'Ожидает / прервана','sending':'В процессе / прервана','partial':'Частично','failed':'Не доставлено'}.get(b[3],b[3]) }}</span></td>
+<td data-label="Доставлено">{{ (b[4] or 0)|ru_number }}</td>
+<td data-label="Не подтверждено">{{ b[7]|ru_number if b[7] is not none else 'Нет данных' }}</td>
+<td data-label="Дата">{{ b[5]|display_date(with_time=true) }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<p>Нет рассылок</p>{% endif %}
+</div></div>
+<script>
+const filter=document.getElementById('broadcast-filter'), idField=document.getElementById('broadcast-id-field');
+function updateBroadcastIds(){idField.hidden=filter.value!=='individual';document.getElementById('broadcast-ids').required=filter.value==='individual';}
+filter.addEventListener('change',updateBroadcastIds);updateBroadcastIds();
+</script>
 {% endblock %}

@@ -119,9 +119,75 @@ def valid_sql(db):
 
 
 def qualified(db,recipient):
-    if not table_exists(db,"referral_purchase_awards"):
-        return set()
-    return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,))}
+    """Count distinct verified payers, including explicitly audited legacy status.
+
+    Legacy qualifications never enter the award ledger or spendable balance.
+    Require the restored direct relationship to still exist.
+    """
+    result=set()
+    if table_exists(db,"referral_purchase_awards"):
+        result.update(r[0] for r in db.execute(
+            "SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,)))
+    if table_exists(db,"referral_legacy_qualified"):
+        result.update(r[0] for r in db.execute("""
+            SELECT l.payer_id FROM referral_legacy_qualified l
+            JOIN users u ON u.telegram_id=l.payer_id AND u.referrer_id=l.recipient_id
+            JOIN users r ON r.telegram_id=l.recipient_id
+            WHERE l.recipient_id=? AND l.payer_id<>l.recipient_id
+              AND l.historical_payment_count>0 AND l.source='yadreno-cutover'
+        """,(recipient,)))
+    return result
+
+ 
+def active_tiers(db):
+    """Opt-in, independent from accrual and redemption gates."""
+    return setting(db, "referral_active_tiers_enabled") == "true"
+
+
+def active_paid_keys(db, payer, sid=None):
+    """A paid tariff can remain valid even if retired from the catalogue."""
+    sql = """SELECT s.id FROM subscriptions s
+        JOIN tariffs t ON t.id=s.tariff_id
+        JOIN users u ON u.telegram_id=s.telegram_id
+        WHERE s.telegram_id=? AND u.is_blocked=0
+          AND s.is_active=1 AND t.price_rub>0
+          AND (s.end_date='' OR datetime(s.end_date)>datetime('now'))"""
+    args = (payer,)
+    if sid is not None:
+        sql += " AND s.id=?"
+        args += (sid,)
+    return {r[0] for r in db.execute(sql,args)}
+
+
+def level_payers(db, recipient):
+    """Current tier eligibility; historical qualification is kept separately."""
+    history = qualified(db, recipient)
+    if not active_tiers(db):
+        return history
+    result = set()
+    for payer in history:
+        if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND referrer_id=? AND is_blocked=0",
+                          (payer,recipient)).fetchone():
+            continue
+        keys = active_paid_keys(db,payer)
+        if not keys:
+            continue
+        # Modern awards are linked to a particular subscription.
+        if table_exists(db,"referral_purchase_awards"):
+            paid_keys = {r[0] for r in db.execute(
+                "SELECT DISTINCT a.subscription_id "+valid_sql(db)+" AND a.payer_id=?",
+                (recipient,payer))}
+            if keys & paid_keys:
+                result.add(payer)
+                continue
+        # Imported history may not carry reliable subscription IDs.
+        if table_exists(db,"referral_legacy_qualified") and db.execute("""
+            SELECT 1 FROM referral_legacy_qualified
+            WHERE recipient_id=? AND payer_id=? AND historical_payment_count>0
+              AND source='yadreno-cutover'
+        """,(recipient,payer)).fetchone():
+            result.add(payer)
+    return result
 
 
 class AwardEnqueueError(RuntimeError):
@@ -232,7 +298,9 @@ def record_award(db,payment_id,payer,sid,duration_days,action,refund,*,auto_oper
         rows=levels(db)
     except (TypeError,ValueError):
         return hold("invalid_level_policy")
-    prior=qualified(db,recipient)
+    prior=level_payers(db,recipient)
+    if active_tiers(db) and not active_paid_keys(db,payer,sid):
+        return hold("paid_subscription_not_active")
     count=len(prior|{payer})
     target,name,rate=tier(rows,count)
     promoted=target>tier(rows,len(prior))[0]
@@ -255,7 +323,7 @@ def snapshot(path,recipient):
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("BEGIN")
         rows=levels(db)
-        count=len(qualified(db,recipient))
+        count=len(level_payers(db,recipient))
         current=tier(rows,count)
         next_level=next((r for r in rows if r[0]>count),None)
         invited=db.execute("SELECT COUNT(*) FROM users WHERE referrer_id=? AND telegram_id<>?",(recipient,recipient)).fetchone()[0]
@@ -273,6 +341,7 @@ def snapshot(path,recipient):
         available_centidays=total-spent(db,recipient)
         applied=db.execute("SELECT COALESCE(SUM(centidays),0) FROM referral_redemptions WHERE owner=? AND state='done'",(recipient,)).fetchone()[0] if table_exists(db,"referral_redemptions") else 0
         return dict(invited=invited,paid=count,current=current,next=next_level,levels=rows,
+                    active_tiers=active_tiers(db),
                     available_centidays=available_centidays,applied_centidays=applied,
                     application_enabled=application_enabled(db),
                     centidays=total,month_centidays=month,history=history,enabled=enabled(db))
