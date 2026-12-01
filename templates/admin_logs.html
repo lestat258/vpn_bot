@@ -8,7 +8,7 @@
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
         <span>📋 История действий</span>
-        <span class="badge bg-secondary">{{ logs|length }} записей</span>
+        <span class="badge bg-secondary">{{ logs|length|ru_number }} записей</span>
     </div>
     <div class="card-body p-0">
 <form method="get" action="/admin-logs" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px">
@@ -17,7 +17,7 @@
 <label>По дату (МСК) <input name="end" type="date" value="{{ end }}" class="form-control"></label>
 <button class="btn btn-primary" type="submit">Найти</button><a class="btn" href="/admin-logs">Сбросить</a>
 </form>
-<p style="padding:0 14px">Найдено: {{ total }} · Страница {{ page }} из {{ pages }}</p>
+<p style="padding:0 14px">Найдено: {{ total|ru_number }} · Страница {{ page|ru_number }} из {{ pages|ru_number }}</p>
         <div class="table-responsive">
             <table class="table table-striped table-hover mobile-records">
                 <thead>

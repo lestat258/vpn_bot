@@ -7,15 +7,15 @@
 
 <div class="stats-grid">
     <div class="stat-card">
-        <div class="number">{{ stats.total }}</div>
+        <div class="number">{{ stats.total|ru_number }}</div>
         <div class="label">Всего достижений</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ stats.active }}</div>
+        <div class="number">{{ stats.active|ru_number }}</div>
         <div class="label">Активных</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ stats.trigger_types|length }}</div>
+        <div class="number">{{ stats.trigger_types|length|ru_number }}</div>
         <div class="label">Типов триггеров</div>
     </div>
 </div>
@@ -41,7 +41,7 @@
                 {% endif %}
             </b>
             <span class="text-muted" style="font-size:14px; font-weight:400; margin-left:12px;">
-                {{ promos|length }} достижений
+                {{ promos|length|ru_number }} достижений
             </span>
         </span>
         <span class="toggle-icon">▼</span>
@@ -64,11 +64,11 @@
                     <tr>
                         <td><code>{{ promo.code }}</code></td>
                         <td>
-                            {% if promo.discount_percent > 0 %}{{ promo.discount_percent }}%{% endif %}
-                            {% if promo.discount_amount > 0 %}{{ promo.discount_amount }}₽{% endif %}
+                            {% if promo.discount_percent > 0 %}{{ promo.discount_percent|ru_number }}%{% endif %}
+                            {% if promo.discount_amount > 0 %}{{ promo.discount_amount|ru_money }}₽{% endif %}
                         </td>
                         <td>{{ promo.target }}</td>
-                        <td>{{ promo.used_count }}/{{ promo.max_uses }}</td>
+                        <td>{{ promo.used_count|ru_number }}/{{ promo.max_uses|ru_number }}</td>
                         <td>
                             {% if promo.is_active %}
                             <span class="badge badge-success">✅ Активно</span>

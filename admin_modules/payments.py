@@ -17,6 +17,8 @@ from .auth import check_auth
 
 payments_router = APIRouter(tags=["payments"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 DB = DB_PATH
 _check_lock = asyncio.Lock()
 _resend_until = 0.0

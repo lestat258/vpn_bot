@@ -2,11 +2,12 @@
 Административные хендлеры бота
 """
 from runtime_config import BACKUP_DIR, DB_PATH
+from date_display import display_date
 from admin_user_list import load_users
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN
-from screen_navigation import render_screen
+from screen_navigation import render_screen, render_update_notice
 from contextlib import closing
 from html import escape
 import math
@@ -54,7 +55,7 @@ from utils import (
 )
 from xui_client import XUIClient
 from server_manager import server_manager
-from backup_manager import backup_manager
+from backup_manager import backup_manager  # Preserve legacy process timezone initialization.
 
 router = Router()
 
@@ -117,7 +118,7 @@ async def admin_user_card(callback: types.CallbackQuery):
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
         f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {created_at[:10] if created_at else 'Неизвестно'}\n"
+        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
         f"🔑 Ключей: {keys_count}\n"
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
@@ -158,7 +159,7 @@ async def admin_back_to_user_card(callback: types.CallbackQuery):
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
         f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {created_at[:10] if created_at else 'Неизвестно'}\n"
+        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
         f"🔑 Ключей: {keys_count}\n"
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
@@ -208,7 +209,7 @@ async def admin_list_keys_for_user(callback: types.CallbackQuery):
     for s in subs:
         sub_id, tariff_name, end_date, is_active = s
         status = "✅" if is_active else "❌"
-        date_str = end_date[:10] if end_date else "∞"
+        date_str = display_date(end_date, "∞")
         buttons.append([types.InlineKeyboardButton(
             text=f"{status} {tariff_name} (до {date_str})",
             callback_data=f"admin_key_detail_{sub_id}"
@@ -250,7 +251,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
-    term = (f"📅 Истекает: {end_date[:10]}\n"
+    term = (f"📅 Истекает: {display_date(end_date)}\n"
             f"⏳ Осталось: {(datetime.fromisoformat(end_date) - datetime.now()).days} дн.\n"
             if end_date else "📅 Срок действия: бессрочно\n")
 
@@ -258,7 +259,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"🔑 <b>Карточка ключа</b>\n\n"
         f"📦 Тариф: {escape(tariff_name)}\n"
         f"📧 Email: <code>{escape(email or '')}</code>\n"
-        f"📅 Создан: {start_date[:10] if start_date else 'Неизвестно'}\n"
+        f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
     )
@@ -916,7 +917,7 @@ async def admin_extend_key_start(callback: types.CallbackQuery, state: FSMContex
         return
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,AdminExtendKey.days,
-        f"📅 Продление ключа №{sub_id}\nПользователь: {target[1]}\nСрок до: {target[3][:10]}\n\n"
+        f"📅 Продление ключа №{sub_id}\nПользователь: {target[1]}\nСрок до: {display_date(target[3])}\n\n"
         "Введите количество дней (или 0 для отмены):",
         fields={"subscription_id":sub_id,"target":target})
 
@@ -1480,39 +1481,17 @@ async def toggle_auto_renew(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "auto_notify_status")
 async def auto_notify_status(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_3days'")
-    expiring_3days = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_1day'")
-    expiring_1day = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expiring_today'")
-    expiring_today = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM notifications WHERE type = 'expired_yesterday'")
-    expired_yesterday = c.fetchone()[0]
-
-    conn.close()
-
-    text = (
-        f"📊 <b>Статистика уведомлений</b>\n\n"
-        f"📌 За 3 дня: {expiring_3days}\n"
-        f"📌 За 1 день: {expiring_1day}\n"
-        f"📌 Сегодня: {expiring_today}\n"
-        f"📌 Истекли вчера: {expired_yesterday}\n\n"
-        f"🔄 Авто-уведомления работают каждые 6 часов"
-    )
-
-    kb = get_back_keyboard("admin_automation")
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
+    from expiry_reminders import status, KINDS
+    counts, heartbeat = await asyncio.to_thread(status, DB_PATH)
+    labels = {2:"За 2 дня",1:"За 1 день",0:"В день окончания"}
+    lines = ["📊 Статистика уведомлений", ""]
+    lines.extend(f"{labels[days]}: {counts.get(kind, 0)}" for days, kind in KINDS.items())
+    lines.extend([f"Не подтверждены: {counts.get('unconfirmed', 0)}", "",
+                  f"Последняя проверка: {heartbeat or 'нет данных'}"])
+    await render_screen(callback.message, "\n".join(lines), reply_markup=get_back_keyboard("admin_automation"))
     await callback.answer()
 
 # ============================================================
@@ -1606,198 +1585,99 @@ async def tax_status(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "admin_backup_menu")
 async def admin_backup_menu(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="📦 Создать бэкап", callback_data="backup_create")],
         [types.InlineKeyboardButton(text="📤 Отправить бэкап в Telegram", callback_data="manual_backup")],
         [types.InlineKeyboardButton(text="📋 Список бэкапов", callback_data="backup_list")],
-        [types.InlineKeyboardButton(text="🔄 Восстановить", callback_data="backup_restore")],
+        [types.InlineKeyboardButton(text="🔄 Восстановление", callback_data="backup_restore")],
         [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
     ])
-
-    await render_screen(callback.message,
-        "🗄 <b>Управление бэкапами</b>\n\nВыберите действие:",
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
+    await render_screen(callback.message, "🗄 <b>Управление бэкапами</b>\n\n"
+                        "Резервные копии базы зашифрованы. Выберите действие:",
+                        reply_markup=kb, parse_mode="HTML")
     await callback.answer()
+
+
+async def _run_admin_backup(callback, *, deliver):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    await callback.answer("Создание резервной копии…")
+    await render_screen(callback.message, "⏳ Создание зашифрованного бэкапа…")
+    from backup_sender import run_backup_job
+    try:
+        ok = await run_backup_job(deliver=deliver)
+    except Exception as exc:
+        logging.warning("Admin backup failed: %s", type(exc).__name__)
+        ok = False
+    if ok:
+        text = ("✅ Зашифрованный бэкап создан и отправлен в Telegram." if deliver
+                else "✅ Зашифрованный бэкап создан. Целостность SQLite проверена.")
+    else:
+        text = ("❌ Создание или доставка не подтверждены. Проверьте список копий и журнал."
+                if deliver else "❌ Не удалось подтвердить создание бэкапа.")
+    await render_screen(callback.message, text, reply_markup=get_back_keyboard("backup_menu_back"))
+
 
 @router.callback_query(F.data == "manual_backup")
 async def manual_backup_callback(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
+    await _run_admin_backup(callback, deliver=True)
 
-    await callback.answer("⏳ Создание бэкапа...")
-
-    try:
-        from backup_sender import send_backup_to_admin
-        await send_backup_to_admin()
-        await callback.message.answer("✅ Бэкап отправлен в личные сообщения!", parse_mode="HTML")
-    except Exception as e:
-        await callback.message.answer(f"❌ Ошибка: {e}", parse_mode="HTML")
 
 @router.callback_query(F.data == "backup_create")
 async def backup_create(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
+    await _run_admin_backup(callback, deliver=False)
 
-    await render_screen(callback.message,"⏳ Создание бэкапа...", parse_mode="HTML")
-
-    try:
-        result = backup_manager.create_backup()
-        await render_screen(callback.message,
-            f"✅ <b>Бэкап создан!</b>\n\n"
-            f"📅 Дата: {result['timestamp']}\n"
-            f"📁 Папка: {BACKUP_DIR}/",
-            reply_markup=get_back_keyboard("backup_menu_back"),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка создания бэкапа: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_list")
 async def backup_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-
+    await callback.answer()
+    from backup_sender import secure_archives
+    from zoneinfo import ZoneInfo
     try:
-        backups = backup_manager.get_backup_list()
+        archives = secure_archives()
+        lines = ["📋 Зашифрованные бэкапы"]
+        for index, archive in enumerate(archives[:10], 1):
+            info = archive.stat()
+            stamp = datetime.fromtimestamp(info.st_mtime, ZoneInfo("Europe/Moscow"))
+            delivery = "доставлен" if archive.with_suffix(".sent").is_file() else "локальная копия / доставка не подтверждена"
+            lines.append(f"{index}. {stamp:%d.%m.%Y %H:%M} МСК — {info.st_size / 1024:.1f} КБ · {delivery}")
+        if not archives:
+            lines.append("Нет сохранённых зашифрованных копий.")
+        elif len(archives) > 10:
+            lines.append(f"Всего копий: {len(archives)}")
+        text = "\n\n".join(lines)
+    except Exception as exc:
+        logging.warning("Backup list unavailable: %s", type(exc).__name__)
+        text = "❌ Не удалось получить список резервных копий."
+    await render_screen(callback.message, text, reply_markup=get_back_keyboard("backup_menu_back"))
 
-        if not backups:
-            await render_screen(callback.message,
-                "📭 Нет сохранённых бэкапов",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-            await callback.answer()
-            return
-
-        text = "📋 <b>Список бэкапов:</b>\n\n"
-        for i, b in enumerate(backups[:10]):
-            date_str = b['datetime'][:16]
-            size_kb = b.get('size', 0) / 1024
-            text += f"{i+1}. {date_str} — {size_kb:.1f} KB\n"
-
-        if len(backups) > 10:
-            text += f"\n... и ещё {len(backups) - 10} бэкапов"
-
-        await render_screen(callback.message,
-            text,
-            reply_markup=get_back_keyboard("backup_menu_back"),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_restore")
-async def backup_restore(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    try:
-        backups = backup_manager.get_backup_list()
-
-        if not backups:
-            await render_screen(callback.message,
-                "📭 Нет бэкапов для восстановления",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-            await callback.answer()
-            return
-
-        buttons = []
-        for b in backups[:5]:
-            buttons.append([types.InlineKeyboardButton(
-                text=f"🔄 {b['timestamp']}",
-                callback_data=f"backup_restore_confirm_{b['timestamp']}"
-            )])
-        buttons.append([types.InlineKeyboardButton(text="🔙 В меню бэкапов", callback_data="backup_menu_back")])
-
-        await render_screen(callback.message,
-            "🔄 <b>Выберите бэкап для восстановления:</b>\n\n"
-            "ВНИМАНИЕ! Текущие данные будут заменены!",
-            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
-
 @router.callback_query(F.data.startswith("backup_restore_confirm_"))
-async def backup_restore_confirm(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    timestamp = callback.data.replace("backup_restore_confirm_", "")
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="✅ Да, восстановить", callback_data=f"backup_restore_execute_{timestamp}")],
-        [types.InlineKeyboardButton(text="❌ Отмена", callback_data="backup_restore")]
-    ])
-
-    await render_screen(callback.message,
-        f"⚠️ <b>Восстановление бэкапа</b>\n\n"
-        f"Бэкап от: {timestamp}\n\n"
-        f"<b>ВНИМАНИЕ!</b> Текущие данные будут заменены!\n\n"
-        f"Вы уверены?",
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
-    await callback.answer()
-
 @router.callback_query(F.data.startswith("backup_restore_execute_"))
-async def backup_restore_execute(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+async def backup_restore(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
+    await callback.answer()
+    await render_screen(callback.message,
+        "⚠️ Восстановление рабочей базы требует отдельного обслуживания. "
+        "Перед заменой необходимо остановить службы, проверить копию и сверить новые платежи. "
+        "Через эту кнопку текущие данные не заменяются.",
+        reply_markup=get_back_keyboard("backup_menu_back"))
 
-    timestamp = callback.data.replace("backup_restore_execute_", "")
-
-    await render_screen(callback.message,"⏳ Восстановление бэкапа...", parse_mode="HTML")
-
-    try:
-        result = backup_manager.restore_backup(timestamp)
-
-        if result['success']:
-            await render_screen(callback.message,
-                f"✅ <b>Бэкап восстановлен!</b>\n\n"
-                f"📅 Дата: {timestamp}\n"
-                f"🔄 Данные восстановлены из бэкапа.",
-                reply_markup=get_back_keyboard("backup_menu_back"),
-                parse_mode="HTML"
-            )
-        else:
-            await render_screen(callback.message,
-                f"❌ Ошибка восстановления: {result.get('error', 'Неизвестная ошибка')}",
-                reply_markup=get_back_keyboard("backup_menu_back")
-            )
-    except Exception as e:
-        await render_screen(callback.message,
-            f"❌ Ошибка: {str(e)}",
-            reply_markup=get_back_keyboard("backup_menu_back")
-        )
 
 @router.callback_query(F.data == "backup_menu_back")
 async def backup_menu_back(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
     await admin_backup_menu(callback)
+
 
 # ============================================================
 # АДМИН: РАССЫЛКА ПРОМОКОДОВ
@@ -1957,7 +1837,7 @@ async def broadcast_promo_confirm(callback: types.CallbackQuery):
         return
 
     code, discount, valid_until = promo
-    valid_text = valid_until[:10] if valid_until else "бессрочно"
+    valid_text = display_date(valid_until, "бессрочно")
 
     text = f"📢 <b>Отправить промокод?</b>\n\n"
     text += f"🏷️ {code} ({discount}%)\n"
@@ -2049,23 +1929,198 @@ async def admin_settings_menu(callback: types.CallbackQuery):
     await callback.answer()
 
 
+def release_buttons(status):
+    buttons = []
+    if status.get("state") == "ready" and not status["recovery_required"]:
+        if status["installable"]:
+            buttons.append([types.InlineKeyboardButton(text="📦 Установить обновление",
+                callback_data="upd_ask_i_" + status["candidate"])])
+        if status["rollbackable"]:
+            buttons.append([types.InlineKeyboardButton(text="↩️ Откатить обновление",
+                callback_data="upd_ask_r_" + status["installed"])])
+    buttons.extend([
+        [types.InlineKeyboardButton(text="📋 История обновлений", callback_data="upd_history_0")],
+        [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
+        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+    ])
+    return types.InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def release_status_text(discovery, status):
+    import release_control_client as control
+    channel = discovery["channel"] if discovery else "test"
+    lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
+    if status.get("state") == "ready":
+        lines.append(control.describe(status).removeprefix("📦 Обновления VPN4US\n\n"))
+    else:
+        if discovery:
+            lines.append("Установленная версия: " + discovery["installed"][:12])
+        lines.append(control.describe(status) if status else "Исполнитель недоступен.")
+    if not discovery:
+        lines.append("\nКанал GitHub недоступен.")
+    elif discovery["candidate"] and discovery["candidate"] not in (
+            status.get("candidate"), status.get("installed", discovery["installed"])):
+        lines.append("\nВерсия в GitHub: " + discovery["candidate"][:12] +
+                     " (не является одобренным пакетом).")
+    return "\n".join(lines)
+
+
 @router.callback_query(F.data == "admin_check_updates")
 async def admin_check_updates(callback: types.CallbackQuery):
     if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
         await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
         return
-    await callback.answer("Проверяю канал обновлений…")
-    from release_check import query, describe
+    await callback.answer("Проверяю обновления…")
+    import release_control_client as control
+    from release_check import query
+    discovery = None
+    status = {}
     try:
-        text = describe(await query())
+        discovery = await query()
     except (OSError, ValueError, TimeoutError, RuntimeError):
-        logging.warning("Release checker unavailable")
-        text = "📦 Обновления VPN4US\n\nПроверка обновлений недоступна. Установка не запускалась."
+        pass
+    try:
+        status = await control.query()
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        status = {}
+    text = release_status_text(discovery, status)
+    await render_screen(callback.message, text, reply_markup=release_buttons(status))
+
+
+def release_action(callback_data, prefix):
+    import re
+    match = re.fullmatch(prefix + r"([ir])_([0-9a-f]{40})", callback_data)
+    if not match:
+        raise ValueError("Invalid update action")
+    return ("install" if match[1] == "i" else "rollback"), match[2]
+
+
+def release_action_allowed(status, action, target):
+    return status.get("state") == "ready" and not status["recovery_required"] and (
+        (action == "install" and status["installable"] and status["candidate"] == target) or
+        (action == "rollback" and status["rollbackable"] and status["installed"] == target))
+
+
+@router.callback_query(F.data == "upd_dismiss")
+async def release_dismiss_notice(callback: types.CallbackQuery):
+    from callback_navigation import notice_button
+    if not private_admin(callback, ADMIN_ID) or not notice_button(callback.message, callback.data):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    try:
+        await callback.message.delete()
+    except TelegramAPIError:
+        await callback.answer("Не удалось удалить сообщение. Возможно, истёк срок удаления в Telegram.", show_alert=True)
+        return
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("upd_notice_"))
+async def release_notice_confirm(callback: types.CallbackQuery):
+    from callback_navigation import notice_button
+    if not private_admin(callback, ADMIN_ID) or not notice_button(callback.message, callback.data):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    await render_release_confirmation(callback, "install", callback.data.removeprefix("upd_notice_"), notice=True)
+
+
+@router.callback_query(F.data.startswith("upd_ask_"))
+async def release_confirm(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    try:
+        action, target = release_action(callback.data, "upd_ask_")
+    except ValueError:
+        await callback.answer("Некорректная версия.", show_alert=True)
+        return
+    await render_release_confirmation(callback, action, target)
+
+
+async def render_release_confirmation(callback, action, target, *, notice=False):
+    import release_control_client as control
+    try:
+        control.revision(target)
+        status = await control.query()
+        if not release_action_allowed(status, action, target):
+            raise ValueError("Not admitted")
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        await callback.answer("Версия недоступна. Проверьте обновления заново.", show_alert=True)
+        return
+    verb = "Установить обновление" if action == "install" else "Откатить обновление"
+    key = "i" if action == "install" else "r"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+        [types.InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"upd_do_{key}_{target}")],
+        [types.InlineKeyboardButton(text="Отмена", callback_data="admin_check_updates")],
     ])
-    await render_screen(callback.message, text, reply_markup=kb)
+    text = (f"{verb}?\n\nВерсия: {target[:12]}\n"
+            "Бот временно перезапустится. База не заменяется при откате.")
+    if notice:
+        try:
+            await render_update_notice(callback.message, callback.data, text, reply_markup=kb)
+        except ValueError:
+            await callback.answer("Кнопка устарела. Откройте раздел обновлений.", show_alert=True)
+            return
+    else:
+        await render_screen(callback.message, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("upd_do_"))
+async def release_execute(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    import release_control_client as control
+    try:
+        action, target = release_action(callback.data, "upd_do_")
+    except ValueError:
+        await callback.answer("Некорректная версия.", show_alert=True)
+        return
+    await callback.answer("Передаю запрос исполнителю…")
+    verb = "Установка" if action == "install" else "Откат"
+    title = f"📦 Обновления VPN4US\n\n{verb}: {target[:12]}\n\n"
+    screen = await render_screen(callback.message,
+        title + "Запрос передаётся установщику. Итог операции придёт отдельным уведомлением.\n"
+        "Актуальное состояние доступно по кнопке «Проверить обновления».",
+        reply_markup=release_buttons({}))
+    try:
+        outcome = await control.query(action, target)
+    except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
+        text = "⚠️ Результат запроса неизвестен. Проверьте статус; не повторяйте операцию вслепую."
+    else:
+        if outcome["state"] == "accepted":
+            # The installer may stop this very process immediately after its
+            # acknowledgement. The durable screen is already in place.
+            return
+        text = "Операция не принята. Проверьте статус обновлений."
+    await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
+
+
+@router.callback_query(F.data.startswith("upd_history_"))
+async def release_history_screen(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("⛔ Доступ запрещён или кнопка устарела.", show_alert=True)
+        return
+    from release_history import load, page
+    try:
+        raw = callback.data.removeprefix("upd_history_")
+        if not raw.isascii() or not raw.isdecimal() or len(raw)>6:
+            raise ValueError("Invalid history page")
+        events = await asyncio.to_thread(load)
+        text, current, total = page(events, int(raw))
+    except (OSError, ValueError, TypeError):
+        text = "⚠️ История обновлений недоступна."
+        current, total = 0, 1
+    navigation = []
+    if current>0:
+        navigation.append(types.InlineKeyboardButton(text="⬅️",callback_data=f"upd_history_{current-1}"))
+    if current+1<total:
+        navigation.append(types.InlineKeyboardButton(text="➡️",callback_data=f"upd_history_{current+1}"))
+    buttons = [navigation] if navigation else []
+    buttons.append([types.InlineKeyboardButton(text="🔙 К обновлениям",callback_data="admin_check_updates")])
+    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
+    await callback.answer()
 
 
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
