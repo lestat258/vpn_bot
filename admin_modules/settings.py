@@ -158,6 +158,19 @@ async def save_tax_settings(request: Request):
         return HTMLResponse(escape(str(exc)),status_code=400,headers={"Cache-Control":"no-store"})
     return RedirectResponse("/tax-settings?saved=1", status_code=302)
 
+@settings_router.get("/referrals", response_class=HTMLResponse)
+async def referrals_page(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/")
+    from referral_admin_view import load_referrals
+    params=request.query_params
+    context=await asyncio.to_thread(load_referrals,DB_PATH,month=params.get("month",""),
+        query=params.get("q",""),level=params.get("level",""),status=params.get("status","all"),
+        page=params.get("page","1"),event_page=params.get("event_page","1"),owner=params.get("owner",""))
+    return templates.TemplateResponse("referrals.html",{"request":request,**context},
+        headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
 @settings_router.get("/referral-settings", response_class=HTMLResponse)
 async def referral_settings_page(request: Request):
     if not check_auth(request):
