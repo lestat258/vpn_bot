@@ -1,4 +1,5 @@
 from bot_text_defaults import DEFAULT_TEXTS
+from customer_texts import render as customer_text
 from runtime_config import DB_PATH
 from screen_navigation import render_screen, render_command, render_home
 from form_navigation import FORM_SCREEN, PROMO_STATE, current_form_input
@@ -61,6 +62,7 @@ extend_temp = {}
 
 @router.message(CommandStart())
 async def cmd_start(message: types.Message):
+    from customer_texts import render as customer_text
     user = message.from_user
 
     ref_id = None
@@ -107,11 +109,7 @@ async def cmd_start(message: types.Message):
             try:
                 await message.bot.send_message(
                     chat_id=ref_id,
-                    text=(
-                        "🎉 <b>Новый реферал!</b>\n\n"
-                        "По вашей ссылке зарегистрировался новый пользователь.\n"
-                        "Бонусы начисляются согласно условиям реферальной программы."
-                    ),
+                    text=customer_text(DB_PATH,"text_referral_new"),
                     parse_mode="HTML"
                 )
             except Exception as exc:
@@ -154,7 +152,7 @@ async def install_vpn(message: types.Message):
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
-    await render_command(message,"Выберите подходящий тариф:", keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
+    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
@@ -238,6 +236,7 @@ async def install_select_back(callback: types.CallbackQuery):
 
 
 async def render_install_choices(callback, device, *, force_select=False):
+    from customer_texts import render as customer_text
     device_names = {
         'android': 'Android',
         'ios': 'iOS',
@@ -263,8 +262,7 @@ async def render_install_choices(callback, device, *, force_select=False):
 
     if not subs:
         await render_screen(callback.message, 
-            "❌ У вас нет активной подписки.\n\n"
-            "Пожалуйста, выберите тариф в разделе «📋 Купить ключ» и оплатите подписку.",
+            customer_text(DB_PATH,"text_install_no_key"),
             reply_markup=get_tariffs_keyboard(),
             parse_mode="HTML"
         )
@@ -293,8 +291,7 @@ async def render_install_choices(callback, device, *, force_select=False):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
-        f"📱 <b>Вы выбрали {device_name}</b>\n\n"
-        "Выберите, для какой подписки показать инструкцию:",
+        customer_text(DB_PATH,"text_install_choose_key",device=device_name),
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -348,6 +345,7 @@ async def device_key_selected(callback: types.CallbackQuery):
 async def show_instruction_for_key(callback, device, device_name, sub_id, email, tariff_name, xui_client_uid,
                                    *, back_to="back_to_devices"):
     """Показывает инструкцию для выбранного ключа с возвратом в исходный экран."""
+    from customer_texts import render as customer_text
 
     instructions = {
         'android': get_setting('text_android_instruction') or DEFAULT_TEXTS['text_android_instruction'],
@@ -360,9 +358,8 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
     link = await vpn_service.get_subscription_link(sub_id)
     if not isinstance(link, str) or not link.startswith("https://"):
         await render_screen(callback.message, 
-            "Не удалось получить ссылку подписки. Откройте «Мои ключи» "
-            "или обратитесь в поддержку — новый ключ создавать не нужно.",
-            reply_markup=get_back_keyboard(back_to),
+            customer_text(DB_PATH,"text_install_missing_link"),
+            reply_markup=get_back_keyboard(back_to),parse_mode="HTML",
         )
         await callback.answer()
         return
@@ -406,7 +403,7 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
 async def back_to_devices(callback: types.CallbackQuery):
     """Возврат к выбору устройства"""
     await render_screen(callback.message, 
-        "Выберите ваше устройство:",
+        get_setting("text_install_vpn") or DEFAULT_TEXTS["text_install_vpn"],
         reply_markup=get_device_keyboard(),
         parse_mode="HTML"
     )
