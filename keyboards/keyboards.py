@@ -12,7 +12,7 @@ from datetime import datetime
 def get_main_keyboard(telegram_id=None):
     """Главная клавиатура"""
     buttons = [
-        [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="📋 Купить ключ")],
+        [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="💳 Купить ключ")],
         [KeyboardButton(text="🎁 Пригласить друга"), KeyboardButton(text="❓ Вопросы")],
         [KeyboardButton(text="📥 Установить VPN")],
     ]
@@ -30,7 +30,7 @@ def get_main_keyboard(telegram_id=None):
         conn.close()
         
         if is_admin:
-            buttons.append([KeyboardButton(text="🔧 Админ-панель")])
+            buttons.append([KeyboardButton(text="⚙️ Админ-панель")])
     
     return ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True, is_persistent=True, one_time_keyboard=False)
 
@@ -38,10 +38,10 @@ def get_device_keyboard():
     """Клавиатура выбора устройства"""
     buttons = [
         [InlineKeyboardButton(text="🤖 Android", callback_data="device_android")],
-        [InlineKeyboardButton(text="🍏 iOS", callback_data="device_ios")],
+        [InlineKeyboardButton(text="🍎 iOS", callback_data="device_ios")],
         [InlineKeyboardButton(text="💻 Windows", callback_data="device_windows")],
         [InlineKeyboardButton(text="🍎 macOS", callback_data="device_macos")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -67,7 +67,7 @@ def get_tariffs_keyboard(subscription_id=None):
             callback_data=(f"tariff_{t[0]}" if subscription_id is None
                            else f"extend_tariff_{t[0]}_{subscription_id}")
         )])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад",
+    buttons.append([InlineKeyboardButton(text="⬅️ Назад",
         callback_data=("back_to_main" if subscription_id is None else f"key_{subscription_id}"))])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -77,9 +77,9 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
         [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [InlineKeyboardButton(text="🗄 Бэкап", callback_data="admin_backup_menu")],
+        [InlineKeyboardButton(text="🗄️ Бэкап", callback_data="admin_backup_menu")],
         [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
-        [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
+        [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -105,7 +105,7 @@ def get_keys_keyboard(telegram_id):
             text=f"{status} {tariff_name} ({term})",
             callback_data=f"key_{sub_id}"
         )])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_profile")])
+    buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_user_list_keyboard(listing=None):
@@ -134,7 +134,7 @@ def get_user_list_keyboard(listing=None):
         nav.append(InlineKeyboardButton(text="Далее ➡️", callback_data=f"admin_users:{status}:{page+1}"))
     if nav:
         buttons.append(nav)
-    buttons.append([InlineKeyboardButton(text="🔙 В админ-меню", callback_data="admin_back_to_menu")])
+    buttons.append([InlineKeyboardButton(text="⬅️ В админ-меню", callback_data="admin_back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -145,7 +145,7 @@ def get_user_action_keyboard(telegram_id, *, return_to="admin_users"):
         [InlineKeyboardButton(text="💬 Написать", callback_data=f"user_send_message_{telegram_id}")],
         [InlineKeyboardButton(text="💰 Баланс", callback_data=f"user_balance_{telegram_id}")],
         [InlineKeyboardButton(text="🚫 Заблокировать", callback_data=f"user_block_{telegram_id}")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data=return_to)]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=return_to)]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -159,17 +159,17 @@ def get_confirmation_keyboard(callback_data_yes, callback_data_no):
 
 def get_back_keyboard(callback_data):
     """Клавиатура с кнопкой назад"""
-    buttons = [[InlineKeyboardButton(text="🔙 Назад", callback_data=callback_data)]]
+    buttons = [[InlineKeyboardButton(text="⬅️ Назад", callback_data=callback_data)]]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_profile_keyboard(has_promocodes=True):
     """Клавиатура профиля"""
     kb_buttons = [
         [InlineKeyboardButton(text="🔑 Мои ключи", callback_data="my_keys")],
-        [InlineKeyboardButton(text="💰 Баланс и авто-продление", callback_data="balance_auto_renew")],
+        [InlineKeyboardButton(text="💰 Баланс и автопродление", callback_data="balance_auto_renew")],
         [InlineKeyboardButton(text="🎫 Промокоды", callback_data="promo_achievements")],
     ]
-    kb_buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")])
+    kb_buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_main")])
     return InlineKeyboardMarkup(inline_keyboard=kb_buttons)
 
 def get_user_keys_admin_keyboard(user_id):
@@ -196,24 +196,24 @@ def get_user_keys_admin_keyboard(user_id):
             callback_data=f"admin_key_detail_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{user_id}")])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data=f"user_back_to_{user_id}")])
+    buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_back_to_{user_id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_key_detail_keyboard(sub_id, user_id):
     """Клавиатура деталей ключа"""
     buttons = [
         [InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")],
-        [InlineKeyboardButton(text="🗑 Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
-        [InlineKeyboardButton(text="🔙 Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
+        [InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
+        [InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_auto_renew_keyboard(subscription_id, is_enabled):
-    """Клавиатура для управления авто-продлением"""
+    """Клавиатура для управления автопродлением"""
     status_text = "✅ Включено" if is_enabled else "❌ Выключено"
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
-            text=f"🔄 Авто-продление: {status_text}",
+            text=f"🔄 Автопродление: {status_text}",
             callback_data=f"toggle_auto_renew_{subscription_id}"
         )]
     ])

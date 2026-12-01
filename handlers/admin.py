@@ -199,7 +199,7 @@ async def admin_list_keys_for_user(callback: types.CallbackQuery):
             "🔑 <b>У пользователя нет ключей</b>",
             reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[
                 [types.InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{telegram_id}")],
-                [types.InlineKeyboardButton(text="🔙 Назад", callback_data=f"user_back_to_{telegram_id}")]
+                [types.InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_back_to_{telegram_id}")]
             ]),
             parse_mode="HTML"
         )
@@ -216,7 +216,7 @@ async def admin_list_keys_for_user(callback: types.CallbackQuery):
         )])
 
     buttons.append([types.InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{telegram_id}")])
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data=f"user_back_to_{telegram_id}")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_back_to_{telegram_id}")])
 
     await render_screen(callback.message,
         f"🔑 <b>Ключи пользователя</b>\n\nВыберите ключ для управления или добавьте новый:",
@@ -266,8 +266,8 @@ async def admin_key_detail(callback: types.CallbackQuery):
 
     extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date else []
     kb = types.InlineKeyboardMarkup(inline_keyboard=extend + [
-        [types.InlineKeyboardButton(text="🗑 Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
-        [types.InlineKeyboardButton(text="🔙 Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
+        [types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")],
+        [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
 
     await render_screen(callback.message,
@@ -411,7 +411,7 @@ def admin_balance_keyboard(telegram_id, *, review=False):
         ])
     else:
         buttons.append([types.InlineKeyboardButton(text="🔍 Проверить баланс", callback_data=f"user_balance_{telegram_id}")])
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data=f"user_back_to_{telegram_id}")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_back_to_{telegram_id}")])
     return types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -611,7 +611,7 @@ async def admin_tariffs(callback: types.CallbackQuery):
         return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         tariffs = conn.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs').fetchall()
-    text = "📋 <b>Тарифы:</b>\n\n"
+    text = "📦 <b>Тарифы:</b>\n\n"
     for t in tariffs:
         status = "✅" if t[6] else "❌"
         tr = f"{t[4]:.0f} ГБ" if t[4] else "∞"
@@ -619,8 +619,8 @@ async def admin_tariffs(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="➕ Добавить тариф", callback_data="admin_add_tariff")],
         [types.InlineKeyboardButton(text="✏️ Редактировать тариф", callback_data="admin_edit_tariff")],
-        [types.InlineKeyboardButton(text="🗑 Удалить тариф", callback_data="admin_delete_tariff")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="🗑️ Удалить тариф", callback_data="admin_delete_tariff")],
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
     ])
     await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
     await callback.answer()
@@ -709,7 +709,7 @@ async def admin_edit_tariff_select(callback: types.CallbackQuery, state: FSMCont
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"{'✅' if t[4] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
             callback_data=f"admin_edit_tariff_select_{t[0]}")] for t in tariffs
-    ]+[[types.InlineKeyboardButton(text="🔙 Назад",callback_data="admin_tariffs")]])
+    ]+[[types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_tariffs")]])
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,EditTariff.tariff_id,"✏️ Выберите тариф для редактирования:",keyboard=kb)
 
@@ -734,7 +734,7 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
           f"📛 Название: {tariff[1]}\n"
           f"💰 Цена: {tariff[2]} ₽\n"
           f"📅 Дней: {tariff[3]}\n"
-          f"📦 Трафик: {tariff[4] or '∞'} ГБ\n"
+          f"📊 Трафик: {tariff[4] or '∞'} ГБ\n"
           f"📱 IP: {tariff[5]}\n"
           f"📊 Статус: {'✅ Активен' if tariff[6] else '❌ Неактивен'}\n\n"
           "Введите новое название или /skip для пропуска:")
@@ -766,7 +766,7 @@ async def edit_tariff_price(message: types.Message, state: FSMContext):
 
 @router.message(EditTariff.days)
 async def edit_tariff_days(message: types.Message, state: FSMContext):
-    await edit_tariff_field(message,state,EditTariff.traffic,"📦 Введите новый трафик (ГБ, 0 = ∞) (или /skip):",
+    await edit_tariff_field(message,state,EditTariff.traffic,"📊 Введите новый трафик (ГБ, 0 = ∞) (или /skip):",
         "days",3,integer=True,minimum=1)
 
 
@@ -802,7 +802,7 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext):
         return
     await form_finish(message,state,
         f"✅ Тариф обновлён!\n\n📛 Название: {name}\n💰 Цена: {price} ₽\n"
-        f"📅 Дней: {days}\n📦 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit}")
+        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit}")
 
 
 @router.callback_query(F.data == "admin_delete_tariff")
@@ -824,10 +824,10 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(
-            text=f"🗑 {'✅' if t[4] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
+            text=f"🗑️ {'✅' if t[4] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
             callback_data=f"admin_delete_tariff_confirm_{t[0]}"
         )] for t in tariffs
-    ] + [[types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_tariffs")]])
+    ] + [[types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_tariffs")]])
 
     await render_screen(callback.message,
         "🗑 <b>Выберите тариф для удаления:</b>",
@@ -857,7 +857,7 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="✅ Да, удалить", callback_data=f"admin_delete_tariff_execute_{tariff_id}")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_tariffs")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_tariffs")]
     ])
 
     await render_screen(callback.message,
@@ -1015,7 +1015,7 @@ async def admin_list_keys_for_user_prepared(message, user_id):
     if not subs:
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{user_id}")],
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data=f"user_back_to_{user_id}")]
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data=f"user_back_to_{user_id}")]
         ])
         await message.answer(
             "🔑 <b>У пользователя нет ключей</b>",
@@ -1079,7 +1079,7 @@ async def admin_servers_menu(callback: types.CallbackQuery):
         text = "📭 <b>Серверы не добавлены</b>"
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")],
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
         ])
         await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
         await callback.answer()
@@ -1115,7 +1115,7 @@ async def admin_servers_menu(callback: types.CallbackQuery):
 
     buttons.append([types.InlineKeyboardButton(text="🔄 Обновить", callback_data="servers_refresh")])
     buttons.append([types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")])
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")])
 
     await render_screen(callback.message,
         text,
@@ -1162,13 +1162,13 @@ async def server_detail(callback: types.CallbackQuery):
     text += f"👥 Онлайн: {online_count or 0} клиентов\n"
     text += f"💻 CPU: {load_cpu or 0}%\n"
     text += f"🧠 Память: {load_memory or 0}%\n"
-    text += f"📦 Трафик: {total_traffic_gb or 0} GB\n"
+    text += f"📊 Трафик: {total_traffic_gb or 0} GB\n"
     text += f"🕐 Последняя проверка: {last_check[:16] if last_check else 'никогда'}\n"
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🔄 Проверить", callback_data=f"server_check_{server_id}")],
-        [types.InlineKeyboardButton(text="🗑 Удалить сервер", callback_data=f"server_delete_{server_id}")],
-        [types.InlineKeyboardButton(text="🔙 Назад к списку", callback_data="admin_servers_menu")]
+        [types.InlineKeyboardButton(text="🗑️ Удалить сервер", callback_data=f"server_delete_{server_id}")],
+        [types.InlineKeyboardButton(text="⬅️ Назад к списку", callback_data="admin_servers_menu")]
     ])
 
     await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
@@ -1364,8 +1364,9 @@ ADMIN_TEXT_FIELDS = {
     'text_welcome': '🎉 Приветственное',
     'text_install_vpn': '📥 Установить VPN',
     'text_android_instruction': '🤖 Android инструкция',
-    'text_ios_instruction': '🍏 iOS инструкция',
+    'text_ios_instruction': '🍎 iOS инструкция',
     'text_windows_instruction': '💻 Windows инструкция',
+    'text_macos_instruction': '🍎 macOS инструкция',
     'text_faq': '❓ Вопросы (FAQ)'
 }
 
@@ -1380,7 +1381,7 @@ async def admin_texts(callback: types.CallbackQuery):
         val=get_setting(key) or '(пусто)'
         short=val[:35].replace('\n',' ')+('...' if len(val)>35 else '')
         buttons.append([types.InlineKeyboardButton(text=f"✏️ {label}: {short}",callback_data=f"edittext_{key}")])
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data="admin_back_to_menu")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_back_to_menu")])
     await render_screen(callback.message,"💬 <b>Редактирование текстов</b>\nВыберите поле:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
@@ -1438,14 +1439,14 @@ async def admin_automation_menu(callback: types.CallbackQuery):
     status = "✅ Включено" if auto_renew and auto_renew[0] == 'true' else "❌ Выключено"
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Авто-продление", callback_data="toggle_auto_renew")],
+        [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="toggle_auto_renew")],
         [types.InlineKeyboardButton(text="📊 Статус авто-уведомлений", callback_data="auto_notify_status")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
     ])
 
     await render_screen(callback.message,
         f"⚙️ <b>Настройки автоматизации</b>\n\n"
-        f"📌 Авто-продление: {status}\n"
+        f"📌 Автопродление: {status}\n"
         f"📌 Авто-уведомления: Активны\n\n"
         f"Выберите действие:",
         reply_markup=kb,
@@ -1474,7 +1475,7 @@ async def toggle_auto_renew(callback: types.CallbackQuery):
     kb = get_back_keyboard("admin_automation")
 
     await render_screen(callback.message,
-        f"🔄 Авто-продление: {status}",
+        f"🔄 Автопродление: {status}",
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -1514,7 +1515,7 @@ async def admin_tax_menu(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🔄 Включить/Выключить", callback_data="tax_toggle")],
         [types.InlineKeyboardButton(text="📊 Статус", callback_data="tax_status")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
     ])
 
     await render_screen(callback.message,
@@ -1594,9 +1595,9 @@ async def admin_backup_menu(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="📤 Отправить бэкап в Telegram", callback_data="manual_backup")],
         [types.InlineKeyboardButton(text="📋 Список бэкапов", callback_data="backup_list")],
         [types.InlineKeyboardButton(text="🔄 Восстановление", callback_data="backup_restore")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
     ])
-    await render_screen(callback.message, "🗄 <b>Управление бэкапами</b>\n\n"
+    await render_screen(callback.message, "🗄️ <b>Управление бэкапами</b>\n\n"
                         "Резервные копии базы зашифрованы. Выберите действие:",
                         reply_markup=kb, parse_mode="HTML")
     await callback.answer()
@@ -1710,7 +1711,7 @@ async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
             callback_data="promo_manual"
         )],
         [types.InlineKeyboardButton(
-            text="🔙 Назад",
+            text="⬅️ Назад",
             callback_data="admin_back_to_menu"
         )]
     ])
@@ -1761,7 +1762,7 @@ async def promo_broadcast_achievements_list(callback: types.CallbackQuery):
         )])
 
     buttons.append([types.InlineKeyboardButton(
-        text="🔙 Назад к разделам",
+        text="⬅️ Назад к разделам",
         callback_data="admin_broadcast_promo"
     )])
 
@@ -1806,7 +1807,7 @@ async def promo_manual_list(callback: types.CallbackQuery):
         )])
 
     buttons.append([types.InlineKeyboardButton(
-        text="🔙 Назад к разделам",
+        text="⬅️ Назад к разделам",
         callback_data="admin_broadcast_promo"
     )])
 
@@ -1900,7 +1901,7 @@ async def admin_back_to_menu(callback: types.CallbackQuery):
         return
 
     await render_screen(callback.message,
-        "🔧 <b>Админ-панель</b>\n\nВыберите раздел для управления:",
+        "⚙️ <b>Админ-панель</b>\n\nВыберите раздел для управления:",
         reply_markup=get_admin_keyboard(),
         parse_mode="HTML"
     )
@@ -1913,13 +1914,13 @@ async def admin_settings_menu(callback: types.CallbackQuery):
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="📋 Тарифы", callback_data="admin_tariffs")],
-        [types.InlineKeyboardButton(text="🖥 Серверы", callback_data="admin_servers_menu")],
+        [types.InlineKeyboardButton(text="📦 Тарифы", callback_data="admin_tariffs")],
+        [types.InlineKeyboardButton(text="🖥️ Серверы", callback_data="admin_servers_menu")],
         [types.InlineKeyboardButton(text="💬 Тексты", callback_data="admin_texts")],
         [types.InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
         [types.InlineKeyboardButton(text="⚡ Автоматизация", callback_data="admin_automation")],
         [types.InlineKeyboardButton(text="🧾 Налоги", callback_data="admin_tax")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
     ])
 
     await render_screen(callback.message,
@@ -1942,7 +1943,7 @@ def release_buttons(status):
     buttons.extend([
         [types.InlineKeyboardButton(text="📋 История обновлений", callback_data="upd_history_0")],
         [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="admin_back_to_menu")],
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")],
     ])
     return types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -2052,7 +2053,7 @@ async def render_release_confirmation(callback, action, target, *, notice=False)
     key = "i" if action == "install" else "r"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"upd_do_{key}_{target}")],
-        [types.InlineKeyboardButton(text="Отмена", callback_data="admin_check_updates")],
+        [types.InlineKeyboardButton(text="❌ Отмена", callback_data="admin_check_updates")],
     ])
     text = (f"{verb}?\n\nВерсия: {target[:12]}\n"
             "Бот временно перезапустится. База не заменяется при откате.")
@@ -2119,7 +2120,7 @@ async def release_history_screen(callback: types.CallbackQuery):
     if current+1<total:
         navigation.append(types.InlineKeyboardButton(text="➡️",callback_data=f"upd_history_{current+1}"))
     buttons = [navigation] if navigation else []
-    buttons.append([types.InlineKeyboardButton(text="🔙 К обновлениям",callback_data="admin_check_updates")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ К обновлениям",callback_data="admin_check_updates")])
     await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
     await callback.answer()
 

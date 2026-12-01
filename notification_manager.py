@@ -112,7 +112,7 @@ class NotificationManager:
 
         # Кнопка "Купить ключ"
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📋 Купить ключ", callback_data="back_to_tariffs")]
+            [InlineKeyboardButton(text="💳 Купить ключ", callback_data="back_to_tariffs")]
         ])
 
         # Отправляем уведомления пользователям (за 3 дня)

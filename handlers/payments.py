@@ -128,10 +128,10 @@ async def process_tariff(callback: types.CallbackQuery):
                 callback_data=f"renew_select_{tariff_id}"
             )],
             [types.InlineKeyboardButton(
-                text="➕ Купить новый ключ (отдельный)",
+                text="💳 Купить новый ключ (отдельный)",
                 callback_data=f"new_key_{tariff_id}"
             )],
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_tariffs")]
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_tariffs")]
         ])
 
         await render_screen(callback.message, 
@@ -186,7 +186,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
         )])
 
     buttons.append([types.InlineKeyboardButton(
-        text="🔙 Назад",
+        text="⬅️ Назад",
         callback_data=f"tariff_{tariff_id}"
     )])
 
@@ -361,8 +361,8 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         if url:
             buttons.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
         elif discount:
-            buttons.append([types.InlineKeyboardButton(text="Проверить счёт",callback_data="promo_pending")])
-        buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data=back_to)])
+            buttons.append([types.InlineKeyboardButton(text="🔄 Проверить счёт",callback_data="promo_pending")])
+        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)])
         kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
         from customer_texts import render, Fragment
         details = ""
@@ -386,12 +386,12 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
                   "Скидка остаётся в отложенном счёте. Старую ссылку всё ещё можно оплатить; "
                   "если оплатить оба счёта, будут обработаны обе покупки.\n\n"
                   "Создать отдельный счёт за полную стоимость?")
-            buttons.append([types.InlineKeyboardButton(text=f"Подтвердить {price:.2f} ₽ без скидки",
+            buttons.append([types.InlineKeyboardButton(text=f"✅ Подтвердить {price:.2f} ₽ без скидки",
                 callback_data=f"promo_full_{token}")])
         else:
             text="У вас уже есть счёт с зарезервированной скидкой. Проверьте его или отложите, чтобы выбрать другой тариф."
-        buttons.append([types.InlineKeyboardButton(text="Проверить ожидающий счёт",callback_data="promo_pending")])
-        buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data=back_to)])
+        buttons.append([types.InlineKeyboardButton(text="🔄 Проверить ожидающий счёт",callback_data="promo_pending")])
+        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)])
         await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     except ZeroPayable:
         await callback.answer("Нулевая сумма не поддерживается. Обратитесь в поддержку.",show_alert=True)
@@ -399,8 +399,8 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
     except Exception as exc:
         logging.error("Checkout requires review: %s",type(exc).__name__)
         kb=types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="Проверить ожидающий счёт",callback_data="promo_pending")],
-            [types.InlineKeyboardButton(text="🔙 Назад",callback_data=back_to)]])
+            [types.InlineKeyboardButton(text="🔄 Проверить ожидающий счёт",callback_data="promo_pending")],
+            [types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)]])
         await render_screen(callback.message,"Не удалось подтвердить создание счёта. Проверьте ожидающий счёт или обратитесь в поддержку.",reply_markup=kb)
     await callback.answer()
 
@@ -475,16 +475,16 @@ async def promo_pending(callback: types.CallbackQuery):
         info=await asyncio.to_thread(archive_info,DB_PATH,callback.from_user.id)
         if info and info["archived"]:
             text+="\n\nСчёт отложен. Скидка остаётся в резерве, старая платёжная ссылка не отменена. Можно выбрать другой тариф без скидки."
-            buttons.append([types.InlineKeyboardButton(text="Вернуть счёт к оплате",callback_data=f"promo_restore_{info['order_id']}")])
+            buttons.append([types.InlineKeyboardButton(text="↩️ Вернуть счёт к оплате",callback_data=f"promo_restore_{info['order_id']}")])
         else:
             if url:
                 buttons.append([types.InlineKeyboardButton(text="💳 Оплатить",url=url)])
             if info:
                 text+="\n\nМожно отложить счёт, но это не отменит платёжную ссылку и не освободит скидку."
-                buttons.append([types.InlineKeyboardButton(text="Отложить счёт",callback_data=f"promo_archive_{info['order_id']}")])
+                buttons.append([types.InlineKeyboardButton(text="📁 Отложить счёт",callback_data=f"promo_archive_{info['order_id']}")])
     if status in ("pending","paid","review"):
-        buttons.append([types.InlineKeyboardButton(text="Обновить статус",callback_data="promo_pending")])
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data="promo_achievements")])
+        buttons.append([types.InlineKeyboardButton(text="🔄 Обновить статус",callback_data="promo_pending")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="promo_achievements")])
     await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
     await callback.answer()
 

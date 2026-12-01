@@ -125,14 +125,14 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
             sub_id, tariff_name, end_date, auto_renew, price = sub
             days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
             status = "✅" if auto_renew else "❌"
-            rows.append(f"\n📦 {escape(tariff_name)} (до {display_date(end_date)}, {days_left} дн.) — {status} авто-продление")
+            rows.append(f"\n📦 {escape(tariff_name)} (до {display_date(end_date)}, {days_left} дн.) — {status} автопродление")
     text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",subscriptions=Fragment("".join(rows)))
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="💰 Пополнить баланс", callback_data="deposit")],
         [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="autorenew_menu")],
         [types.InlineKeyboardButton(text="ℹ️ Как это работает", callback_data="balance_help")],
-        [types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")]
+        [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
     ])
 
     await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
@@ -215,12 +215,12 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     current = current and available
     buttons = [
         [types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"renew_from_key_{sub_id}")],
-        [types.InlineKeyboardButton(text=f"🔄 Авто-продление {auto_renew_text}", callback_data=f"toggle_auto_renew_{sub_id}")],
+        [types.InlineKeyboardButton(text=f"🔄 Автопродление {auto_renew_text}", callback_data=f"toggle_auto_renew_{sub_id}")],
     ] if available and end_date else []
     if current:
         buttons.insert(0,[types.InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{sub_id}")])
     buttons.extend([
-        [types.InlineKeyboardButton(text="🔙 Назад к ключам", callback_data="my_keys")],
+        [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data="my_keys")],
         [types.InlineKeyboardButton(text="🏠 На главную", callback_data="back_to_main")]
     ])
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -279,7 +279,7 @@ async def expiry_renew_select(callback: types.CallbackQuery):
     from customer_texts import render
     text = (render(DB_PATH,"text_renew_select")
             if buttons else "Нет доступных ключей для продления. Обратитесь в поддержку.")
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")])
     await render_screen(callback.message, text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await callback.answer()
 
@@ -341,7 +341,7 @@ def deposit_menu_content(owner, notice=""):
         [types.InlineKeyboardButton(text="500 ₽", callback_data="deposit_500")],
         [types.InlineKeyboardButton(text="1000 ₽", callback_data="deposit_1000")],
         [types.InlineKeyboardButton(text="✏️ Своя сумма", callback_data="deposit_custom")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="balance_auto_renew")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="balance_auto_renew")]
     ])
     from customer_texts import render
     text=render(DB_PATH,"text_deposit_menu",balance=f"{balance:.2f}")
@@ -421,7 +421,7 @@ async def create_deposit_payment(bot, owner, amount, request_key):
         raise RuntimeError("Invalid confirmation URL")
     return types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"💳 Оплатить {value:.2f} ₽",url=url)],
-        [types.InlineKeyboardButton(text="🔙 Назад",callback_data="deposit")]
+        [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="deposit")]
     ])
 
 
@@ -500,7 +500,7 @@ def autorenew_content(owner):
             callback_data=f"autorenew_set:{sid}:{0 if optin else 1}")])
     if not rows:
         lines.append("\nНет подписок с доступным автопродлением.")
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data="balance_auto_renew")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="balance_auto_renew")])
     from customer_texts import render, Fragment
     return render(DB_PATH,"text_autorenew_menu",subscriptions=Fragment("\n".join(lines))),types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -563,7 +563,7 @@ async def toggle_auto_renew(callback: types.CallbackQuery):
         return
 
     status_text = "✅ Включено" if new_status else "❌ Выключено"
-    await callback.answer(f"Авто-продление: {status_text}", show_alert=True)
+    await callback.answer(f"Автопродление: {status_text}", show_alert=True)
 
     await render_key_detail(callback, sub_id)
 
@@ -613,8 +613,8 @@ def promo_menu_content(owner):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🎫 Мои промокоды", callback_data="my_promocodes")],
         [types.InlineKeyboardButton(text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой", callback_data="promo_pending")],
-        [types.InlineKeyboardButton(text="🏷️ Ввести промокод", callback_data="profile_promocode")],
-        [types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")]
+        [types.InlineKeyboardButton(text="🎫 Ввести промокод", callback_data="profile_promocode")],
+        [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
     ])
 
     return text, kb
@@ -645,7 +645,7 @@ async def show_my_promocodes(callback: types.CallbackQuery):
         text += "У вас пока нет промокодов.\n"
         text += "Введите промокод, если получили его от администратора."
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")]
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="promo_achievements")]
         ])
         await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
         await callback.answer()
@@ -674,7 +674,7 @@ async def show_my_promocodes(callback: types.CallbackQuery):
             text += f"📌 {promo['code']} ({discount_text}) — {display_date(promo['used_at'])}\n"
         text += "\n"
 
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data="promo_achievements")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="promo_achievements")])
 
     await render_screen(callback.message, 
         text,
@@ -706,8 +706,8 @@ async def apply_promo_confirm(callback: types.CallbackQuery):
     text=render(DB_PATH,"text_promo_detail",promo_code=promo["code"],discount=discount_text,remaining_days=days_left)
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="К тарифам", callback_data="back_to_tariffs")],
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data="my_promocodes")]
+        [types.InlineKeyboardButton(text="📦 К тарифам", callback_data="back_to_tariffs")],
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="my_promocodes")]
     ])
 
     await render_screen(callback.message, text, reply_markup=kb, parse_mode="HTML")
