@@ -106,7 +106,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.messages), 1)
         self.assertIn('<b>Ваш VPN-ключ!</b>', self.messages[0][1])
         self.assertIn('Имя ключа: <code>panel-key-8</code>', self.messages[0][1])
-        for platform in ('Apple', 'Android', 'Windows'):
+        for platform in ('iOS (Incy Connect, аналог для РФ)', 'iOS (оригинальный Incy)', 'Android', 'Windows', 'macOS'):
             self.assertIn(f'>{platform}</a>', self.messages[0][1])
         self.assertIn('«Вставить»', self.messages[0][1])
         self.assertIn('📦 Тариф: 120 руб', self.messages[0][1])
