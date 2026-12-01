@@ -100,13 +100,12 @@ class AutoRenewManager:
 
             renewed += 1
             try:
+                from customer_texts import render
                 await self.bot.send_message(
                     chat_id=candidate.owner,
-                    text=(
-                        f"✅ Подписка №{candidate.subscription_id} автоматически продлена!\n\n"
-                        f"С баланса списано: {rubles(candidate.price):.2f} ₽\n"
-                        f"Новая дата окончания: {new_end:%d.%m.%Y %H:%M}"
-                    )
+                    text=render(self.db_path,"text_auto_renew_success",key_id=candidate.subscription_id,
+                        amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
+                    parse_mode="HTML"
                 )
             except Exception as exc:
                 # Notification failures must never repeat the renewal.

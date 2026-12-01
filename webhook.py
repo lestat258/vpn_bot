@@ -127,7 +127,8 @@ async def process_payment_success(payment_id, data):
         state,owner,balance=await asyncio.to_thread(credit_verified,DB_PATH,payment_id,obj["metadata"])
         if state=="credited":
             try:
-                await _telegram_notify(owner,f"✅ Баланс пополнен.\nБаланс после пополнения: {rubles(balance):.2f} ₽",None,include_guide=False)
+                from customer_texts import render
+                await _telegram_notify(owner,render(DB_PATH,"text_deposit_success",balance=f"{rubles(balance):.2f}"),None,include_guide=False)
             except Exception:
                 logger.warning("Deposit credited; notification not confirmed")
         return state in ("credited","done","held")

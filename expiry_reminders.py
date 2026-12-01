@@ -69,12 +69,11 @@ def finish(path, row, kind, state, now):
             db.execute("INSERT INTO notifications(subscription_id,type) VALUES(?,?)",(sid,kind))
 
 
-def message(row, days):
+def message(row, days, path=None):
+    from customer_texts import render
     sid, owner, end, tariff = row
-    return (f"🔔 <b>{TITLES[days]}</b>\n\n"
-            f"Ключ №{sid}\nТариф: {escape(str(tariff))}\n"
-            f"Дата окончания: {day_of(end):%d.%m.%Y}\n\n"
-            "Продлите подписку, чтобы сохранить доступ к VPN.")
+    return f"🔔 <b>{TITLES[days]}</b>\n\n"+render(
+        path,"text_expiry_"+str(days),key_id=sid,tariff=tariff,end_date=day_of(end).strftime("%d.%m.%Y"))
 
 
 async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):
@@ -89,7 +88,7 @@ async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):
             continue
         days=next(d for d,k in KINDS.items() if k==kind)
         try:
-            await asyncio.wait_for(sender(row[1],message(row,days)),timeout=20)
+            await asyncio.wait_for(sender(row[1],message(row,days,path)),timeout=20)
         except Exception as exc:
             LOG.warning("Expiry reminder delivery not confirmed: %s",type(exc).__name__)
             state="unconfirmed"

@@ -99,12 +99,12 @@ async def main():
     from aiogram import Bot
     from database import get_setting
     from encryption import decrypt
-    if (os.getuid()!=pwd.getpwnam("vpn4us").pw_uid
-            or DATA_DIR!=Path("/var/lib/vpn4us/data")
-            or os.environ.get("VPN4US_PAYMENT_MODE")!="live"):
-        raise RuntimeError("Stable watcher identity required")
+    if (os.getuid()!=pwd.getpwnam("vpn4us-test").pw_uid
+            or DATA_DIR!=Path("/var/lib/vpn4us-test/data")
+            or os.environ.get("VPN4US_PAYMENT_MODE")!="test"):
+        raise RuntimeError("Test watcher identity required")
     discovery=await release_check.query()
-    if discovery["channel"]!="stable":
+    if discovery["channel"]!="test":
         raise RuntimeError("Unexpected release channel")
     status=await control.query()
     previous={e["installed"] for e in load_history() if e["action"]=="install" and e["outcome"]=="succeeded"}

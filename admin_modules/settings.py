@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import os
 import secrets
+import sqlite3
 import subprocess
 
 from runtime_config import DATA_DIR, TEMPLATE_DIR, DB_PATH
@@ -206,8 +207,9 @@ async def bot_texts_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     from bot_text_defaults import DEFAULT_TEXTS
+    from customer_texts import editor_groups
     stored = get_all_settings()
-    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "csrf": activation_token(request)})
+    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "groups":editor_groups(), "csrf": activation_token(request)})
 
 @settings_router.post("/bot-texts")
 async def save_bot_texts(request: Request):
@@ -218,11 +220,27 @@ async def save_bot_texts(request: Request):
     from bot_text_defaults import DEFAULT_TEXTS
     if not hmac.compare_digest(activation_token(request).encode(), str(form.get("csrf","")).encode()):
         return HTMLResponse("Обновите страницу.", status_code=403)
+    from customer_texts import validate, editor_groups
+    from bot_text_defaults import TEXT_LABELS
+    updates={}
+    stored=get_all_settings()
     for key, default in DEFAULT_TEXTS.items():
         if key in form:
-            value = str(form[key])
-            if value.strip():
-                if value != (get_setting(key) or default):
-                    set_setting(key, value)
+            value=str(form[key])
+            if value.strip() and value!=(stored.get(key) or default):
+                try:
+                    validate(key,value)
+                except (ValueError,TypeError) as exc:
+                    return templates.TemplateResponse("bot_texts.html",{
+                        "request":request,"settings":{k:str(form[k]) if k in form else stored.get(k) or v for k,v in DEFAULT_TEXTS.items()},
+                        "defaults":DEFAULT_TEXTS,"groups":editor_groups(),"csrf":activation_token(request),
+                        "validation_error":TEXT_LABELS[key][1]+": "+str(exc)},status_code=400)
+                updates[key]=value
+    # Validate all modified fields before committing any of them.
+    if updates:
+        with sqlite3.connect(DB_PATH,timeout=10) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             updates.items())
     log_admin_action(None, 'edit_texts', 'Изменение текстов бота')
     return RedirectResponse("/bot-texts?saved=1", status_code=302)
