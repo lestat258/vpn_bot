@@ -154,7 +154,7 @@ class ReferralAccrualTests(unittest.TestCase):
 
     def test_legacy_remains_after_new_purchase_refund_and_checks_parent(self):
         self.seed_legacy()
-        self.finish()
+        self.finish("first",40)
         self.sql("UPDATE payment_processing SET refund_state='full_review' WHERE payment_id='first'")
         self.assertEqual(snapshot(self.path,3)["paid"],3)
         self.assertEqual(snapshot(self.path,3)["centidays"],0)
