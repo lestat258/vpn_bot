@@ -32,7 +32,8 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.callback=SimpleNamespace(data="device_ios",from_user=SimpleNamespace(id=42),answer=AsyncMock(),message=object())
         self.env=load_functions("handlers/users.py",
             {"device_instruction","install_select_back","render_install_choices","device_key_selected",
-             "show_instruction_for_key","back_to_devices","back_to_keys_from_install"},
+             "show_instruction_for_key","back_to_devices","back_to_keys_from_install",
+             "owned_install_key","install_key_platforms","install_key_platform_selected"},
             dict(DEFAULT_TEXTS=DEFAULT_TEXTS, DB_PATH=path,sqlite3=sqlite3,logging=logging,expiry_presentation=expiry_presentation,
                  escape=escape,render_screen=self.screen,vpn_service=self.vpn,get_setting=lambda k:None,
                  get_back_keyboard=lambda x:{"inline_keyboard":[[{"callback_data":x}]]},
@@ -42,6 +43,39 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
 
     def buttons(self):
         return [b for row in self.screen.await_args.kwargs["reply_markup"]["inline_keyboard"] for b in row]
+
+    async def test_key_card_install_platforms_keeps_same_key(self):
+        self.callback.data="install_key_2"
+        await self.env["install_key_platforms"](self.callback)
+        self.assertEqual([b["callback_data"] for b in self.buttons()],
+            ["install_platform_android_2","install_platform_ios_2","install_platform_windows_2","install_platform_macos_2","key_2"])
+        self.vpn.get_subscription_link.assert_not_awaited()
+        for device in ("android","ios","windows","macos"):
+            self.callback.data=f"install_platform_{device}_2"
+            await self.env["install_key_platform_selected"](self.callback)
+            self.vpn.get_subscription_link.assert_awaited_with(2)
+            self.assertEqual(self.buttons()[-1]["callback_data"],"install_key_2")
+
+    async def test_key_install_rechecks_ownership_and_expiry(self):
+        for sid in (3,1):
+            if sid==1:
+                with sqlite3.connect(self.path) as db:
+                    db.execute("UPDATE subscriptions SET end_date='2000-01-01' WHERE id=1")
+            self.callback.data=f"install_key_{sid}"
+            await self.env["install_key_platforms"](self.callback)
+            self.assertEqual(self.buttons()[-1]["callback_data"],"my_keys")
+            self.callback.data=f"install_platform_ios_{sid}"
+            await self.env["install_key_platform_selected"](self.callback)
+            self.assertEqual(self.buttons()[-1]["callback_data"],"my_keys")
+        self.vpn.get_subscription_link.assert_not_awaited()
+
+    async def test_key_install_rejects_malformed_callback(self):
+        for raw in ("install_key_-1","install_key_999999999999999999999999","install_platform_linux_1","install_platform_ios_0"):
+            self.callback.data=raw
+            name="install_key_platforms" if raw.startswith("install_key_") else "install_key_platform_selected"
+            await self.env[name](self.callback)
+        self.screen.assert_not_awaited()
+        self.vpn.get_subscription_link.assert_not_awaited()
 
     async def test_multiple_subscriptions_select_screen_and_date(self):
         await self.env["device_instruction"](self.callback)

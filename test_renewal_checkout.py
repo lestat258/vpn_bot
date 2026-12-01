@@ -223,7 +223,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
                 BufferedInputFile=BufferedInputFile,InlineKeyboardButton=lambda **kw:kw,
                 InlineKeyboardMarkup=lambda **kw:kw)))
         link="https://example.invalid/sub?a=1&b=2"
-        result=dict(link=link,end_date=datetime(2027,1,1))
+        result=dict(link=link,end_date=datetime(2027,1,1),subscription_id=42)
         msg=SimpleNamespace(answer_photo=AsyncMock(),answer=AsyncMock())
         with patch("payment_fulfillment._subscription_qr",return_value=b"PNG") as qr:
             await env["send_trial_card"](msg,result)
@@ -235,7 +235,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("20 ГБ",kwargs["caption"])
         self.assertIn("Лимит IP: 10",kwargs["caption"])
         self.assertEqual(kwargs["reply_markup"]["inline_keyboard"][0][0],
-            {"text":"⚙️ Настройки подключения","callback_data":"paid_key_guide"})
+            {"text":"📥 Установить ключ","callback_data":"install_key_42"})
         msg.answer_photo.side_effect=TelegramBadRequest(method=None,message="photo invalid")
         with patch("payment_fulfillment._subscription_qr",return_value=b"PNG"):
             await env["send_trial_card"](msg,result)

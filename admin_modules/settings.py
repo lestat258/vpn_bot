@@ -209,7 +209,8 @@ async def bot_texts_page(request: Request):
     from bot_text_defaults import DEFAULT_TEXTS
     from customer_texts import editor_groups
     stored = get_all_settings()
-    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: stored.get(k) or v for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "groups":editor_groups(), "csrf": activation_token(request)})
+    from bot_emoji_style import normalize_template
+    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: normalize_template(stored.get(k) or v) for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "groups":editor_groups(), "csrf": activation_token(request)})
 
 @settings_router.post("/bot-texts")
 async def save_bot_texts(request: Request):

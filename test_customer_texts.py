@@ -125,5 +125,21 @@ class Templates(unittest.TestCase):
         self.assertEqual(response.status_code,302)
         self.assertEqual(set(stored()),{"text_faq","text_paid_key"})
 
+class EmojiStyleTests(unittest.TestCase):
+    def test_normalizes_known_labels_without_changing_markup_variables_or_code(self):
+        from bot_emoji_style import normalize_template
+        raw='💳 <b>Баланс:</b> {balance} ₽\n🔙 Назад\n🍏 iOS\n<a href="https://example.org/🍏%20">🍏 iOS</a>\n<code>🔙 Назад</code>'
+        out=normalize_template(raw)
+        self.assertIn('💰 <b>Баланс:</b> {balance}',out)
+        self.assertIn('⬅️ Назад',out)
+        self.assertIn('🍎 iOS',out)
+        self.assertIn('href="https://example.org/🍏%20"',out)
+        self.assertIn('<code>🔙 Назад</code>',out)
+        self.assertEqual(normalize_template(out),out)
+    def test_main_menu_legacy_aliases(self):
+        from screen_navigation import MENU_COMMANDS
+        for label in ('💳 Купить ключ','📋 Купить ключ','⚙️ Админ-панель','🔧 Админ-панель'):
+            self.assertIn(label,MENU_COMMANDS)
+
 if __name__=="__main__":
     unittest.main()

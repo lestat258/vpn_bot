@@ -179,8 +179,8 @@ async def render_home(message,text,*,keyboard,**kwargs):
 
 
 MENU_COMMANDS=frozenset((
-    "👤 Профиль","📋 Купить ключ","🎁 Пригласить друга","❓ Вопросы",
-    "📥 Установить VPN","🔧 Админ-панель","/start","/menu","/profile",
+    "👤 Профиль","💳 Купить ключ","📋 Купить ключ","🎁 Пригласить друга","❓ Вопросы",
+    "📥 Установить VPN","⚙️ Админ-панель","🔧 Админ-панель","/start","/menu","/profile",
     "/buy","/install","/faq","/help","/referral","/admin",
 ))
 

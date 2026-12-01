@@ -19,11 +19,11 @@ def keyboard(*buttons):
 
 
 def screen(path,user_id,username,page):
-    back=("🔙 Назад","referral_main")
+    back=("⬅️ Назад","referral_main")
     try:
         s=snapshot(path,user_id)
     except (sqlite3.Error,ValueError,TypeError):
-        return "⚠️ Реферальная статистика временно недоступна.",keyboard(("🔙 Назад","back_to_main"))
+        return "⚠️ Реферальная статистика временно недоступна.",keyboard(("⬅️ Назад","back_to_main"))
     threshold,name,rate=s["current"]
     policy_note="\n\nУровень зависит от друзей с действующей платной подпиской. При окончании срока уровень пересчитывается; ранее заработанные дни сохраняются." if s.get("active_tiers") else ""
     if page=="levels":
@@ -74,7 +74,7 @@ def screen(path,user_id,username,page):
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
         except (sqlite3.Error,ValueError,TypeError):
-            return "⚠️ Выбор ключа временно недоступен.",keyboard(("🔙 Назад","referral_spend"))
+            return "⚠️ Выбор ключа временно недоступен.",keyboard(("⬅️ Назад","referral_spend"))
         lines=[]
         buttons=[]
         for sid,end in choices:
@@ -82,7 +82,7 @@ def screen(path,user_id,username,page):
             buttons.append((f"{mark}Ключ №{sid} · до {display_date(end)}",f"referral_primary_set:{sid}"))
         if not choices:
             lines.append("\n\nНет действующих ключей.")
-        return render(path,"text_referral_primary",key_availability=Fragment("".join(lines))),keyboard(*buttons,("🔙 Назад","referral_spend"))
+        return render(path,"text_referral_primary",key_availability=Fragment("".join(lines))),keyboard(*buttons,("⬅️ Назад","referral_spend"))
     lines=[]
     if s["next"]:
         target,label,percent=s["next"]
@@ -98,4 +98,4 @@ def screen(path,user_id,username,page):
         disabled_notice=Fragment("\n⚠️ Начисление пока не активировано." if not s["enabled"] else ""))
     return text+policy_note,keyboard(("🏆 Все уровни и условия","referral_levels"),
         ("🎁 Бонусные дни","referral_spend"),("📊 История начислений","referral_history"),
-        ("🔙 Назад","back_to_main"))
+        ("⬅️ Назад","back_to_main"))

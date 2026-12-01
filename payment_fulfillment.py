@@ -77,7 +77,7 @@ def _subscription_qr(link):
         return output.getvalue()
 
 
-async def _telegram_notify(telegram_id, text, link, *, include_guide=True):
+async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subscription_id=None):
     from aiogram import Bot
     from aiogram.exceptions import TelegramBadRequest
     from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
@@ -91,7 +91,7 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True):
     except Exception:
         token = raw_token
     markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📖 Инструкция по подключению", callback_data="paid_key_guide")
+        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
     ]]) if include_guide else None
     bot = Bot(token=token)
     try:
@@ -246,7 +246,7 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
             LOG.warning('Custom key card cannot be rendered; use all standard parts')
             text = card(use_default=True)
         if notifier is None:
-            await _telegram_notify(telegram_id, text, link)
+            await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
         else:
             await notifier(telegram_id, text)
     except Exception:

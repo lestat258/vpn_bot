@@ -66,7 +66,9 @@ async def user_detail(request: Request, telegram_id: int):
 
     c.execute('''
         SELECT s.id, t.name, s.xui_email, s.end_date, s.is_active,
-               s.xui_client_uid, t.price_rub, t.duration_days
+               s.xui_client_uid, t.price_rub, t.duration_days,
+               CASE WHEN s.is_active=1 AND (s.end_date='' OR datetime(s.end_date)>datetime('now')) THEN 'active'
+                    WHEN datetime(s.end_date)<=datetime('now') THEN 'expired' ELSE 'inactive' END
         FROM subscriptions s JOIN tariffs t ON s.tariff_id = t.id
         WHERE s.telegram_id = ? ORDER BY s.end_date DESC
     ''', (telegram_id,))

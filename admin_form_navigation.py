@@ -64,7 +64,7 @@ def active_keyboard(current,fields):
     parent=parent_for(current,fields)
     buttons=[]
     if fields.get(HISTORY):
-        buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data=fields[BACK_TOKEN])])
+        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=fields[BACK_TOKEN])])
     if current in CONFIRM_STATES:
         buttons.insert(0,[types.InlineKeyboardButton(text="✅ Подтвердить",callback_data=fields[CONFIRM_TOKEN])])
     if current in SELECT_STATES and fields.get(SELECT_KEYBOARD):
@@ -114,7 +114,7 @@ async def go_back(callback,state,current,fields):
 
 def back_keyboard(parent):
     return types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔙 Назад", callback_data=parent)]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data=parent)]
     ])
 
 

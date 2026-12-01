@@ -118,6 +118,8 @@ def render(path,key,*,db=None,use_default=False,**values):
     if set(values)!=set(variables(key)):
         raise ValueError("Template arguments do not match registry: "+key)
     def apply(source):
+        from bot_emoji_style import normalize_template
+        source=normalize_template(source)
         validate(key,source)
         def sub(m):
             name=m.group(1)

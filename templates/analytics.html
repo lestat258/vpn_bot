@@ -5,6 +5,8 @@
     <h1><i class="fas fa-chart-line"></i> Аналитика</h1>
 </div>
 
+<form method="get" action="/analytics" class="card" style="padding:14px"><label for="analytics-period">Период оплаченных заказов (МСК)</label><select id="analytics-period" name="period" class="form-control">{% for p in ['7','30','90'] %}<option value="{{ p }}"{% if period==p %} selected{% endif %}>{{ p }} дней</option>{% endfor %}</select><button class="btn btn-primary" type="submit" style="margin-top:8px">Применить</button></form>
+<p class="text-muted">Пользователи и действующие тарифы — на текущий момент. Финансы — по дате создания заказа, до возвратов, включая оплаченные пополнения.</p>
 <!-- Статистика -->
 <div class="stats-grid analytics-stats">
     <div class="stat-card">
@@ -13,7 +15,7 @@
     </div>
     <div class="stat-card">
         <div class="number">{{ active_users|ru_number }}</div>
-        <div class="label">Не заблокированы</div>
+        <div class="label">С активной подпиской</div><small>Не заблокированы: {{ unblocked_users|ru_number }}</small>
     </div>
     <div class="stat-card">
         <div class="number">{{ total_payments|ru_number }}</div>
@@ -30,7 +32,7 @@
 
     <div class="card">
         <div class="card-header">
-            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаченные заказы по дате создания (7 дней, МСК)</span>
+            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаченные заказы по дате создания ({{ period }} дней, МСК)</span>
         </div>
         <div class="card-body" style="min-height: 200px; display: flex; align-items: flex-end; gap: 4px; padding: 16px 10px; overflow-x: auto;">
             {% if payments_daily %}
@@ -49,7 +51,7 @@
 
     <div class="card">
         <div class="card-header">
-            <span><i class="fas fa-chart-pie" style="color: var(--warning);"></i> Популярные тарифы</span>
+            <span><i class="fas fa-chart-pie" style="color: var(--warning);"></i> Действующие подписки по тарифам</span>
         </div>
         <div class="card-body" style="min-height: 200px;">
             {% if top_tariffs %}

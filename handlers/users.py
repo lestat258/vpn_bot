@@ -115,7 +115,8 @@ async def cmd_start(message: types.Message):
             except Exception as exc:
                 logging.info("Referral notification was not delivered: %s", exc)
 
-    welcome_text = get_setting('text_welcome') or DEFAULT_TEXTS['text_welcome']
+    from bot_emoji_style import normalize_template
+    welcome_text = normalize_template(get_setting('text_welcome') or DEFAULT_TEXTS['text_welcome'])
 
     # The welcome itself carries the permanent keyboard. Do not send a
     # second service message or a redundant inline main-menu button.
@@ -138,17 +139,20 @@ async def start_menu(callback: types.CallbackQuery):
 @router.callback_query(F.data == "paid_key_guide")
 async def paid_key_guide(callback: types.CallbackQuery):
     await callback.answer()
-    text = get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn']
+    from bot_emoji_style import normalize_template
+    text = normalize_template(get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn'])
     await render_screen(callback.message,text,reply_markup=get_device_keyboard(),parse_mode="HTML",disable_web_page_preview=True)
 
 
 @router.message(Command("install"))
 @router.message(F.text == "📥 Установить VPN")
 async def install_vpn(message: types.Message):
-    text = get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn']
+    from bot_emoji_style import normalize_template
+    text = normalize_template(get_setting('text_install_vpn') or DEFAULT_TEXTS['text_install_vpn'])
     await render_command(message,text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_device_keyboard(), parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("buy"))
+@router.message(F.text == "💳 Купить ключ")
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
@@ -158,7 +162,8 @@ async def buy_key(message: types.Message):
 @router.message(Command("faq"))
 @router.message(F.text == "❓ Вопросы")
 async def faq(message: types.Message):
-    faq_text = get_setting('text_faq') or DEFAULT_TEXTS['text_faq']
+    from bot_emoji_style import normalize_template
+    faq_text = normalize_template(get_setting('text_faq') or DEFAULT_TEXTS['text_faq'])
 
     kb = get_back_keyboard("back_to_main")
     await render_command(message,faq_text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
@@ -203,13 +208,14 @@ async def referral_primary_set(callback: types.CallbackQuery):
 
 
 @router.message(Command("admin"))
+@router.message(F.text == "⚙️ Админ-панель")
 @router.message(F.text == "🔧 Админ-панель")
 async def admin_panel_button(message: types.Message):
     if message.from_user.id != ADMIN_ID:
         await message.answer("⛔ Доступ запрещён", disable_web_page_preview=True)
         return
     await render_command(message,
-        "🔧 <b>Админ-панель</b>\n\nВыберите раздел для управления:",
+        "⚙️ <b>Админ-панель</b>\n\nВыберите раздел для управления:",
         keyboard=get_main_keyboard(message.from_user.id),
         reply_markup=get_admin_keyboard(),
         parse_mode="HTML"
@@ -287,7 +293,7 @@ async def render_install_choices(callback, device, *, force_select=False):
             callback_data=f"select_device_{device}_{sub_id}"
         )])
 
-    buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_devices")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_devices")])
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -297,6 +303,62 @@ async def render_install_choices(callback, device, *, force_select=False):
         parse_mode="HTML"
     )
     await callback.answer()
+
+def owned_install_key(owner, sub_id):
+    from contextlib import closing
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        return db.execute("""
+            SELECT s.xui_email,s.end_date,t.name,s.xui_client_uid
+            FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
+            WHERE s.id=? AND s.telegram_id=? AND s.is_active=1
+              AND (s.end_date='' OR datetime(s.end_date)>datetime('now'))
+        """,(sub_id,owner)).fetchone()
+
+
+@router.callback_query(F.data.startswith("install_key_"))
+async def install_key_platforms(callback: types.CallbackQuery):
+    try:
+        raw=callback.data.removeprefix("install_key_")
+        if not raw.isascii() or not raw.isdigit() or not 1<=len(raw)<=19 or not 0<int(raw)<2**63:
+            raise ValueError
+        sid=int(raw)
+    except ValueError:
+        await callback.answer("Некорректный выбор",show_alert=True)
+        return
+    sub=owned_install_key(callback.from_user.id,sid)
+    if not sub:
+        await render_screen(callback.message,"Действующий ключ не найден. Проверьте раздел «Мои ключи».",
+                            reply_markup=get_back_keyboard("my_keys"),parse_mode="HTML")
+        await callback.answer()
+        return
+    buttons=[[types.InlineKeyboardButton(text=label,callback_data=f"install_platform_{device}_{sid}")]
+             for device,label in (("android","🤖 Android"),("ios","🍎 iOS"),("windows","💻 Windows"),("macos","🍎 macOS"))]
+    buttons.append([types.InlineKeyboardButton(text="⬅️ К карточке ключа",callback_data=f"key_{sid}")])
+    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nТариф: {escape(sub[2])}\nВыберите платформу:",
+        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("install_platform_"))
+async def install_key_platform_selected(callback: types.CallbackQuery):
+    names={"android":"Android","ios":"iOS","windows":"Windows","macos":"macOS"}
+    try:
+        device,raw=callback.data.removeprefix("install_platform_").split("_")
+        if device not in names or not raw.isascii() or not raw.isdigit() or not 1<=len(raw)<=19 or not 0<int(raw)<2**63:
+            raise ValueError
+        sid=int(raw)
+    except ValueError:
+        await callback.answer("Некорректный выбор",show_alert=True)
+        return
+    sub=owned_install_key(callback.from_user.id,sid)
+    if not sub:
+        await render_screen(callback.message,"Действующий ключ не найден. Проверьте раздел «Мои ключи».",
+                            reply_markup=get_back_keyboard("my_keys"),parse_mode="HTML")
+        await callback.answer()
+        return
+    email,_,tariff,uid=sub
+    await show_instruction_for_key(callback,device,names[device],sid,email,tariff,uid,back_to=f"install_key_{sid}")
+
 
 @router.callback_query(F.data.startswith("select_device_"))
 async def device_key_selected(callback: types.CallbackQuery):
@@ -348,6 +410,7 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
                                    *, back_to="back_to_devices"):
     """Показывает инструкцию для выбранного ключа с возвратом в исходный экран."""
     from customer_texts import render as customer_text
+    from bot_emoji_style import normalize_template
 
     instructions = {
         'android': get_setting('text_android_instruction') or DEFAULT_TEXTS['text_android_instruction'],
@@ -367,7 +430,7 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
         await callback.answer()
         return
 
-    text = instructions.get(device, instructions['android'])
+    text = normalize_template(instructions.get(device, instructions['android']))
     # Older configured instructions may still reference the removed deep link.
     text = text.replace("Нажмите «Добавить в 1 клик» ниже",
                         "Скопируйте ссылку ниже и добавьте подписку в Incy")
@@ -377,16 +440,16 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
         text += f"\n\n🔗 <b>Ваша ссылка:</b>\n<code>{escape(link)}</code>"
         download = "https://github.com/INCY-DEV/incy-platforms" if device == "windows" else "https://apps.apple.com/us/app/incy/id6756943388"
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="💻 Скачать Incy", url=download)],
-            [types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)]
+            [types.InlineKeyboardButton(text="📥 Скачать Incy", url=download)],
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data=back_to)]
         ])
     else:
         if device == 'ios':
             app_store_link = "https://apps.apple.com/ru/app/incy-connect/id6821720827"
-            button_text = "📲 Incy Connect (App Store РФ, аналог)"
+            button_text = "📥 Incy Connect (App Store РФ, аналог)"
         else:
             app_store_link = "https://play.google.com/store/apps/details?id=llc.itdev.incy&pcampaignid=web_share"
-            button_text = "📲 Скачать Incy (Google Play)"
+            button_text = "📥 Скачать Incy (Google Play)"
 
         text += f"\n\n🔗 <b>Ваша ссылка для подключения:</b>\n<code>{escape(link)}</code>"
         text += "\n\n👆 Коснитесь ссылки, чтобы скопировать её в буфер обмена"
@@ -400,8 +463,8 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
                 buttons.append([types.InlineKeyboardButton(text="⚡ Установка в 1 клик",url=url)])
         buttons.append([types.InlineKeyboardButton(text=button_text, url=app_store_link)])
         if device == "ios":
-            buttons.append([types.InlineKeyboardButton(text="📲 Оригинальный Incy (App Store)", url="https://apps.apple.com/us/app/incy/id6756943388")])
-        buttons.append([types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)])
+            buttons.append([types.InlineKeyboardButton(text="📥 Оригинальный Incy (App Store)", url="https://apps.apple.com/us/app/incy/id6756943388")])
+        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data=back_to)])
         kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
@@ -415,8 +478,9 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
 @router.callback_query(F.data == "back_to_devices")
 async def back_to_devices(callback: types.CallbackQuery):
     """Возврат к выбору устройства"""
+    from bot_emoji_style import normalize_template
     await render_screen(callback.message, 
-        get_setting("text_install_vpn") or DEFAULT_TEXTS["text_install_vpn"],
+        normalize_template(get_setting("text_install_vpn") or DEFAULT_TEXTS["text_install_vpn"]),
         reply_markup=get_device_keyboard(),
         parse_mode="HTML"
     )
@@ -510,5 +574,5 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
         return
     await state.clear()
     await render_command(message,
-        f"✅ <b>Промокод активирован!</b>\n\n🎁 Скидка: <b>{discount_text}</b>",
+        f"✅ <b>Промокод активирован!</b>\n\n🏷️ Скидка: <b>{discount_text}</b>",
         reply_markup=get_back_keyboard("promo_achievements"), parse_mode="HTML")
