@@ -5,7 +5,6 @@ import sqlite3
 from contextlib import closing,contextmanager
 from urllib.parse import quote
 from subscription_renewal import renewal_lock,client_state
-from vpn_creation_guard import assert_absent_on_all_inbounds
 
 LOG=logging.getLogger(__name__)
 
@@ -69,23 +68,92 @@ def verify_memberships(rows,key,ids,*,absent=False):
     seen=set()
     found=[]
     for row in rows:
+        if not isinstance(row,dict):raise ValueError("Invalid inbound inventory")
         iid=row["id"]
         if type(iid) is not int or iid<=0 or iid in seen:
             raise ValueError("Invalid inbound inventory")
         seen.add(iid)
+        if iid in ids and row.get("protocol")!="vless":raise ValueError("Unexpected inbound protocol")
         settings=row["settings"]
         if isinstance(settings,str):settings=json.loads(settings)
+        if not isinstance(settings,dict):raise ValueError("Invalid settings")
         clients=settings["clients"]
         if not isinstance(clients,list):raise ValueError("Invalid clients")
         for c in clients:
             if not isinstance(c,dict):raise ValueError("Invalid client")
-            match=(c.get("email")==key["xui_email"],c.get("id")==key["xui_client_uid"],c.get("subId")==key["xui_subid"])
+            match=(c.get("email")==key["xui_email"],key["xui_client_uid"] in (c.get("id"),c.get("uuid")),c.get("subId")==key["xui_subid"])
             if any(match):
-                if absent or not all(match) or iid not in ids or row.get("protocol")!="vless":
+                if absent or not all(match) or iid not in ids or row.get("protocol")!="vless" or any(c.get(field) not in (None,"",key["xui_client_uid"]) for field in ("id","uuid")):
                     raise ValueError("Unexpected client identity or membership")
                 found.append(iid)
     if not set(ids)<=seen or (not absent and tuple(sorted(found))!=ids):
         raise ValueError("Membership not confirmed")
+
+def ensure_removal_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS admin_key_removals(
+        subscription_id INTEGER PRIMARY KEY,telegram_id INTEGER NOT NULL,server_id INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    if "method" not in {r[1] for r in db.execute("PRAGMA table_info(admin_key_removals)")}:
+        db.execute("ALTER TABLE admin_key_removals ADD COLUMN method TEXT NOT NULL DEFAULT 'remote' CHECK(method IN ('remote','local_absent'))")
+
+
+def configured_servers(db):
+    return tuple(tuple(r) for r in db.execute("SELECT id,url,api_token,is_active FROM servers ORDER BY id"))
+
+
+def absent_on_panel(api,key,ids):
+    # A transport error or unparseable response is NOT a missing client.
+    reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""))
+    if not isinstance(reply,dict) or reply.get("success") is not False or reply.get("obj") is not None:
+        raise ValueError("Client absence not confirmed")
+    rows=api.get_inbounds(use_cache=False)
+    verify_memberships(rows,key,ids,absent=True)
+    for iid in ids:
+        row=api.get_inbound(iid)
+        verify_memberships([row],key,(iid,),absent=True)
+    # A fresh full snapshot must agree; a disappearing inbound is ambiguous.
+    after=api.get_inbounds(use_cache=False)
+    verify_memberships(after,key,ids,absent=True)
+    if {r["id"] for r in rows}!={r["id"] for r in after}:
+        raise ValueError("Panel inventory changed")
+
+
+def close_absent(path,sid,owner,expected,api,api_factory):
+    key,ids=expected
+    with tx(path) as db:
+        if blocked(db,sid):return "held"
+        if target(db,sid,owner)!=expected:raise ValueError("Confirmation stale")
+        pending(db,key)
+        servers=configured_servers(db)
+    # All configured panels, even inactive ones, must be readable before
+    # closing a missing key. Never send a POST on this path.
+    if not any((i,url,token,active)==(key["server_id"],key["url"],key["api_token"],1) for i,url,token,active in servers):
+        raise ValueError("Server configuration changed")
+    for server_id,url,token,_ in servers:
+        if not url or not token:raise ValueError("Panel inventory unavailable")
+        if server_id==key["server_id"]:
+            absent_on_panel(api,key,ids)
+        else:
+            other=api_factory(url=url,api_token=token)
+            try:
+                absent_on_panel(other,key,())
+            finally:
+                other.session.close()
+    with tx(path) as db:
+        if blocked(db,sid):return "held"
+        if target(db,sid,owner)!=expected or configured_servers(db)!=servers:
+            raise ValueError("Confirmation stale")
+        pending(db,key)
+        ensure_removal_schema(db)
+        db.execute("""INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state,method)
+            VALUES(?,?,?,'done','local_absent')""",(sid,owner,key["server_id"]))
+        changed=db.execute("UPDATE subscriptions SET is_active=0,auto_renew=0 WHERE id=? AND telegram_id=?",(sid,owner))
+        if changed.rowcount!=1:raise ValueError("Local key changed during removal")
+    LOG.info("Subscription %s closed locally: client absent from configured panels",sid)
+    return "absent"
+
 
 def remove(path,sid,owner,expected,api_factory):
     with renewal_lock(path,sid):
@@ -95,17 +163,17 @@ def remove(path,sid,owner,expected,api_factory):
             if (key,ids)!=expected:raise ValueError("Confirmation stale")
             pending(db,key)
         api=api_factory(url=key["url"],api_token=key["api_token"])
-        _,actual,_=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+        try:
+            _,actual,_=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+        except ValueError as exc:
+            if str(exc)!="Cannot read client":raise
+            return close_absent(path,sid,owner,expected,api,api_factory)
         if actual!=ids:raise ValueError("Panel client memberships differ")
         verify_memberships(api.get_inbounds(use_cache=False),key,ids)
         with tx(path) as db:
             if target(db,sid,owner)!=(key,ids):raise ValueError("Key changed before removal")
             pending(db,key)
-            db.execute("""CREATE TABLE IF NOT EXISTS admin_key_removals(
-                subscription_id INTEGER PRIMARY KEY,telegram_id INTEGER NOT NULL,server_id INTEGER NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            ensure_removal_schema(db)
             db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(?,?,?,'applying')",(sid,owner,key["server_id"]))
             db.execute("UPDATE subscriptions SET is_active=0,auto_renew=0 WHERE id=? AND telegram_id=?",(sid,owner))
         try:
