@@ -47,6 +47,21 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_keyboard(None).inline_keyboard[0][0].callback_data,"upd_dismiss")
         self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],0)
 
+    async def test_ready_notice_includes_notes_for_exact_approved_revision(self):
+        notes=AsyncMock(return_value="🆕 Что нового в V19: описание")
+        await cycle(self.db,discovery(D),ready(C),self.sender,notes_loader=notes)
+        notes.assert_awaited_once_with(A,C)
+        self.assertIn("Что нового в V19",self.sender.await_args.args[0])
+        self.assertEqual(self.sender.await_args.args[1],C)
+        await cycle(self.db,discovery(D),ready(C),self.sender,notes_loader=notes)
+        notes.assert_awaited_once()
+
+    async def test_unavailable_notes_do_not_block_ready_notice(self):
+        notes=AsyncMock(side_effect=TimeoutError())
+        await cycle(self.db,discovery(C),ready(C),self.sender,notes_loader=notes)
+        self.assertIn("Описание изменений недоступно",self.sender.await_args.args[0])
+        self.assertEqual(self.sender.await_args.args[1],C)
+
     async def test_approved_on_initial_check(self):
         self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["sent"],1)
 

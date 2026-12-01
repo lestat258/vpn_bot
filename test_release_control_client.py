@@ -51,6 +51,9 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 
 class AdminUITests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        notes=patch('release_notes.describe',AsyncMock(return_value='🆕 Что нового в V19:\n• Описание изменений'))
+        notes.start()
+        self.addCleanup(notes.stop)
         self.render=AsyncMock()
         self.promote=AsyncMock()
         self.cb=SimpleNamespace(data="upd_ask_i_"+TARGET,message=object(),answer=AsyncMock())
@@ -65,6 +68,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
             await self.env["release_confirm"](self.cb)
             query.assert_awaited_once_with()
+        self.assertIn("Что нового в V19",self.render.await_args.args[1])
         markup=self.render.await_args.kwargs["reply_markup"]
         self.assertEqual(markup.inline_keyboard[0][0].callback_data,"upd_do_i_"+TARGET)
         self.assertLessEqual(len(markup.inline_keyboard[0][0].callback_data.encode()),64)

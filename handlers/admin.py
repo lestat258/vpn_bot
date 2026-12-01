@@ -1986,6 +1986,9 @@ async def admin_check_updates(callback: types.CallbackQuery):
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         status = {}
     text = release_status_text(discovery, status)
+    if status.get("state")=="ready" and status["installable"] and not status["recovery_required"]:
+        from release_notes import describe
+        text += "\n\n" + await describe(status["installed"],status["candidate"])
     await render_screen(callback.message, text, reply_markup=release_buttons(status))
 
 
@@ -2057,6 +2060,9 @@ async def render_release_confirmation(callback, action, target, *, notice=False)
     ])
     text = (f"{verb}?\n\nВерсия: {target[:12]}\n"
             "Бот временно перезапустится. База не заменяется при откате.")
+    if action == "install":
+        from release_notes import describe
+        text += "\n\n" + await describe(status["installed"],target)
     if notice:
         try:
             await render_update_notice(callback.message, callback.data, text, reply_markup=kb)
