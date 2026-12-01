@@ -1,0 +1,101 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock
+import json
+
+import release_history as history
+from release_watch import cycle, update_keyboard
+
+A="a"*40
+B="b"*40
+C="c"*40
+D="d"*40
+
+
+def discovery(candidate=B, installed=A):
+    return {"channel":"test","candidate":candidate,"installed":installed}
+
+
+def ready(candidate=None, installed=A):
+    return {"state":"ready","installed":installed,"candidate":candidate,
+            "installable":bool(candidate and candidate!=installed),"rollbackable":False,
+            "recovery_required":False,"last":None}
+
+
+class WatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db=Path(tmp.name)/"watch.db"
+        self.sender=AsyncMock()
+
+    async def test_old_channel_baseline_and_new_release(self):
+        self.assertEqual((await cycle(self.db,discovery(),ready(),self.sender))["sent"],0)
+        self.assertEqual((await cycle(self.db,discovery(C),ready(),self.sender))["sent"],1)
+        self.assertIn("не допущен",self.sender.await_args.args[0])
+        self.assertIsNone(self.sender.await_args.args[1])
+        self.assertEqual((await cycle(self.db,discovery(C),ready(),self.sender))["sent"],0)
+        self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],1)
+        self.assertIn("Подпись и исходники проверены",self.sender.await_args.args[0])
+        self.assertEqual(self.sender.await_args.args[1],C)
+        keyboard=update_keyboard(C)
+        self.assertEqual(keyboard.inline_keyboard[0][0].text,"🔄 Обновить")
+        self.assertEqual(keyboard.inline_keyboard[0][0].callback_data,"upd_notice_"+C)
+        self.assertEqual(keyboard.inline_keyboard[1][0].callback_data,"upd_dismiss")
+        self.assertEqual(update_keyboard(None).inline_keyboard[0][0].callback_data,"upd_dismiss")
+        self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender))["sent"],0)
+
+    async def test_approved_on_initial_check(self):
+        self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["sent"],1)
+
+    async def test_no_reoffer_after_successful_install_and_rollback(self):
+        self.assertEqual((await cycle(self.db,discovery(C),ready(C),self.sender,installed_before={C}))["sent"],0)
+        self.sender.assert_not_awaited()
+
+    async def test_busy_recovery_and_mismatched_snapshot_do_not_advance(self):
+        for status in ({"state":"busy"}, {**ready(),"recovery_required":True},ready(installed=B)):
+            self.assertEqual((await cycle(self.db,discovery(),status,self.sender))["sent"],0)
+        self.assertEqual((await cycle(self.db,discovery(D),ready(),self.sender))["sent"],0)
+        self.sender.assert_not_awaited()
+
+    async def test_ambiguous_delivery_is_not_replayed(self):
+        self.sender.side_effect=TimeoutError()
+        self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["unconfirmed"],1)
+        self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["sent"],0)
+        self.sender.assert_awaited_once()
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory=Path(tmp.name)
+        for i in range(10):
+            ident=f"{i:032x}"
+            event={"id":ident,"action":"install" if i%2==0 else "rollback",
+                   "revision":B,"installed":B if i%2==0 else A,"outcome":"succeeded",
+                   "at":f"2026-11-30T14:{i:02d}:00+00:00"}
+            (self.directory/(ident+".json")).write_text(json.dumps(event))
+
+    def test_paginated_history_and_moscow_timestamp(self):
+        events=history.load(self.directory,owner=os.getuid())
+        self.assertEqual(len(events),10)
+        text,p,total=history.page(events,0)
+        self.assertEqual((p,total),(0,2))
+        self.assertIn("17:09",text)
+        self.assertNotIn("17:00",text)
+        text,p,total=history.page(events,99)
+        self.assertEqual((p,total),(1,2))
+        self.assertIn("17:00",text)
+
+    def test_reject_writable_or_symlink_record(self):
+        target=next(self.directory.glob("*.json"))
+        target.chmod(0o666)
+        with self.assertRaises(ValueError):
+            history.load(self.directory,owner=os.getuid())
+        target.unlink()
+        target.symlink_to(next(self.directory.glob("*.json")))
+        with self.assertRaises(ValueError):
+            history.load(self.directory,owner=os.getuid())

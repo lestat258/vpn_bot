@@ -11,7 +11,11 @@ from datetime import datetime
 from .auth import check_auth, log_admin_action
 
 users_router = APIRouter(tags=["users"])
+from date_display import display_date
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
+templates.env.filters['display_date'] = display_date
 
 @users_router.get("/users", response_class=HTMLResponse)
 async def users_page(request: Request):
@@ -21,7 +25,7 @@ async def users_page(request: Request):
     params = request.query_params
     context = await asyncio.to_thread(
         load_users, DB_PATH, params.get("status", "all"), params.get("page", "1"),
-        month=params.get("month", ""), query=params.get("q", ""),
+        month=params.get("month", ""), query=params.get("q", ""), include_keys=True,
     )
     current = dict(status=context["selected"], month=context["month"], query=context["q"])
     context["list_query"] = user_list_query(**current, page=context["page"])

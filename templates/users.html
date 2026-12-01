@@ -4,6 +4,10 @@
 <style>
 .users-filter{display:flex;gap:12px;flex-wrap:wrap;align-items:end;padding:14px}
 .users-filter label{display:grid;gap:4px}
+.user-keys{display:grid;gap:6px;min-width:0;text-align:left}
+.user-key{padding:4px 0;overflow-wrap:anywhere;min-width:0}
+.user-key code{white-space:normal!important;overflow-wrap:anywhere!important}
+.user-key small{display:block;color:var(--text-secondary)}
 .users-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px}
 @media(max-width:768px){
 .users-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -20,26 +24,26 @@
 <div class="page-header">
     <h1><i class="fas fa-users"></i> Пользователи</h1>
     <span style="color: var(--text-secondary); font-size: 14px;">
-        Всего: {{ total_users }}
+        Всего: {{ total_users|ru_number }}
     </span>
 </div>
 
 <!-- Статистика -->
 <div class="stats-grid users-stats">
     <div class="stat-card">
-        <div class="number">{{ total_users }}</div>
+        <div class="number">{{ total_users|ru_number }}</div>
         <div class="label">Всего</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ active_users }}</div>
+        <div class="number">{{ active_users|ru_number }}</div>
         <div class="label">С активной подпиской</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ inactive_users }}</div>
+        <div class="number">{{ inactive_users|ru_number }}</div>
         <div class="label">Без активной подписки</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ blocked_users }}</div>
+        <div class="number">{{ blocked_users|ru_number }}</div>
         <div class="label">Заблокированы</div>
     </div>
 </div>
@@ -48,7 +52,7 @@
 <div class="card">
     <div class="card-header">
         <span><i class="fas fa-list"></i> Список пользователей</span>
-        <span style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count }} из {{ total_users }}</span>
+        <span style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count|ru_number }} из {{ total_users|ru_number }}</span>
     </div>
     <form method="get" action="/users" class="users-filter">
         <label>Статус
@@ -82,6 +86,7 @@
                         <th>Username</th>
                         <th>Регистрация</th>
                         <th>Подписка</th>
+                        <th>Ключи и срок действия</th>
                         <th>Статус</th>
                         <th>Действия</th>
                     </tr>
@@ -92,13 +97,24 @@
                         <td data-label="ID"><code style="background: var(--bg-hover); padding: 2px 6px; border-radius: 4px;">{{ user[1] }}</code></td>
                         <td data-label="Имя">{{ user[3] or 'Не указано' }}</td>
                         <td data-label="Username">{% if user[2] %}@{{ user[2] }}{% else %}<span style="color: var(--text-muted);">—</span>{% endif %}</td>
-                        <td data-label="Регистрация">{{ user[7][:10] if user[7] else "—" }}</td>
+                        <td data-label="Регистрация">{{ user[7]|display_date }}</td>
                         <td data-label="Подписка">
                             {% if user[4] %}
                             <span class="badge badge-success">✅ Активна</span>
                             {% else %}
                             <span class="badge badge-danger">❌ Нет</span>
                             {% endif %}
+                        </td>
+                        <td data-label="Ключи">
+                            <div class="user-keys">
+                                {% for key in keys_by_user.get(user[1], []) %}
+                                <div class="user-key">
+                                    <code>{{ key.name or 'Имя не указано' }}</code>
+                                    <small>{% if key.end_date == '' %}Без срока{% else %}До {{ key.end_date|display_date('неизвестно') }}{% endif %}
+                                    · {% if key.state == 'active' %}Активен{% elif key.state == 'expired' %}Истёк{% else %}Неактивен{% endif %}</small>
+                                </div>
+                                {% else %}<span style="color:var(--text-muted)">Нет ключей</span>{% endfor %}
+                            </div>
                         </td>
                         <td data-label="Статус">
                             {% if user[6] %}
@@ -120,7 +136,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
+                        <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
                             <i class="fas fa-users" style="font-size: 32px; display: block; margin-bottom: 8px;"></i>
                             Пользователи не найдены
                         </td>
@@ -130,7 +146,7 @@
             </table>
         </div>
         <nav class="users-pages" aria-label="Страницы пользователей">
-            <span>Страница {{ page }} из {{ pages }}</span>
+            <span>Страница {{ page|ru_number }} из {{ pages|ru_number }}</span>
             {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/users?{{ previous_query }}">Назад</a>{% endif %}
             {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/users?{{ next_query }}">Далее</a>{% endif %}
         </nav>

@@ -14,6 +14,8 @@ from server_manager import server_manager
 
 servers_router = APIRouter(tags=["servers"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 def generate_short_email(telegram_id, username=None):
     """Генерация email для клиента"""

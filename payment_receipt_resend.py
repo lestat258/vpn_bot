@@ -65,8 +65,9 @@ async def send_receipt(path, user_id, url):
     token = await asyncio.to_thread(bot_token, path)
     bot = Bot(token=token)
     try:
+        from customer_texts import render, Fragment
         await bot.send_message(chat_id=user_id,
-            text='🧾 <b>Чек об оплате</b>\n<a href="' + escape(url, quote=True) + '">Открыть чек</a>',
+            text=render(path,"text_receipt",receipt_link=Fragment('<a href="'+escape(url,quote=True)+'">Открыть чек</a>')),
             parse_mode="HTML")
     finally:
         await bot.session.close()

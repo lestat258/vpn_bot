@@ -8,19 +8,19 @@
 <!-- Статистика -->
 <div class="stats-grid analytics-stats">
     <div class="stat-card">
-        <div class="number">{{ total_users }}</div>
+        <div class="number">{{ total_users|ru_number }}</div>
         <div class="label">Всего пользователей</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ active_users }}</div>
+        <div class="number">{{ active_users|ru_number }}</div>
         <div class="label">Не заблокированы</div>
     </div>
     <div class="stat-card">
-        <div class="number">{{ total_payments }}</div>
-        <div class="label">Платных заказов</div><small>Бесплатных записей: {{ free_activations }}</small>
+        <div class="number">{{ total_payments|ru_number }}</div>
+        <div class="label">Платных заказов</div><small>Бесплатных записей: {{ free_activations|ru_number }}</small>
     </div>
     <div class="stat-card">
-        <div class="number">{{ "%.2f"|format(total_revenue)|replace(".", ",") }} ₽</div>
+        <div class="number">{{ total_revenue|ru_money }} ₽</div>
         <div class="label">Оплачено до возвратов</div>
     </div>
 </div>
@@ -36,9 +36,9 @@
             {% if payments_daily %}
                 {% set peak = payments_daily|map(attribute=1)|max %}
                 {% for item in payments_daily %}
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 20px;">
-                        <span style="font-size:10px;overflow-wrap:anywhere">{{ "%.2f"|format(item[1])|replace(".", ",") }} ₽</span><div style="width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; height: {{ (item[1] / peak * 120) if peak > 0 else 0 }}px; min-height: 0;"></div>
-                        <span style="font-size: 8px; color: var(--text-muted); margin-top: 4px;  white-space: nowrap;">{{ item[0][8:10] }}.{{ item[0][5:7] }}</span>
+                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 62px;">
+                        <span style="font-size:10px;overflow-wrap:anywhere">{{ item[1]|ru_money }} ₽</span><div style="width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; height: {{ (item[1] / peak * 120) if peak > 0 else 0 }}px; min-height: 0;"></div>
+                        <span style="font-size: 8px; color: var(--text-muted); margin-top: 4px;  white-space: nowrap;">{{ item[0]|display_date }}</span>
                     </div>
                 {% endfor %}
             {% else %}
@@ -57,7 +57,7 @@
                     <div style="display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border-color);">
                         <span style="color: var(--text-secondary);">{{ tariff[0] }}</span>
                         <span style="font-weight: 600;">
-                            {{ tariff[1] }}
+                            {{ tariff[1]|ru_number }}
                             <span style="color: var(--text-muted); font-weight: 400;">подписок</span>
                         </span>
                     </div>

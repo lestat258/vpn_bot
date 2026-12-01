@@ -4,6 +4,7 @@
 """
 
 from runtime_config import DB_PATH
+from date_display import display_date
 import logging
 import sqlite3
 from datetime import datetime, timedelta
@@ -125,7 +126,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"⏳ <b>Ваша подписка истекает через {days_left} дня!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Продлите подписку, чтобы не потерять доступ.",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -145,7 +146,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"🚨 <b>Ваша подписка истекает завтра!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Продлите подписку прямо сейчас!",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -165,7 +166,7 @@ class NotificationManager:
                         chat_id=user_id,
                         text=f"❌ <b>Ваша подписка истекла сегодня!</b>\n\n"
                              f"📦 Тариф: {tariff}\n"
-                             f"📅 До: {end_date[:10]}\n\n"
+                             f"📅 До: {display_date(end_date)}\n\n"
                              f"Для продолжения использования необходимо продлить подписку.",
                         reply_markup=kb,
                         parse_mode="HTML"
@@ -181,7 +182,7 @@ class NotificationManager:
             if data:
                 msg = f"📋 <b>Подписки, истекающие через {label}:</b>\n"
                 for user_id, name, end_date, tariff, sub_id in data:
-                    msg += f"• {name or user_id} — {tariff} (до {end_date[:10]})\n"
+                    msg += f"• {name or user_id} — {tariff} (до {display_date(end_date)})\n"
                 notifications.append(msg)
 
         for msg in notifications:

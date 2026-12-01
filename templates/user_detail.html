@@ -24,10 +24,10 @@
             <div class="col-md-3"><strong>ID:</strong> {{ user[1] }}</div>
             <div class="col-md-3"><strong>Имя:</strong> {{ user[3] or 'Не указано' }}</div>
             <div class="col-md-3"><strong>Username:</strong> @{{ user[2] or 'Нет' }}</div>
-            <div class="col-md-3"><strong>Баланс:</strong> {{ user[6] or 0 }} ₽</div>
+            <div class="col-md-3"><strong>Баланс:</strong> {{ (user[6] or 0)|ru_money }} ₽</div>
         </div>
         <div class="row mt-2">
-            <div class="col-md-6"><strong>Регистрация:</strong> {{ user[4][:16] if user[4] else 'Неизвестно' }}</div>
+            <div class="col-md-6"><strong>Регистрация:</strong> {{ user[4]|display_date('Неизвестно', with_time=true) }}</div>
             <div class="col-md-6"><strong>Статус:</strong> {% if user[5] %}🔴 Заблокирован{% else %}🟢 Активен{% endif %}</div>
         </div>
     </div>
@@ -45,7 +45,7 @@
                 <select name="tariff_id" class="form-select" required>
                     <option value="">Выберите тариф</option>
                     {% for t in tariffs %}
-                    <option value="{{ t[0] }}">{{ t[1] }} — {{ t[2] }}₽ / {{ t[3] }} дн.</option>
+                    <option value="{{ t[0] }}">{{ t[1] }} — {{ t[2]|ru_money }}₽ / {{ t[3]|ru_number }} дн.</option>
                     {% endfor %}
                 </select>
             </div>
@@ -63,7 +63,7 @@
 <!-- Список ключей (ВСЕ, включая неактивные и истекшие) -->
 <div class="card mb-4">
     <div class="card-header">
-        🔑 Все ключи пользователя ({{ subscriptions|length }})
+        🔑 Все ключи пользователя ({{ subscriptions|length|ru_number }})
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
@@ -72,7 +72,7 @@
                     <tr>
                         <th>ID</th>
                         <th>Тариф</th>
-                        <th>Email</th>
+                        <th>Имя ключа</th>
                         <th>Действует до</th>
                         <th>Статус</th>
                         <th>Действия</th>
@@ -83,8 +83,8 @@
                     <tr>
                         <td>{{ sub[0] }}</td>
                         <td>{{ sub[1] }}</td>
-                        <td><code>{{ sub[2] }}</code></td>
-                        <td>{{ sub[3][:16] if sub[3] else 'Бессрочно' }}</td>
+                        <td><code style="white-space:normal;overflow-wrap:anywhere">{{ sub[2] or 'Имя не указано' }}</code></td>
+                        <td>{% if sub[3] == '' %}Без срока{% else %}{{ sub[3]|display_date('Неизвестно', with_time=true) }}{% endif %}</td>
                         <td>
                             {% if sub[4] == 1 and (not sub[3] or sub[3] > now) %}
                                 <span class="badge bg-success">✅ Активна</span>
@@ -131,9 +131,9 @@
                     {% for pay in payments %}
                     <tr>
                         <td>{{ pay[0] }}</td>
-                        <td>{{ pay[1] }} ₽</td>
+                        <td>{{ pay[1]|ru_money }} ₽</td>
                         <td>{% if pay[2] == 'paid' %}✅ Оплачен{% else %}⏳ В обработке{% endif %}</td>
-                        <td>{{ pay[3][:16] }}</td>
+                        <td>{{ pay[3]|display_date(with_time=true) }}</td>
                     </tr>
                     {% endfor %}
                     {% if not payments %}
