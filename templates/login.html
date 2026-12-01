@@ -150,42 +150,29 @@
         <form id="loginForm" method="POST" action="/login">
             <div class="input-group">
                 <label for="username">Логин</label>
-                <input type="text" id="username" name="username" required autofocus>
+                <input type="text" id="username" name="username" required autocomplete="username">
             </div>
 
             <div class="input-group">
                 <label for="password">Пароль</label>
-                <input type="password" id="password" name="password" required>
+                <input type="password" id="password" name="password" required autocomplete="current-password">
             </div>
 
             <!-- Секция 2FA (показывается только если включена) -->
-            <div id="twofa-section" class="twofa-section hidden">
+            <div id="twofa-section" class="twofa-section{% if not twofa_enabled %} hidden{% endif %}">
                 <label for="twofa_code">Код из приложения-аутентификатора</label>
-                <input type="text" id="twofa_code" name="twofa_code" placeholder="000000" maxlength="6" autocomplete="off">
+                <input type="text" id="twofa_code" name="twofa_code" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" {% if twofa_enabled %}required{% endif %}>
                 <div class="twofa-hint">Введите 6-значный код из Google Authenticator</div>
             </div>
 
+            <label style="display:flex;align-items:center;gap:8px;margin:18px 0;font-size:14px"><input type="checkbox" name="remember" value="1" {% if remember %}checked{% endif %}> Запомнить меня на 30 дней</label>
             <button type="submit" class="btn" id="login-btn">Войти</button>
         </form>
 
-        <div id="message"></div>
+        <div id="message" class="error" role="alert">{{ error or "" }}</div>
     </div>
 
     <script>
-        // Проверка, включена ли 2FA
-        async function check2FAStatus() {
-            try {
-                const response = await fetch('/2fa/status');
-                const data = await response.json();
-                
-                if (data.enabled) {
-                    document.getElementById('twofa-section').classList.remove('hidden');
-                }
-            } catch (error) {
-                console.error('Ошибка проверки 2FA:', error);
-            }
-        }
-
         // Обработка отправки формы
         document.getElementById('loginForm').addEventListener('submit', function(e) {
             const twofaInput = document.getElementById('twofa_code');
@@ -208,8 +195,6 @@
             this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6);
         });
 
-        // Проверяем статус 2FA при загрузке
-        document.addEventListener('DOMContentLoaded', check2FAStatus);
     </script>
 </body>
 </html>

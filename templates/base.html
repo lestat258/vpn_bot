@@ -1205,5 +1205,15 @@
     mobileMenu.addEventListener('change', () => setSidebar(false));
     setSidebar(false);
 </script>
+<script>
+document.addEventListener("click",function(event){
+    const button=event.target.closest("[data-reveal-secret]");
+    if(!button)return;
+    const template=document.getElementById(button.dataset.revealSecret);
+    if(!template||template.tagName!=="TEMPLATE")return;
+    template.replaceWith(template.content.cloneNode(true));
+    button.remove();
+});
+</script>
 </body>
 </html>

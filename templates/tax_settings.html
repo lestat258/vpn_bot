@@ -32,9 +32,9 @@
 
             <div class="mb-3">
                 <label class="form-label fw-semibold">Пароль от «Мой налог»</label>
-                <input type="password" name="tax_password" class="form-control form-control-lg" 
+                <button type="button" class="btn btn-secondary" data-reveal-secret="secret-tax_password">Изменить</button><template id="secret-tax_password"><input type="password" name="tax_password" class="form-control form-control-lg" 
                        autocomplete="new-password"
-                       placeholder="{{ 'Пароль сохранён' if has_password else 'Пароль от личного кабинета' }}">
+                       placeholder="{{ 'Пароль сохранён' if has_password else 'Пароль от личного кабинета' }}"></template>
                 <div class="text-muted small">{% if has_password %}Оставьте пустым, чтобы сохранить текущий пароль. {% endif %}Пароль от личного кабинета lknpd.nalog.ru</div>
             </div>
 
