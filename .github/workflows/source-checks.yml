@@ -71,5 +71,5 @@ jobs:
 
       - name: Validate install navigation and editable customer messages
         run: |
-          python -m pip install 'Jinja2==3.1.6'
+          python -m pip install -r requirements.txt
           python -m unittest -q test_install_navigation test_connect_import test_customer_texts
