@@ -62,6 +62,7 @@ extend_temp = {}
 
 @router.message(CommandStart())
 async def cmd_start(message: types.Message):
+    from customer_texts import render as customer_text
     user = message.from_user
 
     ref_id = None
