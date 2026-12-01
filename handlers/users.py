@@ -260,8 +260,7 @@ async def render_install_choices(callback, device, *, force_select=False):
 
     if not subs:
         await render_screen(callback.message, 
-            "❌ У вас нет активной подписки.\n\n"
-            "Пожалуйста, выберите тариф в разделе «📋 Купить ключ» и оплатите подписку.",
+            customer_text(DB_PATH,"text_install_no_key"),
             reply_markup=get_tariffs_keyboard(),
             parse_mode="HTML"
         )

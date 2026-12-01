@@ -18,8 +18,9 @@ class Fragment(str):
     """Only HTML assembled by trusted application code, never stored user text."""
 
 class TelegramHTML(HTMLParser):
-    def __init__(self):
+    def __init__(self, *, source=False):
         super().__init__(convert_charrefs=False)
+        self.source=source
         self.stack=[]
         self.length=0
     def handle_starttag(self,tag,attrs):
@@ -46,6 +47,8 @@ class TelegramHTML(HTMLParser):
     def handle_startendtag(self,tag,attrs):
         raise ValueError("Самозакрывающиеся теги не поддерживаются")
     def handle_data(self,value):
+        if self.source and self.stack and any(name in FRAGMENTS for name in TOKEN.findall(value)):
+            raise ValueError("Системный блок нельзя заключать в HTML-тег")
         if "<" in value or ">" in value or "&" in value:
             raise ValueError("Используйте &lt;, &gt; и &amp; для специальных символов")
         self.length+=len(value.encode("utf-16-le"))//2
@@ -67,8 +70,8 @@ class TelegramHTML(HTMLParser):
     def unknown_decl(self,data):
         raise ValueError("Декларации не поддерживаются")
 
-def html_length(value):
-    parser=TelegramHTML()
+def html_length(value, *, source=False):
+    parser=TelegramHTML(source=source)
     parser.feed(value)
     parser.close()
     if parser.stack:
@@ -86,18 +89,15 @@ def validate(key,value):
         raise ValueError("Сохраните все обязательные переменные без изменения их имён и количества")
     if any(c in TOKEN.sub("",value) for c in "{}"):
         raise ValueError("Неизвестная переменная")
-    html_length(value)
-    # Fragments are HTML assembled by code and must not be wrapped in another tag.
-    for name in found:
-        if name in FRAGMENTS and re.search(r"<[^>]*>\s*\{"+name+r"\}\s*</",value):
-            raise ValueError("Системный блок нельзя заключать в HTML-тег")
+    if html_length(value,source=True)==0:
+        raise ValueError("Пустое сообщение")
     return value
 
 def variables_count(key,name):
     return TOKEN.findall(DEFAULT_TEXTS[key]).count(name)
 
 FRAGMENTS={"key_name_line","connection_block","added_days_line","target_line","checkout_details",
-           "receipt_link","promotion_line","progress","disabled_notice","subscriptions","promo_details"}
+           "receipt_link","promotion_line","progress","disabled_notice","subscriptions","promo_details","history","application_details","key_availability"}
 
 def _stored(path,key,db=None):
     try:

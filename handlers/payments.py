@@ -512,8 +512,9 @@ async def handle_renew(callback: types.CallbackQuery):
 @router.callback_query(F.data == "back_to_tariffs")
 async def back_to_tariffs(callback: types.CallbackQuery):
     """Возврат к списку тарифов"""
-    await render_screen(callback.message, 
-        "Выберите подходящий тариф:",
+    from customer_texts import render
+    await render_screen(callback.message,
+        render(DB_PATH,"text_choose_tariff"),
         reply_markup=get_tariffs_keyboard(),
         parse_mode="HTML"
     )

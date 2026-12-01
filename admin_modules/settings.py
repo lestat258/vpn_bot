@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import os
 import secrets
+import sqlite3
 import subprocess
 
 from runtime_config import DATA_DIR, TEMPLATE_DIR, DB_PATH
@@ -220,21 +221,20 @@ async def save_bot_texts(request: Request):
     if not hmac.compare_digest(activation_token(request).encode(), str(form.get("csrf","")).encode()):
         return HTMLResponse("Обновите страницу.", status_code=403)
     from customer_texts import validate, editor_groups
-    from bot_text_defaults import CUSTOM_TEXTS, TEXT_LABELS
+    from bot_text_defaults import TEXT_LABELS
     updates={}
     stored=get_all_settings()
     for key, default in DEFAULT_TEXTS.items():
         if key in form:
             value=str(form[key])
             if value.strip() and value!=(stored.get(key) or default):
-                if key in CUSTOM_TEXTS:
-                    try:
-                        validate(key,value)
-                    except (ValueError,TypeError) as exc:
-                        return templates.TemplateResponse("bot_texts.html",{
-                            "request":request,"settings":{k:str(form[k]) if k in form else stored.get(k) or v for k,v in DEFAULT_TEXTS.items()},
-                            "defaults":DEFAULT_TEXTS,"groups":editor_groups(),"csrf":activation_token(request),
-                            "validation_error":TEXT_LABELS[key][1]+": "+str(exc)},status_code=400)
+                try:
+                    validate(key,value)
+                except (ValueError,TypeError) as exc:
+                    return templates.TemplateResponse("bot_texts.html",{
+                        "request":request,"settings":{k:str(form[k]) if k in form else stored.get(k) or v for k,v in DEFAULT_TEXTS.items()},
+                        "defaults":DEFAULT_TEXTS,"groups":editor_groups(),"csrf":activation_token(request),
+                        "validation_error":TEXT_LABELS[key][1]+": "+str(exc)},status_code=400)
                 updates[key]=value
     # Validate all modified fields before committing any of them.
     if updates:

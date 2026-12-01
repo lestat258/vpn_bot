@@ -151,6 +151,7 @@ async def balance_help(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "my_keys")
 async def show_my_keys(callback: types.CallbackQuery):
+    from customer_texts import render
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -161,14 +162,13 @@ async def show_my_keys(callback: types.CallbackQuery):
     if count == 0:
         kb = get_back_keyboard("back_to_tariffs")
         await render_screen(callback.message, 
-            "🔑 <b>У вас нет доступных ключей</b>\n\n"
-            "Вы можете приобрести ключ в разделе «📋 Купить ключ».",
+            render(DB_PATH,"text_no_keys"),
             reply_markup=kb,
             parse_mode="HTML"
         )
     else:
         await render_screen(callback.message, 
-            "🔑 <b>Ваши ключи</b>\n\nВыберите подписку чтобы увидеть ключ и инструкцию:",
+            render(DB_PATH,"text_my_keys"),
             reply_markup=get_keys_keyboard(callback.from_user.id),
             parse_mode="HTML"
         )
@@ -276,7 +276,8 @@ def expiry_renewal_choices(path, owner):
 @router.callback_query(F.data == "expiry_renew_select")
 async def expiry_renew_select(callback: types.CallbackQuery):
     buttons = await asyncio.to_thread(expiry_renewal_choices, DB_PATH, callback.from_user.id)
-    text = ("🔄 <b>Продление подписки</b>\n\nВыберите ключ для продления:"
+    from customer_texts import render
+    text = (render(DB_PATH,"text_renew_select")
             if buttons else "Нет доступных ключей для продления. Обратитесь в поддержку.")
     buttons.append([types.InlineKeyboardButton(text="🔙 Назад в профиль", callback_data="back_to_profile")])
     await render_screen(callback.message, text, reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
@@ -299,11 +300,9 @@ async def renew_from_key(callback: types.CallbackQuery):
     _, end_date, name = rows[0]
     current, date_label, _ = expiry_presentation(end_date)
     status = "до" if current else "истёк"
-    await render_screen(callback.message, 
-        f"📋 <b>Выберите тариф для продления</b>\n\n"
-        f"🔑 Ключ №{sub_id}: {escape(name)} ({status} {date_label})\n\n"
-        "Действующий ключ продлевается от даты окончания, просроченный — "
-        "от текущего времени с округлением в пользу пользователя.",
+    from customer_texts import render
+    await render_screen(callback.message,
+        render(DB_PATH,"text_renew_tariff",key_id=sub_id,key_name=name,status=status,end_date=date_label),
         reply_markup=get_tariffs_keyboard(subscription_id=sub_id),
         parse_mode="HTML"
     )
@@ -491,7 +490,7 @@ def autorenew_content(owner):
             WHERE s.telegram_id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
             AND v.is_active=1 AND u.is_blocked=0 AND t.is_active=1 AND t.price_rub>0
             ORDER BY s.id""",(owner,)).fetchall()
-    lines=["🔄 <b>Автопродление</b>","","Выберите подписку, чтобы включить или отключить автопродление."]
+    lines=[]
     buttons=[]
     for sid,name,end,optin,price in rows:
         _,date,_=expiry_presentation(end)
@@ -502,7 +501,8 @@ def autorenew_content(owner):
     if not rows:
         lines.append("\nНет подписок с доступным автопродлением.")
     buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data="balance_auto_renew")])
-    return "\n".join(lines),types.InlineKeyboardMarkup(inline_keyboard=buttons)
+    from customer_texts import render, Fragment
+    return render(DB_PATH,"text_autorenew_menu",subscriptions=Fragment("\n".join(lines))),types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 @router.callback_query(F.data == "autorenew_menu")
@@ -702,12 +702,8 @@ async def apply_promo_confirm(callback: types.CallbackQuery):
     discount_text = f"{promo['discount_percent']}%" if promo['discount_percent'] > 0 else f"{promo['discount_amount']}₽"
     days_left = (datetime.fromisoformat(promo['expires_at']) - datetime.now()).days
 
-    text = f"🎫 <b>Промокод</b>\n\n"
-    text += f"📌 <b>{promo['code']}</b>\n"
-    text += f"💰 Скидка: {discount_text}\n"
-    text += f"⏳ Действует: {days_left} дн.\n\n"
-    text += "При покупке сравнивается первая действующая награда и ручной промокод. Применяется большая скидка.\n"
-    text += "⚠️ Промокоды не суммируются!"
+    from customer_texts import render
+    text=render(DB_PATH,"text_promo_detail",promo_code=promo["code"],discount=discount_text,remaining_days=days_left)
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="К тарифам", callback_data="back_to_tariffs")],
