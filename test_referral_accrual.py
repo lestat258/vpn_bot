@@ -164,6 +164,7 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertEqual(snapshot(self.path,3)["paid"],2)
 
 
+    def test_no_referrer_no_award(self):
         self.sql("UPDATE users SET referrer_id=0 WHERE telegram_id=4")
         self.finish()
         self.assertEqual(self.awards(),[])
