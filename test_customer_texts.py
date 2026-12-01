@@ -94,7 +94,7 @@ class Templates(unittest.TestCase):
         settings=dict(DEFAULT_TEXTS)
         settings["text_paid_key"]="<script>alert(1)</script>"
         page=env.get_template("bot_texts.html").render(settings=settings,defaults=DEFAULT_TEXTS,
-            groups=editor_groups(),csrf="demo",request=SimpleNamespace(query_params={}))
+            groups=editor_groups(),csrf="demo",request=SimpleNamespace(query_params={},url=SimpleNamespace(path='/bot-texts')))
         for key in DEFAULT_TEXTS:
             self.assertIn('name="'+key+'"',page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",page)

@@ -205,6 +205,13 @@ class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TrialCardTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+
     async def test_trial_qr_guide_and_known_rejection(self):
         import logging
         from datetime import datetime
@@ -212,7 +219,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         from aiogram.exceptions import TelegramBadRequest
         from aiogram.types import BufferedInputFile
         env=load_functions("handlers/payments.py",{"send_trial_card"},
-            dict(logging=logging,escape=escape,types=SimpleNamespace(
+            dict(DB_PATH=self.path,logging=logging,escape=escape,types=SimpleNamespace(
                 BufferedInputFile=BufferedInputFile,InlineKeyboardButton=lambda **kw:kw,
                 InlineKeyboardMarkup=lambda **kw:kw)))
         link="https://example.invalid/sub?a=1&b=2"
@@ -242,7 +249,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         from aiogram.exceptions import TelegramNetworkError
         env=load_functions("handlers/payments.py",{"send_trial_card"},
-            dict(logging=logging,escape=escape,types=SimpleNamespace(
+            dict(DB_PATH=self.path,logging=logging,escape=escape,types=SimpleNamespace(
                 BufferedInputFile=lambda *a,**kw:object(),InlineKeyboardButton=lambda **kw:kw,
                 InlineKeyboardMarkup=lambda **kw:kw)))
         msg=SimpleNamespace(answer_photo=AsyncMock(side_effect=TelegramNetworkError(method=None,message="timeout")),
