@@ -6,7 +6,7 @@
   <div style="display:grid;gap:10px;margin-bottom:16px"><p><strong>Последняя копия:</strong> {{ last_backup_time }}</p>
   <p><strong>Размер:</strong> {{ backup_size }}</p>
   <p><strong>Доставка в Telegram:</strong> {{ delivery }}</p>
-  <p><strong>Копий на сервере:</strong> {{ count }} из 14</p><progress value="{{ count }}" max="14" style="width:100%;accent-color:#2878ef"></progress>
+  <p><strong>Копий на сервере:</strong> {{ count|ru_number }} из 14</p><progress value="{{ count }}" max="14" style="width:100%;accent-color:#2878ef"></progress>
   <p>Плановое расписание: ежедневно в 04:00 МСК. Лимит: 14 копий.</p>
   <small>Для восстановления требуется отдельный ключ шифрования.</small></div>
   <button type="button" id="backupBtn" class="btn btn-primary" style="width:100%;white-space:normal;justify-content:center">Создать копию и отправить в Telegram</button>

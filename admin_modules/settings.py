@@ -18,6 +18,8 @@ from database import get_all_settings, get_db, set_setting
 
 settings_router = APIRouter(tags=["settings"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 _activation_key = secrets.token_bytes(32)
 _secret_fields = {"bot_token", "yookassa_secret_key"}

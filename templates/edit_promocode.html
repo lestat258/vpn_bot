@@ -102,7 +102,7 @@
         <div class="card">
             <div class="card-header">📊 Статистика</div>
             <div class="card-body">
-                <p><strong>Использовано:</strong> {{ promo[6] }} / {{ promo[5] }}</p>
+                <p><strong>Использовано:</strong> {{ promo[6]|ru_number }} / {{ promo[5]|ru_number }}</p>
                 <p><strong>Тип:</strong> 
                     {% if promo[7] == 'manual' %}✋ Ручной
                     {% elif promo[7] == 'referrals' %}👥 Рефералы

@@ -11,6 +11,8 @@ from .auth import check_auth, log_admin_action
 
 broadcast_router = APIRouter(tags=["broadcast"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 
 async def process_broadcast(broadcast_id):
     """Обработка рассылки в фоне"""
