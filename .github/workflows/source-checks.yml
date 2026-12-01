@@ -72,4 +72,4 @@ jobs:
       - name: Validate admin improvements and adjacent regressions
         run: |
           python -m pip install -r requirements.txt
-          python -m unittest -q test_web_admin_sessions test_admin_key_removal test_marketing_campaigns test_admin_v17 test_release_notes test_release_control_client test_release_watch_history test_payment_fulfillment test_renewal_checkout test_referral_accrual test_auto_renewal test_promo_reservations test_refund_access
+          python -m unittest -q test_web_admin_sessions test_admin_key_removal test_marketing_campaigns test_admin_v17 test_release_notes test_release_control_client test_release_watch_history test_payment_fulfillment test_renewal_checkout test_referral_accrual test_auto_renewal test_promo_reservations test_refund_fulfillment test_admin_form_navigation test_admin_number_key_display
