@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1><i class="fas fa-gift"></i> Маркетинговые акции</h1></div>
+<div class="alert alert-info" role="status">Подготовка черновиков. Начисление подарочных дней, активация ссылок и статистика покупок пока не подключены. Черновики не видны клиентам.</div>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if request.query_params.get("saved")=="1" %}<div class="alert alert-info">Черновик сохранён.</div>{% endif %}
+{% if request.query_params.get("source")=="1" %}<div class="alert alert-info">Источник сохранён. Код ещё не активен.</div>{% endif %}
+<div class="card"><div class="card-header">Новая акция</div><div class="card-body">
+<form method="post" action="/campaigns/create">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="form-group"><label for="title">Название</label><input id="title" name="title" class="form-control" maxlength="80" required value="{{ form.get('title','') }}" placeholder="Месяц в подарок"></div>
+<div class="form-group"><label for="description">Описание</label><textarea id="description" name="description" class="form-control" maxlength="1000" rows="3">{{ form.get('description','') }}</textarea></div>
+<div class="form-group"><label for="start">Начало (МСК)</label><input id="start" type="date" name="start" class="form-control" required value="{{ form.get('start','') }}"></div>
+<div class="form-group"><label for="end">Последний день включительно (МСК)</label><input id="end" type="date" name="end" class="form-control" required value="{{ form.get('end','') }}"></div>
+<div class="form-group"><label for="tariff">Оплачиваемый тариф</label><select id="tariff" name="tariff_id" class="form-control" required><option value="">Выберите тариф</option>
+{% for t in tariffs %}<option value="{{ t.id }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
+<div class="form-group"><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" required value="{{ form.get('bonus_days','30') }}"></div>
+<div class="form-group"><label for="audience">Аудитория</label><select id="audience" name="audience" class="form-control">
+{% for value,label in audiences.items() %}<option value="{{ value }}"{% if form.get('audience','all')==value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<div class="form-group"><label for="max-uses">Общий лимит участников (необязательно)</label><input id="max-uses" type="number" min="1" max="100000" name="max_uses" class="form-control" placeholder="Без лимита" value="{{ form.get('max_uses','') }}"></div>
+<p class="text-muted">Одно участие на пользователя. Обычный тариф остаётся неизменным.</p>
+<button type="submit" class="btn btn-primary" {% if not tariffs %}disabled{% endif %}>Сохранить черновик</button>
+</form>
+</div></div>
+{% for c in campaigns %}
+<div class="card"><div class="card-header">{{ c.title }} · #{{ c.id }}</div><div class="card-body">
+<p><span class="badge badge-warning">{{ {'draft':'Черновик','active':'Активна','paused':'Приостановлена','ended':'Завершена'}.get(c.state,'Неизвестно') }}</span></p>
+<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>
+<p>{{ c.start_display }} – {{ c.end_display }} (МСК)</p>
+<p><strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong> · тариф #{{ c.tariff_id }}</p>
+<p>{{ audiences[c.audience] }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
+<p>Статистика: не подключена.</p>
+<h3>Источники</h3>
+{% for s in c.sources %}<p style="overflow-wrap:anywhere">{{ s.label }} ({{ sources[s.kind] }}) — <code>{{ s.code }}</code> · не активирован</p>{% else %}<p>Источников пока нет.</p>{% endfor %}
+{% if c.state=="draft" %}
+<form method="post" action="/campaigns/{{ c.id }}/sources">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="form-group"><label for="kind-{{ c.id }}">Тип источника</label><select id="kind-{{ c.id }}" name="kind" class="form-control">{% for k,v in sources.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+<div class="form-group"><label for="label-{{ c.id }}">Название источника</label><input id="label-{{ c.id }}" name="label" maxlength="60" required class="form-control" placeholder="Декабрь — истории"></div>
+<button type="submit" class="btn btn-secondary">Создать код источника</button>
+</form>{% endif %}
+</div></div>
+{% else %}<div class="card"><div class="card-body">Черновиков пока нет.</div></div>{% endfor %}
+{% endblock %}

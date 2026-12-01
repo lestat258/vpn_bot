@@ -1029,6 +1029,7 @@
                 <i class="fas fa-receipt"></i> Налоги
             </a>
             <div class="nav-section">Продвижение</div>
+            <a class="nav-link {% if request.url.path == '/campaigns' %}active{% endif %}" href="/campaigns"><i class="fas fa-gift"></i><span>Маркетинговые акции</span></a>
             <a class="nav-link {% if request.url.path == '/promocodes' %}active{% endif %}" href="/promocodes">
                 <i class="fas fa-ticket"></i> Промокоды
             </a>
