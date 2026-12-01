@@ -89,8 +89,11 @@ def validate(key,value):
         raise ValueError("Сохраните все обязательные переменные без изменения их имён и количества")
     if any(c in TOKEN.sub("",value) for c in "{}"):
         raise ValueError("Неизвестная переменная")
-    if html_length(value,source=True)==0:
+    size=html_length(value,source=True)
+    if size==0:
         raise ValueError("Пустое сообщение")
+    if key in {"text_paid_key","text_paid_renew","text_paid_connection","text_paid_key_name","text_paid_added_days"} and size>1200:
+        raise ValueError("Шаблон выдачи ключа слишком длинный (максимум 1200 символов до подстановки данных)")
     return value
 
 def variables_count(key,name):
@@ -110,7 +113,7 @@ def _stored(path,key,db=None):
     except (sqlite3.Error,OSError,TypeError):
         return None
 
-def render(path,key,*,db=None,**values):
+def render(path,key,*,db=None,use_default=False,**values):
     default=DEFAULT_TEXTS[key]
     if set(values)!=set(variables(key)):
         raise ValueError("Template arguments do not match registry: "+key)
@@ -125,10 +128,11 @@ def render(path,key,*,db=None,**values):
                 return str(val)
             return html.escape(str(val),quote=True)
         text=TOKEN.sub(sub,source)
-        if html_length(text)>4096:
+        limit=4000 if key=="text_trial_key" or key.startswith("text_expiry_") else 4096
+        if html_length(text)>limit:
             raise ValueError("Сообщение длиннее лимита Telegram")
         return text
-    value=_stored(path,key,db)
+    value=None if use_default else _stored(path,key,db)
     if value and value!=default:
         try:
             return apply(value)

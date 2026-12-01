@@ -152,6 +152,7 @@ async def process_tariff(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("renew_select_"))
 async def handle_renew_select(callback: types.CallbackQuery):
     """Показывает список активных подписок для выбора, какую продлить"""
+    from customer_texts import render
     tariff_id = int(callback.data.split("_")[2])
 
     tariff = renewal_tariff(DB_PATH, tariff_id)
@@ -167,8 +168,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
 
     if not active_subs:
         await render_screen(callback.message, 
-            "❌ У вас нет доступных подписок для продления.\n\n"
-            "Вы можете купить новый ключ.",
+            render(DB_PATH,"text_renew_none"),
             reply_markup=get_tariffs_keyboard(),
             parse_mode="HTML"
         )
@@ -193,8 +193,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
-        f"📋 <b>Выберите подписку для продления</b>\n\n"
-        f"Выберите, какую подписку вы хотите продлить:",
+        render(DB_PATH,"text_renew_select"),
         reply_markup=kb,
         parse_mode="HTML"
     )

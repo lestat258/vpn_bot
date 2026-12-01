@@ -235,6 +235,7 @@ async def install_select_back(callback: types.CallbackQuery):
 
 
 async def render_install_choices(callback, device, *, force_select=False):
+    from customer_texts import render as customer_text
     device_names = {
         'android': 'Android',
         'ios': 'iOS',
@@ -289,8 +290,7 @@ async def render_install_choices(callback, device, *, force_select=False):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
-        f"📱 <b>Вы выбрали {device_name}</b>\n\n"
-        "Выберите, для какой подписки показать инструкцию:",
+        customer_text(DB_PATH,"text_install_choose_key",device=device_name),
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -344,6 +344,7 @@ async def device_key_selected(callback: types.CallbackQuery):
 async def show_instruction_for_key(callback, device, device_name, sub_id, email, tariff_name, xui_client_uid,
                                    *, back_to="back_to_devices"):
     """Показывает инструкцию для выбранного ключа с возвратом в исходный экран."""
+    from customer_texts import render as customer_text
 
     instructions = {
         'android': get_setting('text_android_instruction') or DEFAULT_TEXTS['text_android_instruction'],
@@ -356,9 +357,8 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
     link = await vpn_service.get_subscription_link(sub_id)
     if not isinstance(link, str) or not link.startswith("https://"):
         await render_screen(callback.message, 
-            "Не удалось получить ссылку подписки. Откройте «Мои ключи» "
-            "или обратитесь в поддержку — новый ключ создавать не нужно.",
-            reply_markup=get_back_keyboard(back_to),
+            customer_text(DB_PATH,"text_install_missing_link"),
+            reply_markup=get_back_keyboard(back_to),parse_mode="HTML",
         )
         await callback.answer()
         return

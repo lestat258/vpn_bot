@@ -229,14 +229,22 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         except sqlite3.Error:
             LOG.warning('Could not load the key name for the Telegram card')
             key_name = None
-        values = {
-            'key_name_line': Fragment(f'\n🔑 Имя ключа: <code>{escape(key_name)}</code>' if key_name else ''),
-            'connection_block': Fragment('\n\n'+render(db_path,'text_paid_connection',subscription_url=link) if link else ''),
-            'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
-        }
-        if renewed:
-            values['added_days_line'] = Fragment(f'\n📊 +{duration} дней добавлено к вашей подписке' if explicit_id not in (None, '') else '')
-        text = render(db_path,'text_paid_renew' if renewed else 'text_paid_key',**values)
+        def card(*,use_default=False):
+            def part(key,**values):
+                return render(db_path,key,use_default=use_default,**values)
+            values = {
+                'key_name_line': Fragment('\n'+part('text_paid_key_name',key_name=key_name) if key_name else ''),
+                'connection_block': Fragment('\n\n'+part('text_paid_connection',subscription_url=link) if link else ''),
+                'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
+            }
+            if renewed:
+                values['added_days_line'] = Fragment('\n'+part('text_paid_added_days',duration_days=duration) if explicit_id not in (None, '') else '')
+            return part('text_paid_renew' if renewed else 'text_paid_key',**values)
+        try:
+            text = card()
+        except (ValueError,TypeError):
+            LOG.warning('Custom key card cannot be rendered; use all standard parts')
+            text = card(use_default=True)
         if notifier is None:
             await _telegram_notify(telegram_id, text, link)
         else:
