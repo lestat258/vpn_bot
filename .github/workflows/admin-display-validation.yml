@@ -40,13 +40,24 @@ jobs:
           const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
           const source=fs.readFileSync('static/connect_import.js','utf8');
           const key='https://example.invalid:2096/sub/a%2Fb?x=1&y=%2B';
-          for (const raw of [key,'javascript:alert(1)','https://user:pass@example.invalid/sub','https://example.invalid/sub#x']) {
-            const nodes=Object.fromEntries(['incy','hiddify','manual','status','copy','error','choices'].map(id=>[id,{hidden:true,addEventListener(){}}]));
+          for (const device of ['ios','android']) for (const raw of [key,'javascript:alert(1)','https://user:pass@example.invalid/sub','https://example.invalid/sub#x']) {
+            const nodes=Object.fromEntries(['incy','hiddify','happ','v2raytun','streisand','shadowrocket','v2rayng','other-label','manual','status','copy','error','choices'].map(id=>[id,{hidden:true,addEventListener(){}}]));
             let scrubbed=false;
-            vm.runInNewContext(source,{URL,URLSearchParams,location:{hash:'#url='+encodeURIComponent(raw)+'&device=ios',pathname:'/connect/'},history:{replaceState(){scrubbed=true}},document:{getElementById:id=>nodes[id]}});
+            vm.runInNewContext(source,{URL,URLSearchParams,TextEncoder,btoa,location:{hash:'#url='+encodeURIComponent(raw)+'&device='+device,pathname:'/connect/'},history:{replaceState(){scrubbed=true}},document:{getElementById:id=>nodes[id]}});
             if(raw===key) {
               assert.equal(nodes.incy.href,'incy://import/'+key);
               assert.equal(nodes.hiddify.href,'hiddify://import/'+key);
+              assert.equal(nodes.happ.href,'happ://add/'+key);
+              assert.equal(nodes.v2raytun.href,'v2raytun://import/'+key);
+              if(device==='ios'){
+                assert.equal(nodes.streisand.href,'streisand://import/'+key);
+                assert.equal(nodes.shadowrocket.href,'shadowrocket://add/sub://'+Buffer.from(key).toString('base64'));
+                assert.equal(nodes.v2rayng.href,undefined);
+              } else {
+                assert.equal(nodes.v2rayng.href,'v2rayng://install-sub?url='+encodeURIComponent(key)+'#VPN4US');
+                assert.equal(nodes.streisand.href,undefined);
+                assert.equal(nodes.shadowrocket.href,undefined);
+              }
               assert.equal(nodes.choices.hidden,false);
               assert.equal(scrubbed,true);
             } else {

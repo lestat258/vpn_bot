@@ -27,3 +27,11 @@ class ImportTests(unittest.TestCase):
         self.assertIn('"hiddify://import/" + raw',script)
         self.assertNotIn("fetch(",script)
         self.assertNotIn("localStorage.",script)
+    def test_mobile_clients_are_present(self):
+        page=Path("templates/connect_import.html").read_text()
+        script=Path("static/connect_import.js").read_text()
+        for name in ("incy","hiddify","happ","v2raytun","streisand","shadowrocket","v2rayng"):
+            self.assertIn('id="'+name+'"',page)
+            self.assertIn('getElementById("'+name+'")',script)
+        self.assertIn("Установка в 1 клик",page)
+        self.assertIn("Другие клиенты",page)

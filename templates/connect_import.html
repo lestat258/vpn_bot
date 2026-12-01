@@ -21,13 +21,20 @@ input{width:100%;font:inherit;padding:12px;border:1px solid #8887;border-radius:
 </head>
 <body><main>
 <div class="brand">VPN4US</div>
-<h1>Добавить подписку</h1>
+<h1>Установка в 1 клик</h1>
 <p id="error" role="status">Откройте персональную ссылку из инструкции в Telegram-боте.</p>
 <noscript><p>Для импорта требуется JavaScript. Скопируйте подписку в Telegram и добавьте её вручную.</p></noscript>
 <section id="choices" hidden>
-<p>Выберите установленное приложение. Подтвердите импорт в VPN-клиенте.</p>
+<p>Выберите приложение, установленное на вашем устройстве. После открытия подтвердите импорт подписки.</p>
 <a class="action primary" id="incy" rel="noreferrer">Добавить в Incy</a>
 <a class="action" id="hiddify" rel="noreferrer">Добавить в Hiddify</a>
+<a class="action" id="happ" rel="noreferrer">Добавить в Happ</a>
+<a class="action" id="v2raytun" rel="noreferrer">Добавить в v2RayTun</a>
+<a class="action" id="streisand" rel="noreferrer" hidden>Добавить в Streisand</a>
+<a class="action" id="shadowrocket" rel="noreferrer" hidden>Добавить в Shadowrocket</a>
+<a class="action" id="v2rayng" rel="noreferrer" hidden>Добавить в v2rayNG</a>
+<p class="note">Для разных версий приложений импорт может работать по-разному. Если автоматический импорт недоступен, воспользуйтесь копированием.</p>
+<details id="other-clients"><summary>Другие клиенты</summary><p class="note" id="other-label">Скопируйте подписку и добавьте её через импорт по URL в вашем клиенте. Не все приложения поддерживают формат подписки VPN4US.</p></details>
 <p class="note">Если приложение не открылось, откройте страницу во внешнем браузере или добавьте подписку вручную.</p>
 <button type="button" id="copy">Скопировать ссылку</button>
 <input id="manual" type="text" readonly hidden aria-label="Ссылка подписки" autocomplete="off" spellcheck="false">
