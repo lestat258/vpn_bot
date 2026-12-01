@@ -1,0 +1,17 @@
+name: V22 read-only inventory tests
+on:
+  push:
+    branches: [automation/v22-key-lifecycle-audit]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_key_inventory
