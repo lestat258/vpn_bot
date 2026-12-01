@@ -68,3 +68,8 @@ jobs:
           else
             echo "Payment smoke tests not present in this branch yet"
           fi
+
+      - name: Validate V17 admin changes offline
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -q test_admin_v17 test_admin_number_key_display test_dashboard_metrics test_admin_user_list test_payment_admin_view test_customer_texts test_referral_admin_view test_install_navigation
