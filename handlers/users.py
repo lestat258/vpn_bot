@@ -391,8 +391,8 @@ async def show_instruction_for_key(callback, device, device_name, sub_id, email,
         if get_setting("connect_import_enabled") == "true":
             url=launch_url(link,device)
             if url:
-                text += "\n\n⚡ Нажмите «Добавить в приложение» и выберите установленный VPN-клиент."
-                buttons.append([types.InlineKeyboardButton(text="⚡ Добавить в приложение",url=url)])
+                text += "\n\n⚡ Нажмите «Установка в 1 клик» и выберите установленный VPN-клиент."
+                buttons.append([types.InlineKeyboardButton(text="⚡ Установка в 1 клик",url=url)])
         buttons.extend([
             [types.InlineKeyboardButton(text=button_text, url=app_store_link)],
             [types.InlineKeyboardButton(text="🔙 Назад", callback_data=back_to)]

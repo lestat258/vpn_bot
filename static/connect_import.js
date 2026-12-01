@@ -16,6 +16,24 @@
       !["ios", "android"].includes(device) || !valid(raw)) return;
   document.getElementById("incy").href = "incy://import/" + raw;
   document.getElementById("hiddify").href = "hiddify://import/" + raw;
+  document.getElementById("happ").href = "happ://add/" + raw;
+  document.getElementById("v2raytun").href = "v2raytun://import/" + raw;
+  if (device === "ios") {
+    const streisand = document.getElementById("streisand");
+    streisand.href = "streisand://import/" + raw;
+    streisand.hidden = false;
+    const shadowrocket = document.getElementById("shadowrocket");
+    // Shadowrocket wraps the base64-encoded HTTPS subscription in sub://.
+    const bytes = new TextEncoder().encode(raw);
+    shadowrocket.href = "shadowrocket://add/sub://" + btoa(Array.from(bytes, b => String.fromCharCode(b)).join(""));
+    shadowrocket.hidden = false;
+    document.getElementById("other-label").textContent = "V2Box, OneXray и другие клиенты: скопируйте подписку и импортируйте её по URL, если приложение поддерживает формат VPN4US.";
+  } else {
+    const ng = document.getElementById("v2rayng");
+    ng.href = "v2rayng://install-sub?url=" + encodeURIComponent(raw) + "#VPN4US";
+    ng.hidden = false;
+    document.getElementById("other-label").textContent = "Другие Android-клиенты: скопируйте подписку и импортируйте её по URL, если приложение поддерживает формат VPN4US.";
+  }
   const manual = document.getElementById("manual");
   const status = document.getElementById("status");
   document.getElementById("copy").addEventListener("click", async () => {

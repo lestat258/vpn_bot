@@ -103,6 +103,7 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
             await self.env["device_key_selected"](self.callback)
             buttons=self.buttons()
             urls=[b["url"] for b in buttons if "url" in b]
+            self.assertEqual(buttons[0]["text"],"⚡ Установка в 1 клик")
             launch=urlsplit(urls[0])
             self.assertEqual(launch.netloc,"vpn4us.ru")
             self.assertEqual(launch.query,"")
