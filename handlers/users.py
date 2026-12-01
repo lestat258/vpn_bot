@@ -152,7 +152,8 @@ async def install_vpn(message: types.Message):
     await render_command(message,text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_device_keyboard(), parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("buy"))
-@router.message(F.text.in_({"💳 Купить ключ", "📋 Купить ключ"}))
+@router.message(F.text == "💳 Купить ключ")
+@router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
     await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
@@ -207,7 +208,8 @@ async def referral_primary_set(callback: types.CallbackQuery):
 
 
 @router.message(Command("admin"))
-@router.message(F.text.in_({"⚙️ Админ-панель", "🔧 Админ-панель"}))
+@router.message(F.text == "⚙️ Админ-панель")
+@router.message(F.text == "🔧 Админ-панель")
 async def admin_panel_button(message: types.Message):
     if message.from_user.id != ADMIN_ID:
         await message.answer("⛔ Доступ запрещён", disable_web_page_preview=True)
