@@ -68,3 +68,6 @@ jobs:
           else
             echo "Payment smoke tests not present in this branch yet"
           fi
+
+      - name: Validate fixture seed on application schema
+        run: python -m unittest -v test_qa_fixture_seed
