@@ -41,6 +41,7 @@ from states import (
     SendMessageToUser,
     AdminAddKey,
     AdminExtendKey,
+    AdminEditKeyTerms,
     EditTariff,
     AdminDeposit,
     AdminWithdraw
@@ -270,7 +271,8 @@ async def admin_key_detail(callback: types.CallbackQuery):
         text+="\n"+("🗑️ Ключ удалён" if removed=="done" else "⚠️ Удаление требует сверки")
     extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date and not removed else []
     delete = [] if removed else [[types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")]]
-    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + delete + [
+    edit = [] if removed else [[types.InlineKeyboardButton(text="✏️ Изменить параметры", callback_data=f"admin_edit_key_terms_{sub_id}|{user_id}")]]
+    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + edit + delete + [
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
 
@@ -984,11 +986,80 @@ async def admin_extend_key_process(message: types.Message, state: FSMContext):
         f"Добавить: {days} дн.\n\nОплата не списывается.",days=days)
 
 
+@router.callback_query(F.data.startswith("admin_edit_key_terms_"))
+async def admin_edit_key_terms_start(callback: types.CallbackQuery, state: FSMContext):
+    from admin_key_edit import read
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа",show_alert=True)
+        return
+    try:
+        sid,owner=map(int,callback.data.removeprefix("admin_edit_key_terms_").split("|"))
+        if min(sid,owner)<=0:
+            raise ValueError("Invalid identity")
+        snapshot=await asyncio.to_thread(read,DB_PATH,sid,owner,XUIClient)
+    except Exception as exc:
+        logging.warning("Key edit unavailable: %s",type(exc).__name__)
+        await callback.answer("Редактирование недоступно. Проверьте принадлежность ключа и версию панели.",show_alert=True)
+        return
+    current="Бессрочно" if snapshot["end"]=="" else display_date(snapshot["end"],with_time=True)
+    await form_begin(callback,state,AdminEditKeyTerms.days,
+        f"✏️ Ключ №{sid}\nТекущий срок: {current}\n\nВведите срок в днях с текущего дня.\n"
+        "0 — бессрочно; /skip — сохранить прежнюю дату.",
+        fields={"subscription_id":sid,"snapshot":snapshot})
+
+
+@router.message(AdminEditKeyTerms.days)
+async def admin_edit_key_terms_days(message: types.Message,state: FSMContext):
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        days="/skip" if message.text=="/skip" else parse_term(message.text,None,"days")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Введите целое число от 0 до 36500 или /skip.")
+        return
+    await form_step(message,state,AdminEditKeyTerms.traffic,
+        f"Текущий лимит: {limit_label(data['snapshot']['traffic_gb'],' ГБ')}\n"
+        "Введите трафик в ГБ.\n0 — безлимит; /skip — сохранить.",days=days)
+
+
+@router.message(AdminEditKeyTerms.traffic)
+async def admin_edit_key_terms_traffic(message: types.Message,state: FSMContext):
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        traffic=parse_term(message.text,data["snapshot"]["traffic_gb"],"traffic")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Введите число от 0 до 1000000 или /skip.")
+        return
+    await form_step(message,state,AdminEditKeyTerms.ip_limit,
+        f"Текущий лимит IP: {limit_label(data['snapshot']['ip_limit'])}\n"
+        "Введите лимит IP.\n0 — без ограничений; /skip — сохранить.",traffic_gb=traffic)
+
+
+@router.message(AdminEditKeyTerms.ip_limit)
+async def admin_edit_key_terms_ip(message: types.Message,state: FSMContext):
+    from admin_key_edit import prepare
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        ip=parse_term(message.text,data["snapshot"]["ip_limit"],"ip")
+        plan=prepare(data["snapshot"],data["days"],data["traffic_gb"],ip)
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Проверьте значения. Лимит трафика должен превышать уже использованный. Можно вернуться назад.")
+        return
+    expiry="Бессрочно" if plan["end"]=="" else display_date(plan["end"],with_time=True)
+    await form_step(message,state,AdminEditKeyTerms.confirm,
+        f"Подтвердите параметры ключа №{data['subscription_id']}\n"
+        f"Срок: {expiry}\nТрафик: {limit_label(plan['traffic_gb'],' ГБ')}\n"
+        f"IP: {limit_label(plan['ip_limit'])}\n\nСсылка и идентификаторы сохраняются. Оплата не списывается.",
+        ip_limit=ip,plan=plan)
+
+
 @router.callback_query(F.data.startswith("admin_key_apply_"))
 async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMContext):
     current=await state.get_state()
     data=await state.get_data()
-    if (current not in (AdminAddKey.confirm.state,AdminExtendKey.confirm.state)
+    if (current not in (AdminAddKey.confirm.state,AdminExtendKey.confirm.state,AdminEditKeyTerms.confirm.state)
             or not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
             or data.get(FORM_SCREEN)!=getattr(callback.message,"message_id",None)
             or callback.data!=data.get(CONFIRM_TOKEN)):
@@ -998,6 +1069,19 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     # One confirmation, one service attempt. Clear before any external mutation.
     await state.clear()
     await callback.answer()
+    if current==AdminEditKeyTerms.confirm.state:
+        from admin_key_edit import apply
+        try:
+            outcome=await asyncio.to_thread(apply,DB_PATH,data["plan"],XUIClient)
+        except Exception as exc:
+            logging.warning("Key parameter edit rejected: %s",type(exc).__name__)
+            outcome="blocked"
+        result_text={"done":"✅ Параметры ключа сохранены.",
+                     "unchanged":"Параметры не изменились.",
+                     "review":"⚠️ Результат требует сверки. Повтор и продление заблокированы.",
+                     "blocked":"⚠️ Изменение не выполнено. Проверьте ключ и панель."}[outcome]
+        await render_screen(callback.message,result_text,reply_markup=back_keyboard(parent))
+        return
     days=data["days"]
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]

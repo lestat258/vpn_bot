@@ -26,6 +26,12 @@ class AdminAddKey(StatesGroup):
     ip_limit = State()
     confirm = State()
 
+class AdminEditKeyTerms(StatesGroup):
+    days = State()
+    traffic = State()
+    ip_limit = State()
+    confirm = State()
+
 class AdminExtendKey(StatesGroup):
     days = State()
     confirm = State()

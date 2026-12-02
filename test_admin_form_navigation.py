@@ -1,5 +1,6 @@
 """Admin form navigation: real middleware, isolated state and SQLite."""
 import math
+import asyncio
 from datetime import datetime
 from html import escape
 from urllib.parse import urlsplit
@@ -12,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
-from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser, AdminAddKey, AdminExtendKey
+from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser, AdminAddKey, AdminExtendKey, AdminEditKeyTerms
 import admin_form_navigation as form
 import screen_navigation as nav
 from test_renewal_checkout import load_functions
@@ -94,6 +95,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
             "edit_text_start","edit_text_save","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
             "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip",
+            "admin_edit_key_terms_start","admin_edit_key_terms_days","admin_edit_key_terms_traffic","admin_edit_key_terms_ip",
             "admin_renew_target","admin_extend_key_start","admin_extend_key_process","admin_apply_key_operation"},
             dict(types=SimpleNamespace(CallbackQuery=object,Message=object,
                  InlineKeyboardMarkup=form.types.InlineKeyboardMarkup,InlineKeyboardButton=form.types.InlineKeyboardButton),
@@ -104,7 +106,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                  ADMIN_TEXT_FIELDS={"text_faq":"FAQ"},extend_temp=self.legacy,
                  AddServer=AddServer,SendMessageToUser=SendMessageToUser,urlsplit=urlsplit,
                  TelegramAPIError=TelegramAPIError,encrypt=self.encrypt,get_user_by_telegram_id=self.user,
-                 AdminAddKey=AdminAddKey,AdminExtendKey=AdminExtendKey,vpn_service=self.vpn,escape=escape,
+                 AdminAddKey=AdminAddKey,AdminExtendKey=AdminExtendKey,AdminEditKeyTerms=AdminEditKeyTerms,
+                 asyncio=asyncio,XUIClient=Mock(),vpn_service=self.vpn,escape=escape,
                  parent_for=form.parent_for,back_keyboard=form.back_keyboard,CONFIRM_TOKEN=form.CONFIRM_TOKEN,
                  callback_is_current=form.callback_is_current,private_admin=form.private_admin,FORM_SCREEN=form.FORM_SCREEN,
                  render_screen=form.render_screen))
@@ -540,6 +543,41 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def apply_key(self):
         await self.key_callback(self.state.data[form.CONFIRM_TOKEN],"admin_apply_key_operation")
+
+    async def test_edit_key_zero_terms_requires_confirm(self):
+        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+                  traffic_gb=30.0,ip_limit=3,used_bytes=0)
+        with patch("admin_key_edit.read",return_value=snap) as read, \
+             patch("admin_key_edit.apply",return_value="done") as apply:
+            await self.key_callback("admin_edit_key_terms_9|43","admin_edit_key_terms_start",start=True)
+            self.assertEqual(self.state.current,AdminEditKeyTerms.days.state)
+            await self.enter("0","admin_edit_key_terms_days")
+            await self.enter("0","admin_edit_key_terms_traffic")
+            await self.enter("0","admin_edit_key_terms_ip")
+            self.assertEqual(self.state.current,AdminEditKeyTerms.confirm.state)
+            apply.assert_not_called()
+            self.assertEqual(self.state.data["plan"]["expiry_ms"],0)
+            token=self.state.data[form.CONFIRM_TOKEN]
+            await self.apply_key()
+            apply.assert_called_once()
+            self.assertEqual(apply.call_args.args[1]["ip_limit"],0)
+            await self.key_callback(token,"admin_apply_key_operation")
+            apply.assert_called_once()
+
+    async def test_edit_key_back_and_cancel(self):
+        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+                  traffic_gb=30.0,ip_limit=3,used_bytes=0)
+        with patch("admin_key_edit.read",return_value=snap), \
+             patch("admin_key_edit.apply") as apply:
+            await self.key_callback("admin_edit_key_terms_9|43","admin_edit_key_terms_start",start=True)
+            await self.enter("/skip","admin_edit_key_terms_days")
+            await self.enter("10","admin_edit_key_terms_traffic")
+            await self.press_previous()
+            self.assertEqual(self.state.current,AdminEditKeyTerms.traffic.state)
+            self.callback.data="admin_key_detail_9"
+            await self.call(self.callback)
+            self.assertIsNone(self.state.current)
+            apply.assert_not_called()
 
     async def start_renew(self):
         with closing(sqlite3.connect(self.db)) as db,db:
