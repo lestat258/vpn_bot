@@ -70,6 +70,11 @@ class PromoFormTests(unittest.IsolatedAsyncioTestCase):
         await self.start["profile_promocode"](self.callback,self.state)
         self.render.assert_not_awaited()
 
+    async def test_middleware_removes_verified_promo_once(self):
+        await form.UserFormNavigation()(self.next,self.message,{"state":self.state})
+        self.message.delete.assert_awaited_once()
+        self.next.assert_awaited_once()
+
     async def test_valid_promo_writes_atomic_legacy_discount(self):
         await self.env["process_promocode_input"](self.message,self.state)
         self.assertEqual(self.snapshot(),(1,[(1,42)],[("promocode_user_42","15|0")]))

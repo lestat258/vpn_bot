@@ -212,7 +212,8 @@ async def referral_primary_set(callback: types.CallbackQuery):
 @router.message(F.text == "🔧 Админ-панель")
 async def admin_panel_button(message: types.Message):
     if message.from_user.id != ADMIN_ID:
-        await message.answer("⛔ Доступ запрещён", disable_web_page_preview=True)
+        from screen_navigation import technical_notice
+        await technical_notice(message,"⛔ Доступ запрещён",disable_web_page_preview=True)
         return
     await render_command(message,
         "⚙️ <b>Админ-панель</b>\n\nВыберите раздел для управления:",
@@ -516,7 +517,8 @@ async def promo_input_error(message, state, error):
 async def process_promocode_input(message: types.Message, state: FSMContext):
     if not await current_form_input(message, state, PROMO_STATE):
         await state.clear()
-        await message.answer("Ввод завершён. Откройте промокоды заново.")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"Ввод завершён. Откройте промокоды заново.")
         return
     code = (message.text or "").strip().upper()
     if code.startswith("/") or code in ("ОТМЕНА", "CANCEL"):

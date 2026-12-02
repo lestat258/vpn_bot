@@ -346,6 +346,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_server_token_encrypted_and_removed(self):
         await self.server_to_token()
+        self.assertEqual(self.message.delete.await_count,2)
+        self.message.delete.reset_mock()
         await self.enter("fake-token","server_token")
         self.encrypt.assert_called_once_with("fake-token")
         self.message.delete.assert_awaited_once()
@@ -361,6 +363,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_server_invalid_token_not_written(self):
         await self.server_to_token()
+        self.assertEqual(self.message.delete.await_count,2)
+        self.message.delete.reset_mock()
         await self.enter("bad token","server_token")
         self.encrypt.assert_not_called()
         self.assertEqual(self.state.current,AddServer.token.state)

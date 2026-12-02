@@ -147,6 +147,16 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.handler.assert_awaited_once()
         await self.rejected(self.event("admin_balance_apply_old"))
 
+    async def test_custom_key_notice_marker_preserves_and_routes(self):
+        self.message.text="Произвольный настроенный текст выдачи"
+        self.message.reply_markup=self.keyboard("notice_install_key_83","admin_balance_apply_old")
+        self.assertTrue(nav.significant_message(self.message))
+        await self.dispatch(self.event("notice_install_key_83"))
+        decoded=self.handler.await_args.args[0]
+        self.assertEqual(decoded.data,"install_key_83")
+        self.assertTrue(nav.significant_message(decoded.message))
+        await self.rejected(self.event("admin_balance_apply_old"))
+
     async def test_old_raw_install_button_rejected(self):
         self.message.text="Old menu"
         self.message.reply_markup=self.keyboard("install_key_83")

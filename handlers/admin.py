@@ -531,7 +531,8 @@ async def admin_withdraw_start(callback: types.CallbackQuery,state: FSMContext):
 async def admin_balance_operation(message,state,*,withdraw):
     if not private_admin(message,ADMIN_ID):
         await state.clear()
-        await message.answer("⛔ Доступ запрещён")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"⛔ Доступ запрещён")
         return
     data=await state.get_data()
     owner=data.get("user_id")
@@ -1096,7 +1097,7 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
                             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n📦 Тариф: {escape(tariff[1])}\n"
                                  f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
                             parse_mode="HTML",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
-                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
+                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
                     except Exception:
                         result_text+="\nНе удалось подтвердить доставку уведомления."
                 else:
@@ -2469,14 +2470,10 @@ async def unknown_callback_help(callback: types.CallbackQuery):
 
 @router.message(F.text)
 async def unknown_message_help(message: types.Message):
+    from screen_navigation import technical_notice
     if message.text and message.text.startswith("/"):
-        await message.answer(
-            "Неизвестная команда. Используйте /menu или /help."
-        )
+        await technical_notice(message,"Неизвестная команда. Используйте /menu или /help.")
     else:
-        await message.answer(
-            "Не поняла сообщение. Выберите нужный раздел на клавиатуре "
-            "или отправьте /help."
-        )
+        await technical_notice(message,"Не поняла сообщение. Выберите нужный раздел на клавиатуре или отправьте /help.")
 
 

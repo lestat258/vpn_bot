@@ -7,10 +7,11 @@ payment/issuance notifications and never retry an ambiguous send.
 import logging
 import asyncio
 import sqlite3
+import time
 from contextlib import closing
 from weakref import WeakValueDictionary
 from runtime_config import DATA_DIR
-from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES
+from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply
 
@@ -20,6 +21,8 @@ LOG=logging.getLogger(__name__)
 def significant_message(message):
     text=getattr(message,"text",None) or getattr(message,"caption",None) or ""
     if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES):
+        return True
+    if durable_install_markup(message):
         return True
     markup=getattr(message,"reply_markup",None)
     return any(getattr(button,"callback_data",None)=="paid_key_guide"
@@ -93,6 +96,10 @@ def _screen_db():
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text','photo')),
             PRIMARY KEY(bot_id,chat_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS technical_messages(
+            bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+            delete_after INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+            PRIMARY KEY(bot_id,chat_id,message_id))""")
         db.execute("""CREATE TABLE IF NOT EXISTS keyboard_anchors(
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL,
@@ -194,6 +201,60 @@ async def clean_form_input(message):
     except TelegramAPIError:
         # Cleanup failure must not replay a payment or other committed action.
         LOG.info("Form input could not be removed")
+
+
+async def technical_notice(message,text,*,ttl=15,**kwargs):
+    """Send only an explicitly transient bot reply; never track business notices."""
+    result=await message.answer(text,**kwargs)
+    key=_key(message,command=True)
+    mid=getattr(result,"message_id",None)
+    if key is not None and type(mid) is int and mid>0:
+        now=int(time.time())
+        try:
+            with closing(_screen_db()) as db,db:
+                db.execute("INSERT OR REPLACE INTO technical_messages VALUES(?,?,?,?,?)",
+                           (*key,mid,now+max(5,min(60,int(ttl))),now+47*3600))
+        except sqlite3.Error:
+            LOG.warning("Technical notice cleanup could not be registered")
+    return result
+
+
+async def prune_technical_notices(bot,*,now=None):
+    """Remove only bot-owned message IDs registered by technical_notice."""
+    now=int(time.time()) if now is None else int(now)
+    with closing(_screen_db()) as db,db:
+        db.execute("DELETE FROM technical_messages WHERE expires_at<=?",(now,))
+        due=db.execute("""SELECT chat_id,message_id FROM technical_messages
+            WHERE bot_id=? AND delete_after<=? ORDER BY delete_after LIMIT 25""",(bot.id,now)).fetchall()
+    for chat_id,mid in due:
+        key=(bot.id,chat_id)
+        async with _lock(key):
+            row=_read(key)
+            if (row and row[0]==mid) or _read_anchor(key)==mid:
+                remove=True
+            else:
+                try:
+                    await bot.delete_message(chat_id=chat_id,message_id=mid)
+                    remove=True
+                except TelegramBadRequest as exc:
+                    reason=str(exc).lower()
+                    remove=any(x in reason for x in ("message to delete not found","message can't be deleted","message cannot be deleted"))
+                except TelegramAPIError:
+                    remove=False
+            with closing(_screen_db()) as db,db:
+                if remove:
+                    db.execute("DELETE FROM technical_messages WHERE bot_id=? AND chat_id=? AND message_id=?",(*key,mid))
+                else:
+                    db.execute("UPDATE technical_messages SET delete_after=? WHERE bot_id=? AND chat_id=? AND message_id=?",(now+60,*key,mid))
+
+
+async def technical_notice_worker(bot):
+    while True:
+        try:
+            await prune_technical_notices(bot)
+        except Exception as exc:
+            LOG.warning("Technical notice cleanup unavailable: %s",type(exc).__name__)
+        await asyncio.sleep(10)
 
 
 async def _clean_command(message):

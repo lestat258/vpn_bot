@@ -91,7 +91,7 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subsc
     except Exception:
         token = raw_token
     markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
+        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"notice_install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
     ]]) if include_guide else None
     bot = Bot(token=token)
     try:

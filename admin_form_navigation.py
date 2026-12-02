@@ -261,7 +261,8 @@ class AdminFormNavigation(BaseMiddleware):
         stored = (await state.get_data()).get(FORM_SCREEN)
         if not is_current_screen(event, stored, command=True):
             await state.clear()
-            await event.answer("Форма устарела. Откройте её заново.")
+            from screen_navigation import technical_notice
+            await technical_notice(event,"Форма устарела. Откройте её заново.")
             return
         if text == "/cancel":
             await finish(event, state, "Ввод отменён. Изменения не сохранены.", clean_cancel=True)

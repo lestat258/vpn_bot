@@ -432,7 +432,8 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     if not await current_deposit_input(message, state):
         await state.clear()
         # Do not edit an unrelated active screen or create a payment.
-        await message.answer("Ввод суммы завершён. Откройте пополнение заново.")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"Ввод суммы завершён. Откройте пополнение заново.")
         return
     raw = (message.text or "").strip()
     if raw.lower() in ("/cancel", "отмена", "cancel"):

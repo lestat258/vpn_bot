@@ -274,14 +274,20 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
     
     while retry_count < max_retries:
         try:
-            # Запускаем бота
-            await dp.start_polling(
-                bot,
-                on_startup=on_startup,
-                on_shutdown=on_shutdown,
-                skip_updates=True,  # Пропускаем старые обновления
-                allowed_updates=["message", "callback_query", "inline_query"],
-            )
+            # The worker is tied to this polling attempt; its queue survives restart.
+            from screen_navigation import technical_notice_worker
+            cleanup_task=asyncio.create_task(technical_notice_worker(bot))
+            try:
+                await dp.start_polling(
+                    bot,
+                    on_startup=on_startup,
+                    on_shutdown=on_shutdown,
+                    skip_updates=True,  # Пропускаем старые обновления
+                    allowed_updates=["message", "callback_query", "inline_query"],
+                )
+            finally:
+                cleanup_task.cancel()
+                await asyncio.gather(cleanup_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:

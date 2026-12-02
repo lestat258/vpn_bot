@@ -163,7 +163,7 @@ async def notify_key_recipient(telegram_id, plan, result):
             parse_mode="HTML",
             reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
                 types.InlineKeyboardButton(text="📥 Установить ключ",
-                                           callback_data=f"install_key_{result['subscription_id']}")]]))
+                                           callback_data=f"notice_install_key_{result['subscription_id']}")]]))
         return True
     except Exception as exc:
         LOG.warning("Manual grant delivery unconfirmed: %s", type(exc).__name__)

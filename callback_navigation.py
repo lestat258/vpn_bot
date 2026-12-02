@@ -39,6 +39,15 @@ UPDATE_MESSAGE_PREFIXES = UPDATE_NOTICE_PREFIXES + UPDATE_RESULT_PREFIXES + UPDA
 NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
 KEY_NOTICE_PREFIXES=("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!",
                      "✅ Подписка продлена!", "🎉 Администратор выдал вам ключ!")
+DURABLE_INSTALL_PREFIX="notice_install_key_"
+
+def durable_install(value):
+    return isinstance(value,str) and re.fullmatch(r"notice_install_key_[1-9][0-9]{0,18}",value) is not None
+
+def durable_install_markup(message):
+    markup=getattr(message,"reply_markup",None)
+    return any(durable_install(getattr(b,"callback_data",None))
+               for row in (getattr(markup,"inline_keyboard",None) or []) for b in row)
 
 
 def prepare_buttons(kwargs):
@@ -112,7 +121,7 @@ def notice_button(message, value):
         return text.startswith(UPDATE_NOTICE_PREFIXES) and ("\nНовая версия: " + value[-40:][:12] + "\n") in text
     if value == "expiry_renew_select":
         return text.startswith(EXPIRY_RENEW_PREFIXES)
-    if value == "paid_key_guide":
+    if value == "paid_key_guide" or durable_install(value):
         return True
     if re.fullmatch(r"install_key_[1-9][0-9]{0,18}",value):
         # Only read-only entry from a genuine bot notice; ownership and
@@ -165,6 +174,10 @@ class CurrentCallbackNavigation(BaseMiddleware):
             return
         if not value.startswith(PREFIX):
             if notice_button(message, value):
+                if durable_install(value):
+                    # Only the read-only installation entry point is decoded.
+                    # Keep the original marker on the message for preservation.
+                    event=event.model_copy(update={"data":value.removeprefix("notice_")})
                 return await handler(event, data)
             await event.answer(STALE, show_alert=True)
             return
