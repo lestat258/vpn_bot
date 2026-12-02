@@ -1,0 +1,285 @@
+"""Scheduled reconciliation: DB owns expiry; panel owns measured traffic.
+
+Only verified native subscriptions may be written. Missing clients, unlimited
+entitlements, disabled clients, quotas and membership conflicts are NOT repaired
+automatically. Panel mutations require two explicit activation gates.
+"""
+import asyncio
+import fcntl
+import json
+import logging
+import os
+import sqlite3
+import time
+from collections import Counter
+from contextlib import closing, contextmanager
+from pathlib import Path
+from urllib.parse import quote
+
+from admin_key_removal import target, pending, configured_servers
+from admin_key_edit import assert_supported, local_expiry, verified_state
+from expired_key_restore import blocks_membership_sync as archive_blocked
+from key_inventory import classify,index_snapshot
+from subscription_renewal import renewal_lock
+from vpn_creation_guard import gb_to_bytes
+
+LOG=logging.getLogger(__name__)
+TRAFFIC_INTERVAL=300
+REPAIR_INTERVAL=1800
+
+
+def ensure_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS lifecycle_sync_reports(
+        id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        report_json TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS lifecycle_sync_edits(
+        id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
+        server_id INTEGER NOT NULL, before_ms INTEGER NOT NULL,
+        desired_ms INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_lifecycle_sync_pending
+        ON lifecycle_sync_edits(subscription_id) WHERE state IN ('applying','review')""")
+
+
+def table_exists(db,name):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone())
+
+
+def blocked(db,sid):
+    return table_exists(db,"lifecycle_sync_edits") and bool(db.execute(
+        "SELECT 1 FROM lifecycle_sync_edits WHERE subscription_id=? AND state IN ('applying','review')",
+        (sid,)).fetchone())
+
+
+def membership_held(db,sid):
+    return archive_blocked(db,sid) or blocked(db,sid) or (
+        table_exists(db,"vpn4us_sync_journal") and bool(db.execute(
+        """SELECT 1 FROM vpn4us_sync_journal WHERE subscription_id=? AND state IN ('prepared','review')""",
+        (sid,)).fetchone()))
+
+
+def setting(db,name):
+    if not table_exists(db,"settings"):
+        return None
+    row=db.execute("SELECT value FROM settings WHERE key=?",(name,)).fetchone()
+    return row[0] if row else None
+
+
+def repairs_enabled(db):
+    return os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1" and setting(db,"lifecycle_repair_enabled")=="true"
+
+
+@contextmanager
+def tx(path):
+    with closing(sqlite3.connect(path,timeout=10)) as db,db:
+        db.row_factory=sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def eligible(db,sid,owner):
+    key,ids=target(db,sid,owner)
+    if key["is_active"]!=1 or membership_held(db,sid):
+        raise ValueError("Held key")
+    if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
+        raise ValueError("Blocked owner")
+    pending(db,key)
+    if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+        (xui_email=? OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
+        (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
+        raise ValueError("Duplicate local identity")
+    limits=db.execute("""SELECT t.traffic_gb,t.ip_limit,s.traffic_used_gb
+        FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id WHERE s.id=?""",(sid,)).fetchone()
+    if not limits:
+        raise ValueError("Missing tariff")
+    individual=db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms WHERE subscription_id=?",(sid,)).fetchone() if table_exists(db,"manual_subscription_terms") else None
+    traffic,ip=tuple(individual) if individual else tuple(limits[:2])
+    if type(ip) is not int or ip<0 or traffic is None:
+        raise ValueError("Unknown limits")
+    return key,ids,(gb_to_bytes(traffic),ip),limits[2]
+
+
+def inspect(client,key,limits,now):
+    desired=local_expiry(key)
+    actual=client["expiryTime"]
+    if desired<0 or actual<0:
+        return "EXPIRY_UNSUPPORTED"
+    if (client["totalGB"],client["limitIp"])!=limits:
+        return "LIMITS_DIFFER"
+    if desired==0:
+        return "UNLIMITED_OK" if actual==0 else "UNLIMITED_CONFLICT"
+    if actual==0:
+        return "UNLIMITED_CONFLICT"
+    if desired<=now:
+        return "EXPIRED" if abs(actual-desired)<=1 else "EXPIRED_CONFLICT"
+    if actual<=now:
+        return "EXPIRED_CONFLICT"
+    return "MATCH" if abs(actual-desired)<=1 else "EXPIRY_DIFFERS"
+
+
+def save_traffic(db,sid,used,previous):
+    if previous is not None and (not isinstance(previous,(int,float)) or previous<0
+        or used+1<round(previous*1024**3)):
+        return False
+    db.execute("UPDATE subscriptions SET traffic_used_gb=? WHERE id=?",(used/1024**3,sid))
+    return True
+
+
+def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,expected_servers=None):
+    now=(clock or (lambda:time.time_ns()//1000000))()
+    with renewal_lock(path,sid):
+        with closing(sqlite3.connect(path,timeout=10)) as db:
+            db.row_factory=sqlite3.Row
+            key,ids,limits,previous=eligible(db,sid,owner)
+            servers=configured_servers(db)
+        if expected_servers is not None and servers!=expected_servers:
+            raise ValueError("Server configuration changed")
+        api=api_factory(url=key["url"],api_token=key["api_token"])
+        try:
+            before,used=verified_state(api,key,ids)
+            status=inspect(before,key,limits,now)
+            if status in ("MATCH","UNLIMITED_OK"):
+                with tx(path) as db:
+                    if eligible(db,sid,owner)!=(key,ids,limits,previous):
+                        raise ValueError("Subscription changed")
+                    if not save_traffic(db,sid,used,previous):
+                        return "TRAFFIC_COUNTER_DECREASED"
+                return status
+            if status!="EXPIRY_DIFFERS" or not allow_repair:
+                return status
+            # A narrow, idempotent partial update; never enables a client or changes limits.
+            assert_supported(api)
+            # Check every configured panel freshly before a mutation, including disabled ones.
+            from key_inventory import identity,overlaps
+            expected=identity(key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+            if not all(expected):
+                raise ValueError("Incomplete identity")
+            for server_id,url,token,_ in servers:
+                if not url or not token:
+                    raise ValueError("Server unavailable")
+                if server_id==key["server_id"]:
+                    continue
+                other=api_factory(url=url,api_token=token)
+                try:
+                    if any(overlaps(expected,item) for item in index_snapshot(other.get_inbounds(use_cache=False))):
+                        raise ValueError("Identity present on another panel")
+                finally:
+                    other.session.close()
+            after_check,used=verified_state(api,key,ids)
+            if after_check!=before:
+                raise ValueError("Panel state changed before repair")
+            desired=local_expiry(key)
+            if desired<=time.time_ns()//1000000 and clock is None:
+                raise ValueError("Expiry crossed during verification")
+            with tx(path) as db:
+                if not repairs_enabled(db):
+                    return "EXPIRY_DIFFERS"
+                if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
+                    raise ValueError("Local state changed")
+                op=db.execute("""INSERT INTO lifecycle_sync_edits(subscription_id,server_id,before_ms,desired_ms,state)
+                    VALUES(?,?,?,?,'applying')""",(sid,key["server_id"],before["expiryTime"],desired)).lastrowid
+            try:
+                endpoint="/panel/api/clients/update/"+quote(key["xui_email"],safe="")+"?inboundIds="+",".join(map(str,ids))
+                reply=api._request("POST",endpoint,{"expiryTime":desired},retries=1)
+                if not isinstance(reply,dict) or reply.get("success") is not True:
+                    raise ValueError("Repair not confirmed")
+                after,new_used=verified_state(api,key,ids)
+                ignored={"expiryTime","updatedAt","updated_at"}
+                if (after["expiryTime"]!=desired or new_used<used or
+                    {k:v for k,v in after.items() if k not in ignored}!={k:v for k,v in before.items() if k not in ignored}):
+                    raise ValueError("Unexpected panel change")
+                with tx(path) as db:
+                    if target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers:
+                        raise ValueError("Local state changed after repair")
+                    if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
+                        raise ValueError("Owner changed")
+                    # Do not overwrite a newer traffic sample.
+                    current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
+                    save_traffic(db,sid,new_used,current)
+                    if db.execute("UPDATE lifecycle_sync_edits SET state='done',updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='applying'",(op,)).rowcount!=1:
+                        raise ValueError("Repair journal changed")
+                return "EXPIRY_REPAIRED"
+            except Exception:
+                with tx(path) as db:
+                    db.execute("UPDATE lifecycle_sync_edits SET state='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='applying'",(op,))
+                return "REPAIR_REVIEW"
+        finally:
+            api.session.close()
+
+
+def run_cycle(path,api_factory=None,*,repair_cycle=False):
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    # Prevent overlapping scheduler/manual cycles on this DB.
+    lock_path=Path(path).with_name(".lifecycle-sync.lock")
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"status":"BUSY"}
+        with closing(sqlite3.connect(path,timeout=10)) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("BEGIN")
+            if setting(db,"lifecycle_sync_enabled")=="false":
+                return {"status":"DISABLED"}
+            servers=configured_servers(db)
+            rows=[dict(r) for r in db.execute("""SELECT id,telegram_id,server_id,xui_email,xui_client_uid,
+                xui_subid,managed_by_vpn4us,is_active,end_date FROM subscriptions ORDER BY id""")]
+            enabled=repair_cycle and repairs_enabled(db)
+        snapshots={}
+        unavailable=[]
+        for server_id,url,token,active in servers:
+            if not active:
+                unavailable.append(server_id)
+                continue
+            try:
+                api=api_factory(url=url,api_token=token)
+                try:
+                    snapshots[server_id]=index_snapshot(api.get_inbounds(use_cache=False))
+                finally:
+                    api.session.close()
+            except Exception:
+                unavailable.append(server_id)
+        inventory,unlinked=classify(rows,snapshots)
+        local={r["id"]:r for r in rows}
+        details=[]
+        for item in inventory:
+            sid=item["subscription_id"]
+            row=local[sid]
+            status=item["status"]
+            if status=="MATCH_MANAGED" and row["is_active"]==1:
+                try:
+                    status=reconcile_one(path,sid,row["telegram_id"],api_factory,
+                        allow_repair=bool(enabled and not unavailable),expected_servers=servers)
+                except Exception:
+                    status="HELD_OR_UNVERIFIED"
+            details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
+        report={"status":"PARTIAL" if unavailable or not snapshots else "OK",
+                "repair_enabled":bool(enabled and not unavailable and snapshots),
+                "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
+                "counts":dict(Counter(r["status"] for r in details)),
+                "unlinked_counts":dict(Counter(r["status"] for r in unlinked)),
+                "subscriptions":details}
+        with tx(path) as db:
+            ensure_schema(db)
+            db.execute("INSERT INTO lifecycle_sync_reports(report_json) VALUES(?)",(json.dumps(report),))
+            db.execute("DELETE FROM lifecycle_sync_reports WHERE id NOT IN (SELECT id FROM lifecycle_sync_reports ORDER BY id DESC LIMIT 288)")
+        return report
+
+
+async def worker(path,*,interval=TRAFFIC_INTERVAL):
+    next_repair=0.0
+    while True:
+        try:
+            now=time.monotonic()
+            repair=now>=next_repair
+            report=await asyncio.to_thread(run_cycle,path,repair_cycle=repair)
+            if repair and report["status"]!="BUSY":
+                next_repair=now+REPAIR_INTERVAL
+            LOG.info("Lifecycle sync: status=%s counts=%s",report["status"],report.get("counts",{}))
+        except Exception as exc:
+            LOG.warning("Lifecycle sync unavailable: %s",type(exc).__name__)
+        await asyncio.sleep(interval)

@@ -63,7 +63,8 @@ def blocks_renewal(db, subscription_id):
     from admin_key_removal import blocked
     from admin_key_edit import blocked as edit_blocked
     from expired_key_restore import blocks_renewal as restore_blocked
-    if blocked(db,subscription_id) or edit_blocked(db,subscription_id) or restore_blocked(db,subscription_id):
+    from lifecycle_sync import blocked as sync_blocked
+    if blocked(db,subscription_id) or edit_blocked(db,subscription_id) or restore_blocked(db,subscription_id) or sync_blocked(db,subscription_id):
         return True
     return installed(db) and db.execute("""
         SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
@@ -92,8 +93,10 @@ def _target(db, job):
         raise ValueError("Subscription identity or purchased term changed")
     sid = job["subscription_id"]
     from admin_key_edit import blocked as edit_blocked
-    if edit_blocked(db,sid):
-        raise ValueError("Administrative edit requires review")
+    from lifecycle_sync import blocked as sync_blocked
+    from expired_key_restore import blocks_membership_sync
+    if edit_blocked(db,sid) or sync_blocked(db,sid) or blocks_membership_sync(db,sid):
+        raise ValueError("Key operation requires review")
     if (open_payment(db, owner_and_key["telegram_id"]) or pending(db, sid)
             or bonus_pending(db, sid) or db.execute("""
                 SELECT 1 FROM payment_processing WHERE subscription_id=?

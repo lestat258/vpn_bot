@@ -155,8 +155,9 @@ def build_plan(db_path, server_id, inbounds):
         failed = 0
         for record in rows:
             sid = int(record['id'])
-            from expired_key_restore import blocks_membership_sync
-            if blocks_membership_sync(db,sid):
+            from lifecycle_sync import membership_held
+            from refund_access import blocks_renewal
+            if membership_held(db,sid) or blocks_renewal(db,sid):
                 failed += 1
                 continue
             tracked = {int(r[0]) for r in db.execute('''
