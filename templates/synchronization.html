@@ -36,7 +36,7 @@
 <div class="col-md-6"><div class="card"><div class="card-header">Настройки</div><div class="card-body">
 <form method="post" action="/synchronization/action" class="row g-2">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
-<input type="hidden" name="expected" value="{{ data.config|tojson }}">
+<input type="hidden" name="expected" value='{{ data.config|tojson }}'>
 {% for k,name in [('lifecycle_sync_enabled','Автосверка'),('lifecycle_repair_enabled','Автоисправление'),('expired_archive_enabled','Автоочистка')] %}
 <div class="col-12"><label class="form-label">{{ name }}</label><select class="form-select" name="{{ k }}"><option value="false" {% if data.config[k]=='false' %}selected{% endif %}>Выключено</option><option value="true" {% if data.config[k]=='true' %}selected{% endif %}>Включено</option></select></div>
 {% endfor %}

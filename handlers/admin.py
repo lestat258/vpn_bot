@@ -108,8 +108,7 @@ async def admin_user_card(callback: types.CallbackQuery):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     first_name, username, created_at, is_blocked, balance = user
@@ -149,8 +148,7 @@ async def admin_back_to_user_card(callback: types.CallbackQuery):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     first_name, username, created_at, is_blocked, balance = user
@@ -247,8 +245,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     conn.close()
 
     if not sub:
-        await callback.message.answer("❌ Ключ не найден")
-        await callback.answer()
+        await callback.answer("❌ Ключ не найден",show_alert=True)
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
@@ -475,8 +472,7 @@ async def render_admin_balance(callback, telegram_id, *, canceled=False):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     balance = user[0] or 0
@@ -860,8 +856,7 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
     conn.close()
 
     if not tariffs:
-        await callback.message.answer("📭 Нет тарифов для удаления")
-        await callback.answer()
+        await callback.answer("📭 Нет тарифов для удаления",show_alert=True)
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -893,8 +888,7 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
     conn.close()
 
     if not tariff:
-        await callback.message.answer("❌ Тариф не найден")
-        await callback.answer()
+        await callback.answer("❌ Тариф не найден",show_alert=True)
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -1308,8 +1302,7 @@ async def server_detail(callback: types.CallbackQuery):
     conn.close()
 
     if not server:
-        await callback.message.answer("❌ Сервер не найден")
-        await callback.answer()
+        await callback.answer("❌ Сервер не найден",show_alert=True)
         return
 
     server_id, name, url, api_token, is_active, status, online_count, load_cpu, load_memory, total_traffic_gb, last_check = server
@@ -1344,10 +1337,9 @@ async def server_check(callback: types.CallbackQuery):
 
     server_id = int(callback.data.replace("server_check_", ""))
 
-    await render_screen(callback.message,"⏳ Проверка сервера...", parse_mode="HTML")
-
+    await callback.answer("Проверяю сервер")
     try:
-        result = server_manager.check_server_health(server_id)
+        result = await asyncio.to_thread(server_manager.check_server_health,server_id)
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -1355,17 +1347,11 @@ async def server_check(callback: types.CallbackQuery):
         conn.commit()
         conn.close()
 
-        await callback.message.answer(
-            f"✅ <b>Сервер проверен</b>\n\n"
-            f"Статус: {result['status']}\n"
-            f"{result.get('message', '')}",
-            parse_mode="HTML"
-        )
-        await admin_servers_menu(callback)
-
-    except Exception as e:
-        await callback.message.answer(f"❌ Ошибка: {str(e)}")
-        await admin_servers_menu(callback)
+        text=f"✅ Сервер проверен\n\nСтатус: {result['status']}"
+    except Exception as exc:
+        logging.warning("Server check failed: %s",type(exc).__name__)
+        text="❌ Проверка сервера не выполнена."
+    await render_screen(callback.message,text,reply_markup=back_keyboard("admin_servers_menu"))
 
 @router.callback_query(F.data.startswith("server_delete_"))
 async def server_delete_handler(callback: types.CallbackQuery):
@@ -2293,28 +2279,6 @@ async def release_history_screen(callback: types.CallbackQuery):
     await callback.answer()
 
 
-# Final navigation safety-net. Registered last to avoid shadowing real actions.
-@router.callback_query()
-async def unknown_callback_help(callback: types.CallbackQuery):
-    await callback.answer(
-        "Эта кнопка устарела. Откройте главное меню командой /menu.",
-        show_alert=True,
-    )
-
-
-@router.message(F.text)
-async def unknown_message_help(message: types.Message):
-    if message.text and message.text.startswith("/"):
-        await message.answer(
-            "Неизвестная команда. Используйте /menu или /help."
-        )
-    else:
-        await message.answer(
-            "Не поняла сообщение. Выберите нужный раздел на клавиатуре "
-            "или отправьте /help."
-        )
-
-
 # Synchronization administration: private chat, current screen, one-use previews.
 from admin_broadcast import Previews as SyncPreviews
 _sync_previews=SyncPreviews()
@@ -2331,7 +2295,9 @@ async def _sync_show(callback,notice=""):
         f"Ожидание: {cfg['expired_archive_delay_days']} дн."]
     for kind,report in data["reports"].items():
         if report:
-            lines.append(("Сверка" if kind=="sync" else "Очистка")+": "+report["created_at"]+" UTC")
+            lines.append(("Сверка" if kind=="sync" else "Очистка")+": "+report["created_at"]+" UTC · "+service.label(report["status"]))
+            if kind=="sync" and report.get("unconfigured_server_ids"):
+                lines.append("Есть подписки без настроенного сервера. Автоисправление заблокировано.")
             lines.extend(f"{service.label(k)}: {v}" for k,v in report["counts"].items())
             if kind=="sync":
                 lines.extend(f"{service.label(k)}: {v}" for k,v in report.get("unlinked_counts",{}).items())
@@ -2490,3 +2456,27 @@ async def admin_sync_journal(callback:types.CallbackQuery):
     lines.extend(f"#{r['subscription_id']} · {r['kind']} · {r['state']} · {r['updated_at']}" for r in data["journal"][:15])
     await render_screen(callback.message,"\n".join(lines),reply_markup=get_back_keyboard("admin_sync_menu"))
     await callback.answer()
+
+
+# Final navigation safety-net. Registered last to avoid shadowing real actions.
+@router.callback_query()
+async def unknown_callback_help(callback: types.CallbackQuery):
+    await callback.answer(
+        "Эта кнопка устарела. Откройте главное меню командой /menu.",
+        show_alert=True,
+    )
+
+
+@router.message(F.text)
+async def unknown_message_help(message: types.Message):
+    if message.text and message.text.startswith("/"):
+        await message.answer(
+            "Неизвестная команда. Используйте /menu или /help."
+        )
+    else:
+        await message.answer(
+            "Не поняла сообщение. Выберите нужный раздел на клавиатуре "
+            "или отправьте /help."
+        )
+
+

@@ -10,7 +10,7 @@ import sqlite3
 from contextlib import closing
 from weakref import WeakValueDictionary
 from runtime_config import DATA_DIR
-from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES
+from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply
 
@@ -19,7 +19,7 @@ LOG=logging.getLogger(__name__)
 
 def significant_message(message):
     text=getattr(message,"text",None) or getattr(message,"caption",None) or ""
-    if text.startswith(("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!", "✅ Подписка продлена!") + NOTICE_PREFIXES):
+    if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES):
         return True
     markup=getattr(message,"reply_markup",None)
     return any(getattr(button,"callback_data",None)=="paid_key_guide"
@@ -183,6 +183,17 @@ MENU_COMMANDS=frozenset((
     "📥 Установить VPN","⚙️ Админ-панель","🔧 Админ-панель","/start","/menu","/profile",
     "/buy","/install","/faq","/help","/referral","/admin",
 ))
+
+
+async def clean_form_input(message):
+    """Only call after a verified private form has handled this exact input."""
+    if _key(message,command=True) is None:
+        return
+    try:
+        await message.delete()
+    except TelegramAPIError:
+        # Cleanup failure must not replay a payment or other committed action.
+        LOG.info("Form input could not be removed")
 
 
 async def _clean_command(message):

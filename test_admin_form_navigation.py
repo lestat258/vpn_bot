@@ -227,6 +227,21 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Название тарифа",form.render_command.await_args.args[1])
         self.assertEqual(self.state.current,AddTariff.name.state)
 
+    async def test_verified_input_removed_after_each_step(self):
+        await self.start()
+        await self.enter("New","tariff_name")
+        self.message.delete.assert_awaited_once()
+        await self.enter("oops","tariff_price")
+        self.assertEqual(self.message.delete.await_count,2)
+        self.assertEqual(self.state.current,AddTariff.price.state)
+
+    async def test_cleanup_failure_does_not_repeat_step(self):
+        await self.start()
+        self.message.delete.side_effect=TelegramBadRequest(method=None,message="cannot delete")
+        await self.enter("New","tariff_name")
+        self.assertEqual(self.state.current,AddTariff.price.state)
+        self.assertEqual(self.message.delete.await_count,1)
+
     async def test_invalid_numeric_input_keeps_step(self):
         await self.start()
         await self.enter("New","tariff_name")

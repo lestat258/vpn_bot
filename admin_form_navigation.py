@@ -8,7 +8,7 @@ from aiogram import BaseMiddleware, types
 from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser, AdminAddKey, AdminExtendKey, AdminEditKeyTerms, AdminDeposit, AdminWithdraw
 from aiogram.exceptions import TelegramAPIError
 from form_navigation import is_current_screen, menu_navigation, FORM_SCREEN
-from screen_navigation import render_screen, render_command, _key, _read
+from screen_navigation import render_screen, render_command, clean_form_input, _key, _read
 
 PARENTS = {s.state: "admin_tariffs" for s in (*AddTariff.__all_states__, *EditTariff.__all_states__)}
 PARENTS[EditText.waiting.state] = "admin_texts"
@@ -267,12 +267,20 @@ class AdminFormNavigation(BaseMiddleware):
             await finish(event, state, "Ввод отменён. Изменения не сохранены.", clean_cancel=True)
             return
         if current in SELECT_STATES or current in CONFIRM_STATES:
-            await event.answer("Используйте кнопки формы или отправьте /cancel.")
+            await retry(event,state,"Используйте кнопки формы или отправьте /cancel.")
+            await clean_form_input(event)
             return
         if not isinstance(text, str) or not text.strip():
             await retry(event, state, "❌ Отправьте текст.")
+            await clean_form_input(event)
             return
         if text.startswith("/") and not (text == "/skip" and (current.startswith(("EditTariff:","AdminEditKeyTerms:")) or current in (AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state))):
             await retry(event, state, "❌ Команда не относится к этой форме.")
+            await clean_form_input(event)
             return
-        return await handler(event, data)
+        result=await handler(event,data)
+        # API token handler already performs immediate sensitive-input cleanup
+        # and warns explicitly on failure; do not make a second delete call.
+        if current!=AddServer.token.state:
+            await clean_form_input(event)
+        return result

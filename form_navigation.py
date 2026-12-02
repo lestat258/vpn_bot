@@ -60,4 +60,12 @@ class UserFormNavigation(BaseMiddleware):
             await state.clear()
             # Aiogram's FSM middleware snapshots raw_state before routing.
             data["raw_state"] = None
+        else:
+            stored=(await state.get_data()).get(FORM_SCREEN)
+            if is_current_screen(event,stored,command=True):
+                result=await handler(event,data)
+                if getattr(event,"text",None)!="/cancel":
+                    from screen_navigation import clean_form_input
+                    await clean_form_input(event)
+                return result
         return await handler(event, data)

@@ -37,6 +37,8 @@ UPDATE_RESULT_PREFIXES = (
 UPDATE_DISCOVERY_PREFIXES = ("📦 Новый коммит в канале VPN4US · TEST\n", "📦 Новый коммит в канале VPN4US · STABLE\n")
 UPDATE_MESSAGE_PREFIXES = UPDATE_NOTICE_PREFIXES + UPDATE_RESULT_PREFIXES + UPDATE_DISCOVERY_PREFIXES
 NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
+KEY_NOTICE_PREFIXES=("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!",
+                     "✅ Подписка продлена!", "🎉 Администратор выдал вам ключ!")
 
 
 def prepare_buttons(kwargs):
@@ -112,6 +114,10 @@ def notice_button(message, value):
         return text.startswith(EXPIRY_RENEW_PREFIXES)
     if value == "paid_key_guide":
         return True
+    if re.fullmatch(r"install_key_[1-9][0-9]{0,18}",value):
+        # Only read-only entry from a genuine bot notice; ownership and
+        # expiry are checked again by owned_install_key before showing a key.
+        return text.startswith(KEY_NOTICE_PREFIXES)
     if value in {"my_keys", "back_to_main"}:
         return text.startswith("✅ Пробная подписка создана!")
     return (value == "back_to_tariffs" and text.startswith(NOTICE_PREFIXES)

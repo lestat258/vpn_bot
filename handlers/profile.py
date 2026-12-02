@@ -249,8 +249,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
             media = types.InputMediaPhoto(media=photo, caption=text, parse_mode="HTML")
             await render_photo_screen(message,media,reply_markup=kb)
             return
-        await message.answer_photo(photo)
-
+        # A long caption cannot fit a QR card. Keep one tracked text screen
+        # with the subscription link rather than leave an orphan QR photo.
     await render_screen(message,text,reply_markup=kb,parse_mode="HTML")
 
 # ============ ПРОДЛЕНИЕ КЛЮЧА ============

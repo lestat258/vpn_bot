@@ -139,6 +139,19 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.dispatch(self.event("paid_key_guide"))
         self.handler.assert_awaited_once()
 
+    async def test_manual_install_notice_is_preserved_and_routes(self):
+        self.message.text="🎉 Администратор выдал вам ключ!\nКлюч"
+        self.message.reply_markup=self.keyboard("install_key_83","admin_balance_apply_old")
+        self.assertTrue(nav.significant_message(self.message))
+        await self.dispatch(self.event("install_key_83"))
+        self.handler.assert_awaited_once()
+        await self.rejected(self.event("admin_balance_apply_old"))
+
+    async def test_old_raw_install_button_rejected(self):
+        self.message.text="Old menu"
+        self.message.reply_markup=self.keyboard("install_key_83")
+        await self.rejected(self.event("install_key_83"))
+
     async def test_trial_notification_allowed(self):
         self.message.text = "✅ Пробная подписка создана!\nКлюч"
         self.message.reply_markup = self.keyboard("my_keys", "back_to_main")
