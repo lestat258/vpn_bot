@@ -55,7 +55,12 @@ def safe(p,root):
             if q==p and (not q.is_file() or q.stat().st_nlink!=1):raise ValueError("Unsafe source")
             if q!=p and not q.is_dir():raise ValueError("Unsafe parent")
 def put(src,dst,row):
-    dst.parent.mkdir(parents=True,exist_ok=True)
+    for parent in reversed(dst.parents):
+        if parent==app or app not in parent.parents:
+            continue
+        if not parent.exists():
+            parent.mkdir(mode=0o755)
+            parent.chmod(0o755)
     safe(dst,app)
     fd,tmp=tempfile.mkstemp(prefix=".v22-",dir=dst.parent)
     try:
