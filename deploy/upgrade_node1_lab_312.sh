@@ -29,12 +29,40 @@ python3 - "$pid" <<'PY'
 import sys
 from pathlib import Path
 env=dict(x.split(b"=",1) for x in Path("/proc/"+sys.argv[1]+"/environ").read_bytes().split(b"\0") if b"=" in x)
-expected={b"XUI_DB_TYPE":b"sqlite",b"XUI_DB_FOLDER":b"/var/lib/vpn4us-test-panel/db",
+# Both 3.11.0 and 3.12.0 default to SQLite when XUI_DB_TYPE is unset.
+# Accept only that documented default or explicit sqlite, never a DSN.
+if env.get(b"XUI_DB_TYPE",b"").strip().lower() not in (b"",b"sqlite") or env.get(b"XUI_DB_DSN",b"").strip():
+    raise SystemExit("BLOCKED: unexpected DB backend or DSN")
+expected={b"XUI_DB_FOLDER":b"/var/lib/vpn4us-test-panel/db",
           b"XUI_BIN_FOLDER":b"/opt/vpn4us-test-panel/bin",b"XUI_LOG_FOLDER":b"/var/lib/vpn4us-test-panel/log",
           b"XUI_ENABLE_FAIL2BAN":b"false"}
 for k,v in expected.items():
     if env.get(k)!=v:
         raise SystemExit("BLOCKED: unexpected test panel environment: "+k.decode())
+# Prove the running process actually holds the isolated SQLite file, and
+# that no SQLite file outside the lab DB directory is open.
+import os
+root=Path("/var/lib/vpn4us-test-panel/db").resolve(strict=True)
+opened=set()
+for fd in Path("/proc/"+sys.argv[1]+"/fd").iterdir():
+    try:
+        name=os.readlink(fd)
+    except FileNotFoundError:
+        continue
+    if not name.startswith("/"):
+        continue
+    if name.endswith(" (deleted)"):
+        name=name.removesuffix(" (deleted)")
+        if name.endswith((".db",".db-wal",".db-shm")):
+            raise SystemExit("BLOCKED: deleted SQLite file still open")
+    if name.endswith((".db",".db-wal",".db-shm")):
+        path=Path(name).resolve(strict=True)
+        if path.parent!=root:
+            raise SystemExit("BLOCKED: SQLite file outside isolated DB folder")
+        opened.add(path)
+if not any(p.name=="x-ui.db" for p in opened):
+    raise SystemExit("BLOCKED: isolated x-ui.db not confirmed among open files")
+print("DB backend: SQLite; isolated x-ui.db confirmed")
 PY
 for unit in "${units[@]}"; do
     [[ $(systemctl show "$unit" -p User --value) == vpn4us-test ]]
