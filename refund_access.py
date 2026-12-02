@@ -61,7 +61,8 @@ def queue(db, payment_id):
 
 def blocks_renewal(db, subscription_id):
     from admin_key_removal import blocked
-    if blocked(db,subscription_id):
+    from admin_key_edit import blocked as edit_blocked
+    if blocked(db,subscription_id) or edit_blocked(db,subscription_id):
         return True
     return installed(db) and db.execute("""
         SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
@@ -89,6 +90,9 @@ def _target(db, job):
             or owner_and_key["end_date"] != job["purchased_end"]):
         raise ValueError("Subscription identity or purchased term changed")
     sid = job["subscription_id"]
+    from admin_key_edit import blocked as edit_blocked
+    if edit_blocked(db,sid):
+        raise ValueError("Administrative edit requires review")
     if (open_payment(db, owner_and_key["telegram_id"]) or pending(db, sid)
             or bonus_pending(db, sid) or db.execute("""
                 SELECT 1 FROM payment_processing WHERE subscription_id=?

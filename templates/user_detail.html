@@ -60,6 +60,7 @@
                         <th>Имя ключа</th>
                         <th>Действует до</th>
                         <th>Статус</th>
+                        <th>Действия</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -78,10 +79,11 @@
                                 <span class="badge bg-danger">❌ Неактивна</span>
                             {% endif %}
                         </td>
+                        <td data-label="Действия">{% if sub[8] == 'active' %}<a class="btn btn-sm btn-outline-primary" href="/users/{{ user[1] }}/keys/{{ sub[0] }}/edit">Изменить параметры</a>{% else %}—{% endif %}</td>
                     </tr>
                     {% endfor %}
                     {% if not subscriptions %}
-                    <tr><td colspan="5" class="text-center text-muted">📭 Нет ключей</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted">📭 Нет ключей</td></tr>
                     {% endif %}
                 </tbody>
             </table>

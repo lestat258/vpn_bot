@@ -13,6 +13,7 @@ from contextlib import closing
 import logging
 
 key_previews = IssuePreviews()
+edit_previews = IssuePreviews()
 LOG = logging.getLogger(__name__)
 
 from .auth import check_auth, log_admin_action
@@ -204,6 +205,78 @@ async def add_key_confirm(request: Request, telegram_id: int):
     message = "Ключ добавлен" if delivered else "Ключ добавлен; уведомление не подтверждено"
     from urllib.parse import urlencode
     return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": message}), status_code=303)
+
+
+# ============ ИЗМЕНЕНИЕ ПАРАМЕТРОВ КЛЮЧА ============
+
+def key_edit_page(request, telegram_id, sub_id, *, snapshot=None, plan=None, token=None, error=None, status=200):
+    return templates.TemplateResponse("edit_key.html", {
+        "request": request, "telegram_id": telegram_id, "sub_id": sub_id,
+        "csrf": edit_previews.csrf(request.cookies["session_id"]),
+        "snapshot": snapshot, "plan": plan, "confirm_token": token, "error": error,
+    }, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@users_router.get("/users/{telegram_id}/keys/{sub_id}/edit")
+async def edit_key_page(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/", status_code=303)
+    from admin_key_edit import read
+    from xui_client import XUIClient
+    try:
+        snapshot = await asyncio.to_thread(read, DB_PATH, sub_id, telegram_id, XUIClient)
+    except Exception as exc:
+        LOG.warning("Key edit unavailable: %s", type(exc).__name__)
+        return key_edit_page(request, telegram_id, sub_id, error="Редактирование недоступно: нужна сверка ключа, версии панели и незавершённых операций.", status=409)
+    return key_edit_page(request, telegram_id, sub_id, snapshot=snapshot)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/edit")
+async def edit_key_preview(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    session = request.cookies["session_id"]
+    if not edit_previews.check(session, form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token", status_code=403)
+    from admin_key_edit import read, prepare
+    from xui_client import XUIClient
+    try:
+        snapshot = await asyncio.to_thread(read, DB_PATH, sub_id, telegram_id, XUIClient)
+        if form.get("fingerprint") != snapshot["fingerprint"]:
+            raise ValueError("Stale form")
+        plan = prepare(snapshot, str(form.get("days","")), str(form.get("traffic_gb","")), str(form.get("ip_limit","")))
+        token = edit_previews.create(session, (telegram_id, sub_id, plan))
+    except Exception as exc:
+        LOG.warning("Key edit preview rejected: %s",type(exc).__name__)
+        return key_edit_page(request,telegram_id,sub_id,error="Проверьте параметры и состояние ключа. Откройте форму заново.",status=409)
+    return key_edit_page(request,telegram_id,sub_id,snapshot=snapshot,plan=plan,token=token)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/edit/confirm")
+async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not edit_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from admin_key_edit import apply
+    from xui_client import XUIClient
+    try:
+        _, target_id, plan=edit_previews.take(session,form.get("confirm_token",""),telegram_id)
+        if target_id!=sub_id:
+            raise ValueError("Key changed")
+        result=await asyncio.to_thread(apply,DB_PATH,plan,XUIClient)
+    except Exception as exc:
+        LOG.warning("Key edit rejected: %s",type(exc).__name__)
+        return key_edit_page(request,telegram_id,sub_id,error="Изменение не выполнено. Проверьте состояние ключа.",status=409)
+    if result=="review":
+        return key_edit_page(request,telegram_id,sub_id,error="Изменение требует сверки. Повтор и продление заблокированы до проверки журнала.",status=409)
+    if result=="done":
+        log_admin_action(None,"edit_key",f"Изменены параметры ключа #{sub_id} пользователя {telegram_id}")
+    from urllib.parse import urlencode
+    return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Параметры сохранены" if result=="done" else "Изменений нет"}),status_code=303)
 
 
 # ============ УДАЛЕНИЕ КЛЮЧА ============

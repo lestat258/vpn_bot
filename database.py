@@ -343,6 +343,8 @@ def init_db():
             ensure_trial_schema(conn)
             from manual_key_terms import ensure_schema as ensure_manual_terms
             ensure_manual_terms(conn)
+            from admin_key_edit import ensure_schema as ensure_admin_key_edit
+            ensure_admin_key_edit(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

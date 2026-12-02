@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h2>Параметры ключа №{{ sub_id }}</h2>
+    <a class="btn btn-secondary" href="/users/{{ telegram_id }}">← Назад</a>
+</div>
+{% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
+{% if snapshot %}
+<div class="card mb-3"><div class="card-header">Текущие параметры в 3x-ui</div><div class="card-body">
+    <p>Срок: {% if snapshot.end == '' %}Бессрочно{% else %}{{ snapshot.end|display_date(with_time=true) }}{% endif %}</p>
+    <p>Трафик: {% if snapshot.traffic_gb == 0 %}Безлимит{% else %}{{ snapshot.traffic_gb|ru_number }} ГБ{% endif %}</p>
+    <p>Лимит IP: {% if snapshot.ip_limit == 0 %}Без ограничений{% else %}{{ snapshot.ip_limit|ru_number }}{% endif %}</p>
+</div></div>
+{% endif %}
+{% if plan %}
+<div class="card"><div class="card-header">Подтвердите изменения</div><div class="card-body">
+    <p>Новый срок: {% if plan.end == '' %}Бессрочно{% else %}{{ plan.end|display_date(with_time=true) }}{% endif %}</p>
+    <p>Трафик: {% if plan.traffic_gb == 0 %}Безлимит{% else %}{{ plan.traffic_gb|ru_number }} ГБ{% endif %}</p>
+    <p>IP: {% if plan.ip_limit == 0 %}Без ограничений{% else %}{{ plan.ip_limit|ru_number }}{% endif %}</p>
+    <p>UUID, SubID и ссылка сохраняются. Оплата не списывается. Трафик не сбрасывается.</p>
+    <form method="POST" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/edit/confirm">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm_token" value="{{ confirm_token }}">
+        <button class="btn btn-success w-100" type="submit">Подтвердить</button>
+    </form>
+</div></div>
+{% elif snapshot %}
+<div class="card"><div class="card-header">Новые индивидуальные параметры</div><div class="card-body">
+    <form method="POST" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/edit" class="row g-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fingerprint" value="{{ snapshot.fingerprint }}">
+        <div class="col-md-4"><label class="form-label">Срок с текущего дня</label><input class="form-control" name="days" value="/skip" required maxlength="20"><small>0 — бессрочно; /skip — сохранить дату</small></div>
+        <div class="col-md-4"><label class="form-label">Трафик, ГБ</label><input class="form-control" name="traffic_gb" value="/skip" required maxlength="30"><small>0 — безлимит; /skip — сохранить лимит</small></div>
+        <div class="col-md-4"><label class="form-label">Лимит IP</label><input class="form-control" name="ip_limit" value="/skip" required maxlength="20"><small>0 — без ограничений; /skip — сохранить лимит</small></div>
+        <div class="col-12"><button class="btn btn-primary w-100" type="submit">Проверить изменения</button></div>
+    </form>
+</div></div>
+{% endif %}
+{% endblock %}
