@@ -117,6 +117,8 @@ def overview(path):
                 "repair_gate":os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1",
                 "archive_gate":os.environ.get("VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED")=="1",
                 "orphan_gate":os.environ.get("VPN4US_ORPHAN_REMOVE_ACTIVATED")=="1",
+                "recovery_gate":os.environ.get("VPN4US_MISSING_RESTORE_ACTIVATED")=="1",
+                "snapshot_count":db.execute("SELECT count(*) FROM active_key_snapshots").fetchone()[0] if table_exists(db,"active_key_snapshots") else 0,
                 "reports":reports,"journal":journal[:50]}
 
 

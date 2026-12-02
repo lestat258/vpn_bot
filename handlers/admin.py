@@ -2302,6 +2302,8 @@ async def _sync_show(callback,notice=""):
             lines.extend(f"{service.label(k)}: {v}" for k,v in report["counts"].items())
             if kind=="sync":
                 lines.extend(f"{service.label(k)}: {v}" for k,v in report.get("unlinked_counts",{}).items())
+    lines.append(f"Резервных копий ключей: {data['snapshot_count']}")
+    lines.append("Восстановление отсутствующих: "+("разрешено" if data["recovery_gate"] else "заблокировано на сервере"))
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🔍 Панель → БД: сверка и трафик",callback_data="admin_sync_scan_sync")],
         [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],

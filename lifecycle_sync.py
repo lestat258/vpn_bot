@@ -148,15 +148,18 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             if (preview or expected_preview is not None) and status!="EXPIRY_DIFFERS":
                 raise ValueError("No eligible expiry difference")
             if status in ("MATCH","UNLIMITED_OK","LEGACY_EXPIRY_MATCH"):
+                from missing_key_restore import read_backup,store_backup,invalidate
+                with closing(sqlite3.connect(path)) as db:
+                    backup_installed=table_exists(db,"active_key_snapshots")
+                saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if backup_installed and status in ("MATCH","UNLIMITED_OK") else None
                 with tx(path) as db:
                     if eligible(db,sid,owner)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
                         raise ValueError("Subscription changed")
-                    from missing_key_restore import capture,invalidate
                     if not save_traffic(db,sid,used,previous):
                         invalidate(db,sid)
                         return "TRAFFIC_COUNTER_DECREASED"
                     if status in ("MATCH","UNLIMITED_OK"):
-                        capture(db,path,api,key,ids,limits,used/1024**3,desired,now)
+                        store_backup(db,key,ids,limits,desired,now,saved)
                     else:
                         invalidate(db,sid)
                 return status

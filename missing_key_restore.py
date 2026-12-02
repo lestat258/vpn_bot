@@ -64,20 +64,29 @@ def invalidate(db,sid):
         db.execute("DELETE FROM active_key_snapshots WHERE subscription_id=?",(sid,))
 
 
-def capture(db,path,api,key,ids,limits,previous,expiry,now):
-    """Call under the subscription lock and local transaction after exact sync."""
-    if not table(db,"active_key_snapshots"):
-        return False
+def read_backup(path,api,key,ids,limits,previous,expiry,now):
+    """Perform remote reads outside the SQLite write transaction."""
     if expiry is None or (expiry!=0 and expiry<=now):
-        invalidate(db,key["id"])
-        return False
+        return None
     try:
         assert_supported(api)
         saved=read_snapshot(api,key,ids,limits,previous,expiry,enabled=True)
         if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
             raise ValueError("Inbound policy changed")
-        bound=binding(db,key,ids,limits,expiry)
+        return saved
     except Exception:
+        return None
+
+
+def store_backup(db,key,ids,limits,expiry,now,saved):
+    if not table(db,"active_key_snapshots"):
+        return False
+    if saved is None:
+        invalidate(db,key["id"])
+        return False
+    try:
+        bound=binding(db,key,ids,limits,expiry)
+    except ValueError:
         invalidate(db,key["id"])
         return False
     db.execute("""INSERT INTO active_key_snapshots(subscription_id,digest,client_json,inbound_ids_json,used_bytes,captured_ms)
@@ -86,6 +95,10 @@ def capture(db,path,api,key,ids,limits,previous,expiry,now):
         used_bytes=excluded.used_bytes,captured_ms=excluded.captured_ms""",
         (key["id"],bound,saved["client_json"],saved["inbound_ids_json"],saved["used_bytes"],now))
     return True
+
+
+def capture(db,path,api,key,ids,limits,previous,expiry,now):
+    return store_backup(db,key,ids,limits,expiry,now,read_backup(path,api,key,ids,limits,previous,expiry,now))
 
 
 def facts(db,sid,owner,now):
@@ -166,6 +179,16 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                         or binding(db,key,ids,limits,expiry)!=saved["digest"]
                         or not activated()):
                         raise ValueError("Entitlement changed")
+                    # Re-read limits and usage, not the values from the preview.
+                    from vpn_creation_guard import gb_to_bytes
+                    current=db.execute("""SELECT t.traffic_gb,t.ip_limit,s.traffic_used_gb
+                        FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id WHERE s.id=?""",(sid,)).fetchone()
+                    individual=db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms WHERE subscription_id=?",(sid,)).fetchone() if table(db,"manual_subscription_terms") else None
+                    if not current:
+                        raise ValueError("Tariff unavailable")
+                    traffic,ip=tuple(individual) if individual else tuple(current[:2])
+                    if (gb_to_bytes(traffic),ip)!=limits or current[2]!=previous:
+                        raise ValueError("Limits or traffic changed")
                     # Reject changed backup even if the primary key still matches.
                     row=db.execute("SELECT * FROM active_key_snapshots WHERE subscription_id=?",(sid,)).fetchone()
                     if not row or dict(row)!=saved:

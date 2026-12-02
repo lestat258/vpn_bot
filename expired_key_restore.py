@@ -91,7 +91,7 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
             or tuple(json.loads(archive["inbound_ids_json"]))!=ids):
         raise ValueError("Archived identity or membership mismatch")
     old_ms=expiry
-    if type(client["expiryTime"]) is not int or old_ms<=0 or abs(client["expiryTime"]-old_ms)>1:
+    if type(client["expiryTime"]) is not int or old_ms<0 or (not enabled and old_ms==0) or abs(client["expiryTime"]-old_ms)>1:
         raise ValueError("Archived expiry mismatch")
     for field in ("totalGB","limitIp","reset","limitHwid"):
         if type(client[field]) is not int or client[field]<0:

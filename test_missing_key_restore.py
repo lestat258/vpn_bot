@@ -72,6 +72,16 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM missing_key_restores").fetchone(),("done",))
             self.assertEqual(db.execute("SELECT sub_url FROM subscriptions").fetchone(),("https://sub.invalid/old-sub",))
 
+    def test_unlimited_roundtrip(self):
+        self.expiry=0
+        self.f.client["expiryTime"]=0
+        self.client=dict(self.f.client)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date=''")
+        self.save()
+        self.assertEqual(self.apply(self.preview()),"MISSING_RESTORED")
+        self.assertEqual(self.f.client,self.client)
+
     def test_no_backup(self):
         self.f.client=None
         with self.assertRaises(ValueError):self.preview()
