@@ -106,10 +106,10 @@ def classify(subscriptions, snapshots):
 
 
 def fetch_snapshot(url, token):
-    from services.xui_client import XUIClient
+    from xui_client import XUIClient
     client = XUIClient(url=url, api_token=token, verify_ssl=True)
     try:
-        return index_snapshot(client.get_inbounds())
+        return index_snapshot(client.get_inbounds(use_cache=False))
     finally:
         client.session.close()
 

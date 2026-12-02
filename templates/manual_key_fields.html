@@ -1,0 +1,28 @@
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="col-md-6">
+    <label class="form-label">Тариф</label>
+    <select name="tariff_id" class="form-select" required>
+        <option value="">Выберите тариф</option>
+        {% for t in tariffs %}
+        <option value="{{ t[0] }}">{{ t[1] }}{% if t[1]|trim|lower == 'admin tariff' %} — только администратор{% else %} — {{ t[2]|ru_money }} ₽ / {{ t[3]|ru_number }} дн.{% endif %}</option>
+        {% endfor %}
+    </select>
+</div>
+<div class="col-md-6">
+    <label class="form-label">Срок действия, дней</label>
+    <input type="text" name="days" class="form-control" value="/skip" required maxlength="20" aria-describedby="days-hint">
+    <small id="days-hint" class="text-muted">0 — бессрочно; /skip — срок тарифа</small>
+</div>
+<div class="col-md-6">
+    <label class="form-label">Трафик, ГБ</label>
+    <input type="text" name="traffic_gb" class="form-control" value="/skip" required maxlength="30" aria-describedby="traffic-hint">
+    <small id="traffic-hint" class="text-muted">0 — безлимит; /skip — лимит тарифа</small>
+</div>
+<div class="col-md-6">
+    <label class="form-label">Лимит IP</label>
+    <input type="text" name="ip_limit" class="form-control" value="/skip" required maxlength="20" aria-describedby="ip-hint">
+    <small id="ip-hint" class="text-muted">0 — без ограничений; /skip — лимит тарифа</small>
+</div>
+<div class="col-12">
+    <button type="submit" class="btn btn-primary w-100">Проверить и подтвердить выдачу</button>
+</div>

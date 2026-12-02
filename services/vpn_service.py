@@ -141,7 +141,8 @@ class VPNService:
             from vpn_issue_journal import start_issue
             _vpn4us_issue_id = start_issue(DB_PATH, telegram_id, int(best_server['id']), email, tariff_id,
                                             allow_additional_key=allow_additional_key)
-            result = await asyncio.to_thread(xui._request, 'POST', '/panel/api/clients/add', client_data)
+            result = await asyncio.to_thread(xui._request, 'POST', '/panel/api/clients/add', client_data,
+                                             **({"retries": 1} if manual_issue else {}))
 
             # stage7c: no fallback, no whole-inbound writes, never auto-retry
             from vpn_client_verify import confirm_vless_client
