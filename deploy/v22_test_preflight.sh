@@ -30,7 +30,14 @@ systemctl is-active --quiet "$panel"
 echo "Isolated panel service: active, private network"
 cd "$app"
 runuser -u vpn4us-test -- env VPN4US_DATA_DIR="$data" VPN4US_PAYMENT_MODE=test PYTHONDONTWRITEBYTECODE=1 "$app/venv/bin/python" - <<'PY'
-import logging,sqlite3
+import logging,sqlite3,sys
+# Do not emit exception details from HTTP clients: a Telegram URL contains a token.
+def safe_error(kind, error, traceback):
+    if kind is AssertionError:
+        print("BLOCKED: "+str(error),file=sys.stderr)
+    else:
+        print("BLOCKED: "+kind.__name__,file=sys.stderr)
+sys.excepthook=safe_error
 from contextlib import closing
 from runtime_config import DB_PATH
 from encryption import decrypt
