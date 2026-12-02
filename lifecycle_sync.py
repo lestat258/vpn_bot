@@ -250,6 +250,11 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
             sid=item["subscription_id"]
             row=local[sid]
             status=item["status"]
+            from expired_key_restore import state_for
+            archived=state_for(path,sid)
+            if archived in ("archived","archiving","restoring","review"):
+                status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
+                        "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
                     status=reconcile_one(path,sid,row["telegram_id"],api_factory,

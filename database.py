@@ -349,6 +349,8 @@ def init_db():
             ensure_expired_archive(conn)
             from lifecycle_sync import ensure_schema as ensure_lifecycle_sync
             ensure_lifecycle_sync(conn)
+            from expired_key_archive import ensure_schema as ensure_archive_history
+            ensure_archive_history(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

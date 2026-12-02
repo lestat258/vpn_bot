@@ -148,7 +148,8 @@ def verify_restored(api,key,ids,expected,used_bytes):
             settings=json.loads(settings)
         item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
         for field in ("expiryTime","totalGB","limitIp","enable","flow"):
-            if item.get(field)!=expected[field] or type(item.get(field)) is not type(expected[field]):
+            actual=item.get(field,"") if field=="flow" else item.get(field)
+            if actual!=expected[field] or type(actual) is not type(expected[field]):
                 raise ValueError("Restored inbound settings differ")
 
 
