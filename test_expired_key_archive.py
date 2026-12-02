@@ -111,6 +111,14 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.one()
         self.assertFalse(self.posts())
 
+    def test_legacy_expiry_without_evidence_is_protected(self):
+        end=datetime.fromtimestamp(self.old/1000,timezone.utc).replace(tzinfo=None).isoformat()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date=?",(end,))
+        with self.assertRaises(ValueError):self.one()
+        self.assertEqual(run_cycle(self.path,self.factory,clock=lambda:NOW)["counts"],{"EXPIRY_TIME_UNVERIFIED":1})
+        self.assertFalse(self.posts())
+
     def test_archive_and_paid_restore_roundtrip(self):
         self.assertEqual(self.one(),"ARCHIVED")
         self.assertEqual(state_for(self.path,1),"archived")

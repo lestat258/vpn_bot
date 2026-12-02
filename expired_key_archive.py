@@ -18,7 +18,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from admin_key_removal import configured_servers, absent_on_panel, verify_memberships
-from admin_key_edit import assert_supported, local_expiry
+from admin_key_edit import assert_supported
+from subscription_expiry_evidence import reference,require_reference,candidates as possible_epochs
 from expired_key_restore import FIELDS, snapshot_payload, state
 from inbound_policy import select_for_server
 from lifecycle_sync import eligible, setting, tx, table_exists
@@ -57,7 +58,7 @@ def activated(db):
 def facts(db,sid,owner,now):
     key,ids,limits,previous=eligible(db,sid,owner)
     delay=grace_days(db)
-    expiry=local_expiry(key)
+    expiry=require_reference(db,sid,key["end_date"])
     if not key["end_date"] or expiry<=0 or expiry+delay*DAY_MS>now:
         raise ValueError("Grace period not complete or unlimited")
     if key["auto_renew"]!=0:
@@ -67,7 +68,7 @@ def facts(db,sid,owner,now):
     # Identity-proven legacy rows are deliberately not promoted here.
     if not db.execute("SELECT 1 FROM tariffs WHERE is_active=1 AND price_rub>0 AND duration_days>0 AND lower(trim(name))<>'admin tariff' LIMIT 1").fetchone():
         raise ValueError("No purchasable restoration tariff")
-    return key,ids,limits,previous,configured_servers(db),delay
+    return key,ids,limits,previous,configured_servers(db),delay,expiry
 
 
 # Reject unsupported nondefault settings. Do not silently drop fields that affect
@@ -83,7 +84,7 @@ def empty(value):
     return value is None or value is False or value=="" or value==0 or value==[] or value=={}
 
 
-def read_snapshot(api,key,ids,limits,previous):
+def read_snapshot(api,key,ids,limits,previous,expiry):
     reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""),retries=1)
     if not isinstance(reply,dict) or reply.get("success") is not True:
         raise ValueError("Client unavailable")
@@ -115,7 +116,6 @@ def read_snapshot(api,key,ids,limits,previous):
     used=obj.get("usedTraffic")
     if type(used) is not int or used<0 or (previous is not None and used+1<round(previous*1024**3)):
         raise ValueError("Unconfirmed traffic")
-    expiry=local_expiry(key)
     updated=raw.get("updatedAt",raw.get("updated_at"))
     if (raw["enable"] is not False or type(raw["expiryTime"]) is not int or abs(raw["expiryTime"]-expiry)>1
         or type(updated) is not int or updated<expiry):
@@ -128,7 +128,7 @@ def read_snapshot(api,key,ids,limits,previous):
     saved["id"]=identity
     archive={"client_json":json.dumps(saved,sort_keys=True),"inbound_ids_json":json.dumps(list(ids)),
              "used_bytes":used}
-    snapshot_payload(key,archive,ids)
+    snapshot_payload(key,archive,ids,expiry)
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
     for row in rows:
@@ -160,11 +160,11 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
         with closing(sqlite3.connect(path,timeout=10)) as db:
             db.row_factory=sqlite3.Row
             original=facts(db,sid,owner,now)
-        key,ids,limits,previous,servers,delay=original
+        key,ids,limits,previous,servers,delay,expiry=original
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             assert_supported(api)
-            saved=read_snapshot(api,key,ids,limits,previous)
+            saved=read_snapshot(api,key,ids,limits,previous,expiry)
             if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
                 raise ValueError("Restoration policy differs")
             for server_id,url,token,_ in servers:
@@ -178,7 +178,7 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
                 finally:
                     other.session.close()
             # Fresh independent sample immediately before registering deletion.
-            if read_snapshot(api,key,ids,limits,previous)!=saved:
+            if read_snapshot(api,key,ids,limits,previous,expiry)!=saved:
                 raise ValueError("Client changed during preview")
             with tx(path) as db:
                 if facts(db,sid,owner,now)!=original:
@@ -246,13 +246,20 @@ def run_cycle(path,api_factory=None,*,apply=False,clock=None):
                 WHERE is_active=1 AND managed_by_vpn4us=1 AND auto_renew=0 AND end_date<>''
                 ORDER BY end_date,id""").fetchall()
             candidates=[]
+            unresolved=[]
             for sid,owner,end in rows:
                 try:
-                    if int(datetime.fromisoformat(end).timestamp()*1000)+delay*DAY_MS<=now and state(db,sid) in (None,"restored"):
+                    if state(db,sid) not in (None,"restored"):
+                        continue
+                    expiry=reference(db,sid,end)
+                    if expiry is None:
+                        if min(possible_epochs(end))+delay*DAY_MS<=now:
+                            unresolved.append(sid)
+                    elif expiry+delay*DAY_MS<=now:
                         candidates.append((sid,owner))
                 except (ValueError,TypeError,OverflowError):
-                    continue
-        details=[]
+                    unresolved.append(sid)
+        details=[{"subscription_id":sid,"status":"EXPIRY_TIME_UNVERIFIED"} for sid in unresolved]
         attempts=0
         for sid,owner in candidates:
             if enabled and attempts>=MAX_DELETIONS:

@@ -76,7 +76,7 @@ FIELDS=("email","id","subId","enable","expiryTime","totalGB","limitIp",
         "flow","security","tgId","comment","group","reset","limitHwid")
 
 
-def snapshot_payload(key,archive,ids):
+def snapshot_payload(key,archive,ids,expiry):
     client=json.loads(archive["client_json"])
     if not isinstance(client,dict) or set(client)-set(FIELDS):
         raise ValueError("Unsupported archived client settings")
@@ -90,7 +90,7 @@ def snapshot_payload(key,archive,ids):
             or client["enable"] is not False
             or tuple(json.loads(archive["inbound_ids_json"]))!=ids):
         raise ValueError("Archived identity or membership mismatch")
-    old_ms=int(datetime.fromisoformat(key["end_date"]).timestamp()*1000)
+    old_ms=expiry
     if type(client["expiryTime"]) is not int or old_ms<=0 or abs(client["expiryTime"]-old_ms)>1:
         raise ValueError("Archived expiry mismatch")
     for field in ("totalGB","limitIp","reset","limitHwid"):
@@ -117,7 +117,9 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
             or key["is_active"]!=1 or refund_blocks(db,sid) or pending(db,sid)
             or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()):
         raise ValueError("Archived entitlement unavailable")
-    if int(datetime.fromisoformat(key["end_date"]).timestamp()*1000)>now:
+    from subscription_expiry_evidence import require_reference
+    expiry=require_reference(db,sid,key["end_date"])
+    if expiry>now:
         raise ValueError("Subscription has not expired")
     paid_claim(db,payment_id,owner,tariff_id,days)
     # No duplicate local identity anywhere, even inactive historical rows.
@@ -125,7 +127,7 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
             (xui_email=? OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
             (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
         raise ValueError("Duplicate local identity")
-    client=snapshot_payload(key,archive,ids)
+    client=snapshot_payload(key,archive,ids,expiry)
     return key,ids,dict(archive),client,configured_servers(db)
 
 
@@ -181,7 +183,8 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
                 raise ValueError("Inbound policy changed; restore requires review")
             expiry_ms=now+days*DAY_MS
-            end=datetime.fromtimestamp(expiry_ms/1000,tz=datetime.fromisoformat(key["end_date"]).tzinfo)
+            from subscription_expiry_evidence import next_end,record
+            end=next_end(key["end_date"],client["expiryTime"],expiry_ms)
             client.update(expiryTime=expiry_ms,enable=True)
             with tx(path) as db:
                 current=load(db,sid,owner,payment_id,tariff_id,days,now)
@@ -212,6 +215,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                         WHERE id=? AND telegram_id=? AND end_date=? AND is_active=1""",
                         (end.isoformat(),tariff_id,sid,owner,key["end_date"])).rowcount!=1:
                         raise ValueError("Subscription update not confirmed")
+                    record(db,sid,end.isoformat(),expiry_ms,"restore")
                     if db.execute("""UPDATE expired_key_archives SET state='restored',updated_at=CURRENT_TIMESTAMP
                         WHERE subscription_id=? AND state='restoring' AND payment_id=?""",(sid,payment_id)).rowcount!=1:
                         raise ValueError("Restore journal changed")

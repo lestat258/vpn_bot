@@ -92,6 +92,9 @@ class VPNService:
 
             end_date = None if manual_issue and days == 0 else datetime.now() + timedelta(days=days)
             expiry_timestamp = 0 if end_date is None else int(end_date.timestamp() * 1000)
+            from subscription_expiry_evidence import compatible,record
+            if not compatible(end_date.isoformat() if end_date is not None else "",expiry_timestamp):
+                raise ValueError("Unsupported expiry timezone")
 
             # Получаем ВСЕ активные инбаунды
             # vpn4us stage4b: configured inbound policy (fail closed)
@@ -239,6 +242,7 @@ class VPNService:
             from vpn_issue_journal import finalize_issue
             finalize_issue(c, _vpn4us_issue_id, int(best_server['id']), telegram_id,
                            email, _vpn4us_sub_pk, real_uuid, subid)
+            record(conn,subscription_id,end_date.isoformat() if end_date is not None else "",expiry_timestamp,"issue")
             conn.commit()
             conn.close()
 

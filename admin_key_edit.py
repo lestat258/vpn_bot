@@ -14,6 +14,7 @@ from admin_key_removal import target, pending, verify_memberships
 from subscription_renewal import renewal_lock, client_state
 from manual_key_terms import parse_term, require_schema
 from vpn_creation_guard import gb_to_bytes
+from subscription_expiry_evidence import matches,compatible,record
 
 
 def ensure_schema(db):
@@ -66,7 +67,11 @@ def assert_supported(api):
 
 
 def local_expiry(key):
-    return 0 if key["end_date"] == "" else int(datetime.fromisoformat(key["end_date"]).timestamp()*1000)
+    from subscription_expiry_evidence import candidates
+    values=candidates(key["end_date"])
+    if len(values)!=1:
+        raise ValueError("Expiry timezone requires evidence")
+    return values[0]
 
 
 def verified_state(api, key, ids):
@@ -106,11 +111,13 @@ def read(path, sid, owner, api_factory):
     try:
         assert_supported(api)
         client, used = verified_state(api, key, ids)
-        if abs(client["expiryTime"] - local_expiry(key)) > 1:
-            raise ValueError("Local expiry differs from panel")
+        with closing(sqlite3.connect(path,timeout=15)) as db:
+            if not matches(db,sid,key["end_date"],client["expiryTime"],allow_legacy=True):
+                raise ValueError("Local expiry differs from panel")
         return {"subscription_id": sid, "owner": owner,
                 "fingerprint": fingerprint(key, ids, client),
-                "end": key["end_date"], "traffic_gb": client["totalGB"]/(1024**3),
+                "end": key["end_date"], "expiry_ms":client["expiryTime"],
+                "traffic_gb": client["totalGB"]/(1024**3),
                 "ip_limit": client["limitIp"], "used_bytes": used}
     finally:
         api.session.close()
@@ -124,7 +131,9 @@ def prepare(snapshot, days, traffic, ip, *, now=None):
     if days != "/skip":
         issued_days = parse_term(days, None, "days")
         expiry = "" if issued_days == 0 else (now + timedelta(days=issued_days)).isoformat()
-    end_ms = 0 if expiry == "" else int(datetime.fromisoformat(expiry).timestamp()*1000)
+    end_ms = snapshot["expiry_ms"] if days=="/skip" else (0 if expiry=="" else int(datetime.fromisoformat(expiry).timestamp()*1000))
+    if not compatible(expiry,end_ms):
+        raise ValueError("Expiry timezone unsupported")
     traffic = parse_term(traffic, snapshot["traffic_gb"], "traffic")
     ip = parse_term(ip, snapshot["ip_limit"], "ip")
     total_bytes = gb_to_bytes(traffic)
@@ -145,8 +154,13 @@ def apply(path, plan, api_factory):
         try:
             assert_supported(api)
             before, used = verified_state(api, key, ids)
-            if fingerprint(key, ids, before) != snap["fingerprint"] or abs(before["expiryTime"]-local_expiry(key))>1:
-                raise ValueError("Preview stale; no panel changes")
+            with closing(sqlite3.connect(path,timeout=15)) as db:
+                if (fingerprint(key,ids,before)!=snap["fingerprint"]
+                    or before["expiryTime"]!=snap["expiry_ms"]
+                    or not matches(db,sid,key["end_date"],before["expiryTime"],allow_legacy=True)):
+                    raise ValueError("Preview stale; no panel changes")
+            if not compatible(plan["end"],plan["expiry_ms"]):
+                raise ValueError("Requested expiry inconsistent")
             total = gb_to_bytes(plan["traffic_gb"])
             if total and total <= used:
                 raise ValueError("Traffic cap no longer exceeds usage")
@@ -186,6 +200,7 @@ def apply(path, plan, api_factory):
                         WHEN ?='' THEN 0 ELSE auto_renew END WHERE id=? AND telegram_id=?""",
                         (plan["end"],plan["end"],sid,owner)).rowcount != 1:
                         raise ValueError("Local update not confirmed")
+                    record(db,sid,plan["end"],plan["expiry_ms"],"admin_edit")
                     db.execute("""INSERT INTO manual_subscription_terms
                         (subscription_id,traffic_gb,ip_limit,issued_days) VALUES(?,?,?,?)
                         ON CONFLICT(subscription_id) DO UPDATE SET traffic_gb=excluded.traffic_gb,

@@ -18,7 +18,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from admin_key_removal import target, pending, configured_servers
-from admin_key_edit import assert_supported, local_expiry, verified_state
+from admin_key_edit import assert_supported, verified_state
+from subscription_expiry_evidence import reference,compatible
 from expired_key_restore import blocks_membership_sync as archive_blocked
 from key_inventory import classify,index_snapshot
 from subscription_renewal import renewal_lock
@@ -102,13 +103,14 @@ def eligible(db,sid,owner):
     return key,ids,(gb_to_bytes(traffic),ip),limits[2]
 
 
-def inspect(client,key,limits,now):
-    desired=local_expiry(key)
+def inspect(client,key,limits,now,desired):
     actual=client["expiryTime"]
-    if desired<0 or actual<0:
+    if actual<0 or (desired is not None and desired<0):
         return "EXPIRY_UNSUPPORTED"
     if (client["totalGB"],client["limitIp"])!=limits:
         return "LIMITS_DIFFER"
+    if desired is None:
+        return "LEGACY_EXPIRY_MATCH" if compatible(key["end_date"],actual) else "EXPIRY_TIME_UNVERIFIED"
     if desired==0:
         return "UNLIMITED_OK" if actual==0 else "UNLIMITED_CONFLICT"
     if actual==0:
@@ -135,17 +137,18 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             db.row_factory=sqlite3.Row
             key,ids,limits,previous=eligible(db,sid,owner)
             servers=configured_servers(db)
+            desired=reference(db,sid,key["end_date"])
         if expected_servers is not None and servers!=expected_servers:
             raise ValueError("Server configuration changed")
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             before,used=verified_state(api,key,ids)
-            status=inspect(before,key,limits,now)
+            status=inspect(before,key,limits,now,desired)
             if (preview or expected_preview is not None) and status!="EXPIRY_DIFFERS":
                 raise ValueError("No eligible expiry difference")
-            if status in ("MATCH","UNLIMITED_OK"):
+            if status in ("MATCH","UNLIMITED_OK","LEGACY_EXPIRY_MATCH"):
                 with tx(path) as db:
-                    if eligible(db,sid,owner)!=(key,ids,limits,previous):
+                    if eligible(db,sid,owner)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
                         raise ValueError("Subscription changed")
                     if not save_traffic(db,sid,used,previous):
                         return "TRAFFIC_COUNTER_DECREASED"
@@ -173,13 +176,15 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             after_check,used=verified_state(api,key,ids)
             if after_check!=before:
                 raise ValueError("Panel state changed before repair")
-            desired=local_expiry(key)
+            if desired is None:
+                raise ValueError("Expiry timezone not established")
             if desired<=time.time_ns()//1000000 and clock is None:
                 raise ValueError("Expiry crossed during verification")
             digest=hashlib.sha256(json.dumps([key,ids,limits,servers,before],sort_keys=True,default=str).encode()).hexdigest()
             receipt={"fingerprint":digest,"subscription_id":sid,"before_ms":before["expiryTime"],"desired_ms":desired}
             with tx(path) as db:
-                if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
+                if (eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers
+                    or reference(db,sid,key["end_date"])!=desired):
                     raise ValueError("Local state changed")
                 if preview:
                     return receipt

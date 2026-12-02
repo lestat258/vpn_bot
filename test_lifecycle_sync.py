@@ -72,6 +72,33 @@ class SyncTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:self.assertEqual(db.execute("SELECT traffic_used_gb FROM subscriptions").fetchone(),(2.0,))
         self.assertFalse(self.posts())
 
+    def test_legacy_naive_utc_or_moscow_never_auto_repaired(self):
+        from datetime import timedelta
+        for offset in (0,3):
+            naive=(datetime.fromtimestamp(END/1000,timezone.utc)+timedelta(hours=offset)).replace(tzinfo=None).isoformat()
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE subscriptions SET end_date=? WHERE id=1",(naive,))
+            self.client["expiryTime"]=END
+            with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+                self.assertEqual(self.one(True),"LEGACY_EXPIRY_MATCH")
+                with self.assertRaises(ValueError):
+                    reconcile_one(self.path,1,10,self.factory,preview=True,clock=lambda:NOW)
+                self.client["expiryTime"]=END+86400000
+                self.assertEqual(self.one(True),"EXPIRY_TIME_UNVERIFIED")
+        self.assertFalse(self.posts())
+
+    def test_confirmed_legacy_epoch_repairs_only_real_difference(self):
+        from subscription_expiry_evidence import record
+        end=datetime.fromtimestamp(END/1000,timezone.utc).replace(tzinfo=None).isoformat()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date=? WHERE id=1",(end,))
+            record(db,1,end,END,"issue")
+        self.assertEqual(self.one(),"MATCH")
+        self.client["expiryTime"]+=86400000
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            self.assertEqual(self.one(True),"EXPIRY_REPAIRED")
+        self.assertEqual(len(self.posts()),1)
+
     def test_disabled_gate_reports_only(self):
         self.client["expiryTime"]+=86400000
         with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}):
