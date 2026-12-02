@@ -13,6 +13,17 @@ for u in "${units[@]}"; do
   [[ $(systemctl show "$u" -p User --value) == vpn4us-test ]]
   [[ $(systemctl show "$u" -p WorkingDirectory --value) == "$app" ]]
   systemctl is-active --quiet "$u"
+  p=$(systemctl show "$u" -p MainPID --value)
+  [[ $p =~ ^[1-9][0-9]*$ ]]
+  python3 - "$p" <<'PY'
+import sys
+from pathlib import Path
+lines=Path("/proc/"+sys.argv[1]+"/status").read_text().splitlines()
+for name in ("Uid","Gid","Groups"):
+    values=next(line.split(":",1)[1].split() for line in lines if line.startswith(name+":"))
+    if "0" in values:
+        raise SystemExit("BLOCKED: test service has root UID or GID")
+PY
 done
 prod=$(systemctl show x-ui.service -p MainPID --value)
 lab=$(systemctl show vpn4us-test-panel.service -p MainPID --value)
@@ -30,8 +41,16 @@ grep -Eq '^Panel version: v?3\.12\.0$' "$B/preflight.txt"
 cmp -s "$app/requirements.txt" "$B/stage/requirements.txt" || { echo "BLOCKED: dependency manifest differs"; exit 1; }
 "$app/venv/bin/python" -m pip check
 cat > "$B/source.py" <<'PY'
-import hashlib,json,os,shutil,stat,sys,tempfile
+import errno,grp,hashlib,json,os,pwd,shutil,stat,sys,tempfile
 from pathlib import Path
+# Existing source modes may grant group write to GID 0. Permit that
+# legacy layout only when no non-root account is a member of that group.
+root_members=set(grp.getgrgid(0).gr_mem)
+if any(p.pw_uid!=0 and (p.pw_gid==0 or p.pw_name in root_members) for p in pwd.getpwall()):
+    raise SystemExit("BLOCKED: non-root account belongs to GID 0")
+if any(pwd.getpwnam(name).pw_uid!=0 for name in root_members):
+    raise SystemExit("BLOCKED: non-root supplementary member of GID 0")
+
 B=Path(__file__).resolve().parent
 app=Path("/opt/vpn4us-test")
 stage=B/"stage"
@@ -49,11 +68,23 @@ def allowed(p):
     return False
 def safe(p,root):
     for q in (p,*p.parents):
-        if q==root:break
         if q.is_symlink():raise ValueError("Symlink in source path")
         if q.exists():
-            if q==p and (not q.is_file() or q.stat().st_nlink!=1):raise ValueError("Unsafe source")
+            st=q.stat()
+            if q==p and (not q.is_file() or st.st_nlink!=1):raise ValueError("Unsafe source")
             if q!=p and not q.is_dir():raise ValueError("Unsafe parent")
+            if st.st_uid!=0 or st.st_gid!=0 or stat.S_IMODE(st.st_mode)&0o002:
+                raise ValueError("Non-root ownership or world write: "+str(q))
+            for attr in ("system.posix_acl_access","system.posix_acl_default"):
+                try:
+                    acl=os.getxattr(q,attr,follow_symlinks=False)
+                except OSError as exc:
+                    if exc.errno not in (errno.ENODATA,errno.ENOTSUP,errno.EOPNOTSUPP):
+                        raise
+                else:
+                    if acl:raise ValueError("Extended ACL requires review: "+str(q))
+        if q==root and root!=app:break
+        if q==Path("/"):break
 def put(src,dst,row):
     for parent in reversed(dst.parents):
         if parent==app or app not in parent.parents:
@@ -86,7 +117,7 @@ if action=="prepare":
         if old is not None:
             st=dst.stat()
             mode,uid,gid=stat.S_IMODE(st.st_mode),st.st_uid,st.st_gid
-            if uid!=0 or mode&0o022:raise ValueError("Writable source: "+str(rel))
+            if uid!=0 or gid!=0 or mode&0o002:raise ValueError("Unsafe source ownership: "+str(rel))
             backup=original/rel;backup.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(dst,backup)
         else:mode,uid,gid=0o644,0,0
@@ -110,7 +141,11 @@ elif action in ("apply","rollback"):
         rel=Path(r["path"]);dst=app/rel
         expected=r["new" if action=="apply" else "old"]
         if expected is None:dst.unlink(missing_ok=True)
-        else:put((stage if action=="apply" else original)/rel,dst,r)
+        else:
+            # Newly deployed files have group/world write removed. Rollback
+            # restores exactly the original mode saved in the manifest.
+            metadata={**r,"mode":r["mode"]&~0o022} if action=="apply" else r
+            put((stage if action=="apply" else original)/rel,dst,metadata)
         if current(dst)!=expected:raise ValueError("Write not verified")
     print("Source "+action+": OK")
 else:raise ValueError("Unknown action")
