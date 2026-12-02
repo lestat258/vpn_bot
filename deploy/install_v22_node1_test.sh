@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 app=/opt/vpn4us-test
 data=/var/lib/vpn4us-test/data
-rev=30dced4bd91c800a75cc5e95d1bf9c66eb899706
+rev=d2ebe3709269ff82cc15f8e4d02ba1052f3666ea
 units=(vpn4us-test-admin.service vpn4us-test-webhook.service vpn4us-test-bot.service)
 [[ $EUID == 0 && $(hostname -s) == node1 ]]
 exec 9>/run/vpn4us-test-release.lock
