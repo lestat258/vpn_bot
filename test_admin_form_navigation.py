@@ -93,7 +93,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
             "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit",
             "edit_text_start","edit_text_save","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
-            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days",
+            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip",
             "admin_renew_target","admin_extend_key_start","admin_extend_key_process","admin_apply_key_operation"},
             dict(types=SimpleNamespace(CallbackQuery=object,Message=object,
                  InlineKeyboardMarkup=form.types.InlineKeyboardMarkup,InlineKeyboardButton=form.types.InlineKeyboardButton),
@@ -535,6 +535,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def issue_confirmation(self):
         await self.choose_issue()
         await self.enter("/skip","admin_add_key_days")
+        await self.enter("/skip","admin_add_key_traffic")
+        await self.enter("/skip","admin_add_key_ip")
 
     async def apply_key(self):
         await self.key_callback(self.state.data[form.CONFIRM_TOKEN],"admin_apply_key_operation")
@@ -562,7 +564,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         token=self.state.data[form.CONFIRM_TOKEN]
         await self.apply_key()
         self.vpn.create_subscription.assert_awaited_once_with(telegram_id=43,tariff_id=1,days=30,
-            traffic_gb=0.0,ip_limit=3,allow_additional_key=True)
+            traffic_gb=0.0,ip_limit=3,allow_additional_key=True,manual_issue=True)
         self.bot.send_message.assert_awaited_once()
         self.assertEqual(self.bot.send_message.await_args.kwargs["chat_id"],43)
         self.assertIsNone(self.state.current)
@@ -571,6 +573,10 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_issue_back_to_days_then_tariff_selection(self):
         await self.issue_confirmation()
+        await self.press_previous()
+        self.assertEqual(self.state.current,AdminAddKey.ip_limit.state)
+        await self.press_previous()
+        self.assertEqual(self.state.current,AdminAddKey.traffic.state)
         await self.press_previous()
         self.assertEqual(self.state.current,AdminAddKey.days.state)
         await self.press_previous()

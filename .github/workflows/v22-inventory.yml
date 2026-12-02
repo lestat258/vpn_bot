@@ -14,4 +14,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v test_key_inventory
+      - run: python -m unittest -v test_key_inventory test_manual_key_terms
+      - run: python -m pip install -r requirements.txt
+      - run: |
+          d=$(mktemp -d)
+          mkdir -p "$d/data"
+          VPN4US_DATA_DIR="$d/data" python -m unittest -v test_admin_form_navigation
+          rm -rf "$d"

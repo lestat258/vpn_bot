@@ -52,7 +52,7 @@ INPUT_FIELDS = {
         (AddTariff,("name","price","days","traffic","ip_limit")),
         (EditTariff,("tariff_id","name","price","days","traffic","ip_limit")),
         (AddServer,("name","url")),
-        (AdminAddKey,("user_id","tariff_id","days")),
+        (AdminAddKey,("user_id","tariff_id","days","traffic_gb","ip_limit")),
         (AdminExtendKey,("days",)),
         (AdminDeposit,("amount",)),
         (AdminWithdraw,("amount",)),
@@ -271,7 +271,7 @@ class AdminFormNavigation(BaseMiddleware):
         if not isinstance(text, str) or not text.strip():
             await retry(event, state, "❌ Отправьте текст.")
             return
-        if text.startswith("/") and not (text == "/skip" and (current.startswith("EditTariff:") or current==AdminAddKey.days.state)):
+        if text.startswith("/") and not (text == "/skip" and (current.startswith("EditTariff:") or current in (AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state))):
             await retry(event, state, "❌ Команда не относится к этой форме.")
             return
         return await handler(event, data)

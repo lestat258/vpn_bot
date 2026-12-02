@@ -35,10 +35,21 @@ class VPNService:
         days: int,
         traffic_gb: float = 0,
         ip_limit: int = 3,
-        server_id: Optional[int] = None, *, allow_additional_key: bool = False
+        server_id: Optional[int] = None, *, allow_additional_key: bool = False, manual_issue: bool = False
     ) -> Dict[str, Any]:
         """Создает новую VPN подписку на ВСЕХ активных инбаундах сервера"""
         try:
+            if manual_issue:
+                from manual_key_terms import validate_terms, require_schema, admin_tariff
+                days, traffic_gb, ip_limit = validate_terms(days, traffic_gb, ip_limit)
+                with closing(sqlite3.connect(DB_PATH)) as check:
+                    require_schema(check)
+                    if not admin_tariff(check, tariff_id) or not check.execute(
+                        "SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0", (telegram_id,)
+                    ).fetchone():
+                        raise ValueError("Manual tariff or recipient unavailable")
+            elif type(days) is not int or days <= 0:
+                raise ValueError("Paid/trial duration must be positive")
             conn = sqlite3.connect(DB_PATH)
             c = conn.cursor()
             c.execute('SELECT username FROM users WHERE telegram_id = ?', (telegram_id,))
@@ -79,8 +90,8 @@ class VPNService:
             if not inbounds:
                 return {'success': False, 'error': 'Нет инбаундов на сервере'}
 
-            end_date = datetime.now() + timedelta(days=days)
-            expiry_timestamp = int(end_date.timestamp() * 1000)
+            end_date = None if manual_issue and days == 0 else datetime.now() + timedelta(days=days)
+            expiry_timestamp = 0 if end_date is None else int(end_date.timestamp() * 1000)
 
             # Получаем ВСЕ активные инбаунды
             # vpn4us stage4b: configured inbound policy (fail closed)
@@ -113,12 +124,15 @@ class VPNService:
                     "email": email,
                     "totalGB": gb_to_bytes(traffic_gb),
                     "expiryTime": expiry_timestamp,
-                    "limitIp": int(ip_limit or 3),
+                    "limitIp": int(ip_limit if manual_issue else (ip_limit or 3)),
                     "enable": True
                 },
                 "inboundIds": inbound_ids
             }
 
+            exact_terms = ({k: client_data["client"][k] for k in ("expiryTime","totalGB","limitIp")}
+                           if manual_issue else None)
+            verification_terms = {"expected_terms": exact_terms} if manual_issue else {}
             logger.info(f"📤 Отправляем запрос в /panel/api/clients/add")
             # vpn4us stage7c: single create attempt, fail closed
             _stage7c_snapshot = await asyncio.to_thread(xui.get_inbounds, use_cache=False)
@@ -134,7 +148,7 @@ class VPNService:
             try:
                 _stage7c_verified = await asyncio.to_thread(
                     confirm_vless_client, xui, DB_PATH, best_server['id'], inbound_ids, email,
-                    minimum_expiry_ms=expiry_timestamp,
+                    minimum_expiry_ms=expiry_timestamp, **verification_terms,
                 )
             except Exception as _stage7c_exc:
                 raise RuntimeError(
@@ -186,7 +200,7 @@ class VPNService:
             confirmed = await asyncio.to_thread(
                 confirm_vless_client, xui, DB_PATH, best_server['id'], inbound_ids, email,
                 expected_uuid=real_uuid, expected_subid=subid,
-                minimum_expiry_ms=expiry_timestamp,
+                minimum_expiry_ms=expiry_timestamp, **verification_terms,
             )
             real_uuid, subid = confirmed['uuid'], confirmed['subid']
             conn = sqlite3.connect(DB_PATH)
@@ -194,7 +208,7 @@ class VPNService:
             c.execute('''
                 INSERT INTO subscriptions (telegram_id, tariff_id, xui_client_uid, xui_email, end_date, is_active, sub_url)
                 VALUES (?, ?, ?, ?, ?, 1, ?)
-            ''', (telegram_id, tariff_id, real_uuid or subid, email, end_date.isoformat(), sub_url))
+            ''', (telegram_id, tariff_id, real_uuid or subid, email, end_date.isoformat() if end_date is not None else "", sub_url))
             # vpn4us stage6a: mark new subscription as product-owned
             _vpn4us_sub_pk = c.lastrowid
             if not isinstance(_vpn4us_sub_pk, int) or _vpn4us_sub_pk <= 0:
@@ -217,6 +231,9 @@ class VPNService:
                 [(_vpn4us_sub_pk, _vpn4us_sid, _iid) for _iid in _vpn4us_initial]
             )
             subscription_id = _vpn4us_sub_pk
+            if manual_issue:
+                from manual_key_terms import record_terms
+                record_terms(conn, subscription_id, days, traffic_gb, ip_limit)
             # vpn4us stage7d: finalize in same subscription transaction
             from vpn_issue_journal import finalize_issue
             finalize_issue(c, _vpn4us_issue_id, int(best_server['id']), telegram_id,

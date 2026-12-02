@@ -341,6 +341,8 @@ def init_db():
             ensure_payment_origin(conn)
             from vpn_issue_journal import ensure_trial_schema
             ensure_trial_schema(conn)
+            from manual_key_terms import ensure_schema as ensure_manual_terms
+            ensure_manual_terms(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

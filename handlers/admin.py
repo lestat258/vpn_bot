@@ -282,9 +282,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
     await callback.answer()
 
 def admin_issue_tariff(tariff_id):
+    from manual_key_terms import admin_tariff
     with closing(sqlite3.connect(DB_PATH)) as db:
-        return db.execute("""SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit FROM tariffs
-                             WHERE id=? AND is_active=1 AND duration_days>0""",(tariff_id,)).fetchone()
+        return admin_tariff(db, tariff_id)
 
 
 def admin_issue_owner(user_id):
@@ -304,13 +304,14 @@ async def admin_add_key_for_user(callback: types.CallbackQuery, state: FSMContex
     except ValueError:
         await callback.answer("Пользователь недоступен",show_alert=True)
         return
+    from manual_key_terms import admin_tariffs, is_admin_tariff
     with closing(sqlite3.connect(DB_PATH)) as db:
-        tariffs=db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE is_active=1 AND duration_days>0").fetchall()
+        tariffs=admin_tariffs(db)
     if not tariffs:
         await callback.answer("Нет доступных тарифов",show_alert=True)
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text=f"{t[1]} — {t[2]}₽ / {t[3]} дн.",
+        [types.InlineKeyboardButton(text=(f"🛡️ {t[1]} — только администратор" if is_admin_tariff(t[1]) else f"{t[1]} — {t[2]}₽ / {t[3]} дн."),
             callback_data=f"admin_tariff_select_{t[0]}|{user_id}")] for t in tariffs])
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,AdminAddKey.tariff_id,
@@ -336,28 +337,63 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
         await callback.answer("Тариф недоступен",show_alert=True)
         return
     await form_begin(callback,state,AdminAddKey.days,
-        f"📦 Тариф: {tariff[1]}\n📅 Дней: {tariff[3]}\n\nВведите срок в днях или /skip для стандартного:",
+        f"📦 Тариф: {tariff[1]}\n📅 Дней: {tariff[3]}\n\nВведите срок в днях (0 — бессрочно) или /skip для стандартного:",
         fields={"user_id":user_id,"tariff_id":tariff_id,"tariff":tariff})
 
 
 @router.message(AdminAddKey.days)
 async def admin_add_key_days(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term
     data=await state.get_data()
     tariff=admin_issue_tariff(data["tariff_id"])
     if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
         return
     try:
-        days=tariff[3] if message.text=="/skip" else int(message.text)
-        if not 1<=days<=36500:
-            raise ValueError
-    except (ValueError,TypeError,OverflowError):
-        await form_retry(message,state,"❌ Введите целое число от 1 до 36500 или /skip.")
+        days=parse_term(message.text,tariff[3],"days")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите целое число от 0 до 36500 или /skip.")
         return
+    await form_step(message,state,AdminAddKey.traffic,
+        f"Введите лимит трафика в ГБ.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[4]} ГБ).",days=days)
+
+
+@router.message(AdminAddKey.traffic)
+async def admin_add_key_traffic(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term
+    data=await state.get_data()
+    tariff=admin_issue_tariff(data["tariff_id"])
+    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        return
+    try:
+        traffic_gb=parse_term(message.text,tariff[4],"traffic")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите число от 0 до 1000000 или /skip.")
+        return
+    await form_step(message,state,AdminAddKey.ip_limit,
+        f"Введите лимит IP.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[5]}).",traffic_gb=traffic_gb)
+
+
+@router.message(AdminAddKey.ip_limit)
+async def admin_add_key_ip(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term, validate_terms, limit_label
+    data=await state.get_data()
+    tariff=admin_issue_tariff(data["tariff_id"])
+    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        return
+    try:
+        ip_limit=parse_term(message.text,tariff[5],"ip")
+        days, traffic_gb, ip_limit=validate_terms(data["days"],data["traffic_gb"],ip_limit)
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите целое число от 0 до 100000 или /skip.")
+        return
+    duration="Бессрочно" if days==0 else f"{days} дн."
     await form_step(message,state,AdminAddKey.confirm,
         f"Подтвердите выдачу нового ключа\n\nПользователь: {data['user_id']}\n"
-        f"Тариф: {tariff[1]}\nСрок: {days} дн.\nТрафик: {tariff[4] or '∞'} ГБ\n"
-        f"Лимит IP: {tariff[5]}\n\nОплата не списывается.",days=days)
+        f"Тариф: {tariff[1]}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
+        f"Лимит IP: {limit_label(ip_limit)}\n\nОплата не списывается.",ip_limit=ip_limit)
 
 
 @router.callback_query(F.data.startswith("user_send_message_"))
@@ -970,10 +1006,12 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
             result_text="Пользователь или тариф изменились. Откройте форму заново."
         else:
             try:
+                from manual_key_terms import validate_terms
+                days,traffic_gb,ip_limit=validate_terms(days,data["traffic_gb"],data["ip_limit"])
                 result=await vpn_service.create_subscription(telegram_id=user_id,tariff_id=tariff[0],days=days,
-                    traffic_gb=tariff[4],ip_limit=tariff[5],allow_additional_key=True)
+                    traffic_gb=traffic_gb,ip_limit=ip_limit,allow_additional_key=True,manual_issue=True)
                 if result.get("success"):
-                    date=result["end_date"].strftime("%d.%m.%Y")
+                    date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
                     result_text=f"✅ Ключ создан!\nПользователь: {user_id}\nТариф: {tariff[1]}\nДо: {date}\n\n{result['link']}"
                     try:
                         await callback.bot.send_message(chat_id=user_id,

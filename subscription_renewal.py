@@ -179,5 +179,5 @@ def renewable_subscriptions(path, owner, subscription_id=None):
 def renewal_tariff(path, tariff_id):
     with closing(sqlite3.connect(path)) as db:
         return db.execute("""SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit
-          FROM tariffs WHERE id=? AND is_active=1 AND price_rub>0 AND duration_days>0""",
+          FROM tariffs WHERE id=? AND is_active=1 AND price_rub>0 AND duration_days>0 AND lower(trim(name))<>'admin tariff'""",
           (tariff_id,)).fetchone()

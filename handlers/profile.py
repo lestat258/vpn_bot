@@ -193,6 +193,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     tariff = get_tariff_by_id(tariff_id)
     traffic_limit = tariff[4] if tariff else 0
     ip_limit = tariff[5] if tariff else 3
+    from manual_key_terms import effective_limits
+    traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
     traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, callback.from_user.id))
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
@@ -237,7 +239,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
         end_date=expiry_label,remaining=remaining_label,traffic_used=traffic_text,
-        traffic_limit=traffic_limit_str,ip_limit=ip_limit,balance=f"{user_balance:.2f}",
+        traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
 
     message = callback.message

@@ -96,7 +96,8 @@ async def process_tariff(callback: types.CallbackQuery):
 
     tariff = get_tariff_by_id(tariff_id)
 
-    if not tariff:
+    from manual_key_terms import is_admin_tariff
+    if not tariff or is_admin_tariff(tariff[1]):
         await callback.answer("Не найден")
         return
 
@@ -157,7 +158,8 @@ async def handle_renew_select(callback: types.CallbackQuery):
 
     tariff = renewal_tariff(DB_PATH, tariff_id)
 
-    if not tariff:
+    from manual_key_terms import is_admin_tariff
+    if not tariff or is_admin_tariff(tariff[1]):
         await render_screen(callback.message, "❌ Тариф не найден", parse_mode="HTML")
         await callback.answer()
         return

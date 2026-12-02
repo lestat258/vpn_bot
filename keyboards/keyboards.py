@@ -49,7 +49,7 @@ def get_tariffs_keyboard(subscription_id=None):
     """Клавиатура выбора тарифа"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    query = 'SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1'
+    query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
     if subscription_id is not None:
         query += ' AND price_rub>0 AND duration_days>0'
     if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
