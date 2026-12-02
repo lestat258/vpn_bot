@@ -506,8 +506,9 @@ async def back_to_main(callback: types.CallbackQuery):
 
 async def promo_input_error(message, state, error):
     from handlers.profile import PROMO_PROMPT
+    from form_navigation import cancel_form_keyboard
     result = await render_command(message, error + "\n\n" + PROMO_PROMPT,
-        reply_markup=get_back_keyboard("promo_achievements"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("promo_achievements"), parse_mode="HTML")
     mid = getattr(result, "message_id", None)
     if mid is not None:
         await state.update_data({FORM_SCREEN: mid})

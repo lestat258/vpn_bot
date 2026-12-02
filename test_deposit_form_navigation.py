@@ -50,6 +50,8 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         self.state.set_data.assert_awaited_once_with({form.FORM_SCREEN:7})
         self.state.set_state.assert_awaited_once_with(CustomDeposit.amount)
         self.render.assert_awaited_once()
+        button=self.render.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual((button.text,button.callback_data),("❌ Отмена","cancel_custom_deposit"))
 
     async def test_stale_start_rejected(self):
         self.screen.message_id=5
@@ -75,6 +77,8 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         await self.env["deposit_custom_amount"](self.message,self.state)
         self.command.assert_awaited_once()
         self.assertIn("Введите сумму",self.command.await_args.args[1])
+        button=self.command.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual((button.text,button.callback_data),("❌ Отмена","cancel_custom_deposit"))
         self.state.clear.assert_not_awaited()
         self.pay.assert_not_awaited()
 

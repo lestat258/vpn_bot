@@ -8,6 +8,11 @@ PROMO_STATE = EnterPromocode.waiting.state
 FORM_SCREEN = "form_screen_id"
 
 
+def cancel_form_keyboard(callback_data):
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена",callback_data=callback_data)]])
+
+
 def is_current_screen(message, screen_id, *, command=False):
     key = _key(message, command=command)
     if key is None or not isinstance(screen_id, int) or screen_id <= 0:

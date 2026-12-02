@@ -362,7 +362,7 @@ DEPOSIT_PROMPT = (
     "Минимальная сумма: <b>10 ₽</b>\n"
     "Максимальная сумма: <b>100000 ₽</b>\n\n"
     "Введите число (например: 150, 250.50):\n"
-    "Или отправьте /cancel для отмены"
+    "Для выхода нажмите «Отмена» или отправьте /cancel."
 )
 
 
@@ -374,8 +374,9 @@ async def deposit_custom(callback: types.CallbackQuery, state: FSMContext):
     if not is_current_screen(callback.message, getattr(callback.message, "message_id", None)):
         await callback.answer("Откройте актуальное меню пополнения.", show_alert=True)
         return
+    from form_navigation import cancel_form_keyboard
     result = await render_screen(callback.message, DEPOSIT_PROMPT,
-        reply_markup=get_back_keyboard("cancel_custom_deposit"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("cancel_custom_deposit"), parse_mode="HTML")
     screen_id = getattr(result, "message_id", None)
     if not is_current_screen(callback.message, screen_id):
         await callback.answer("Не удалось открыть форму. Попробуйте ещё раз.", show_alert=True)
@@ -444,9 +445,10 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     try:
         amount = validate_deposit_amount(raw.replace(",", "."))
     except ValueError:
+        from form_navigation import cancel_form_keyboard
         result = await render_command(message,
             "❌ Введите сумму от 10 до 100000 ₽, не более двух знаков после запятой.\n\n" + DEPOSIT_PROMPT,
-            reply_markup=get_back_keyboard("cancel_custom_deposit"), parse_mode="HTML")
+            reply_markup=cancel_form_keyboard("cancel_custom_deposit"), parse_mode="HTML")
         # A deleted screen may have been replaced while reporting the error.
         screen_id = getattr(result, "message_id", None)
         if screen_id is not None:
@@ -740,7 +742,7 @@ PROMO_PROMPT = (
     "Введите промокод, чтобы получить скидку на подписку.\n"
     "Промокоды действуют ограниченное время.\n\n"
     "✏️ Отправьте код промокода в этом чате.\n"
-    "Или отправьте /cancel для отмены."
+    "Для выхода нажмите «Отмена» или отправьте /cancel."
 )
 
 
@@ -752,8 +754,9 @@ async def profile_promocode(callback: types.CallbackQuery, state: FSMContext):
     if not is_current_screen(callback.message, getattr(callback.message, "message_id", None)):
         await callback.answer("Откройте актуальное меню промокодов.", show_alert=True)
         return
+    from form_navigation import cancel_form_keyboard
     result = await render_screen(callback.message, PROMO_PROMPT,
-        reply_markup=get_back_keyboard("promo_achievements"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("promo_achievements"), parse_mode="HTML")
     mid = getattr(result, "message_id", None)
     if not is_current_screen(callback.message, mid):
         await callback.answer("Не удалось открыть форму. Попробуйте ещё раз.", show_alert=True)
