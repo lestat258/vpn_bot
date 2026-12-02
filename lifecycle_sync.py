@@ -288,8 +288,13 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
             row=local[sid]
             status=item["status"]
             from expired_key_restore import state_for
+            from refund_access import access_refund_hold
+            with closing(sqlite3.connect(path)) as db:
+                refund_held=access_refund_hold(db,sid)
             archived=state_for(path,sid)
-            if archived in ("archived","archiving","restoring","review"):
+            if refund_held:
+                status="REFUND_HELD"
+            elif archived in ("archived","archiving","restoring","review"):
                 status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
                         "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
             if status=="MATCH_MANAGED" and row["is_active"]==1:

@@ -168,13 +168,13 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                 if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
                     raise ValueError("Inbound policy changed")
                 with tx(path) as db:
-                    from refund_access import installed
+                    from refund_access import access_refund_hold
                     from auto_renewal import open_payment,pending
                     from referral_redemption import pending as bonus_pending
                     if (target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
                         or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
                         or open_payment(db,owner) or pending(db,sid) or bonus_pending(db,sid)
-                        or (installed(db) and db.execute("SELECT 1 FROM refunded_subscription_access WHERE subscription_id=? AND state IN ('queued','applying','unconfirmed','done')",(sid,)).fetchone())
+                        or access_refund_hold(db,sid)
                         or require_reference(db,sid,key["end_date"])!=expiry
                         or binding(db,key,ids,limits,expiry)!=saved["digest"]
                         or not activated()):

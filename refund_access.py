@@ -59,6 +59,29 @@ def queue(db, payment_id):
         """, (payment_id,))
 
 
+def payment_refund_hold(db, subscription_id):
+    """Do not grant access on a refunded entitlement even without an access job.
+
+    A refund on any linked full purchase/renewal requires reconciliation;
+    do not infer which remaining entitlement survives a later payment.
+    Partial refunds are held for review too. Older test/legacy schemas
+    without payment-to-subscription links cannot establish such a hold.
+    """
+    columns={r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}
+    if not {"subscription_id","refund_state"}<=columns:
+        return False
+    return db.execute("""SELECT 1 FROM payment_processing WHERE subscription_id=?
+        AND refund_state IS NOT NULL AND refund_state<>'none' LIMIT 1""",
+        (subscription_id,)).fetchone() is not None
+
+
+def access_refund_hold(db, subscription_id):
+    return payment_refund_hold(db,subscription_id) or (installed(db) and db.execute("""
+        SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
+          AND state IN ('queued','applying','review','unconfirmed','done')
+    """, (subscription_id,)).fetchone() is not None)
+
+
 def blocks_renewal(db, subscription_id):
     from admin_key_removal import blocked
     from admin_key_edit import blocked as edit_blocked
@@ -66,10 +89,7 @@ def blocks_renewal(db, subscription_id):
     from lifecycle_sync import blocked as sync_blocked
     if blocked(db,subscription_id) or edit_blocked(db,subscription_id) or restore_blocked(db,subscription_id) or sync_blocked(db,subscription_id):
         return True
-    return installed(db) and db.execute("""
-        SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
-          AND state IN ('queued','applying','unconfirmed','done')
-    """, (subscription_id,)).fetchone() is not None
+    return access_refund_hold(db,subscription_id)
 
 
 def _target(db, job):

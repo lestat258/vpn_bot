@@ -14,7 +14,7 @@ DEFAULTS={"lifecycle_sync_enabled":"true","lifecycle_repair_enabled":"false",
           "expired_archive_delay_days":"7"}
 RANGES={"sync_interval_minutes":(5,1440),"repair_interval_minutes":(30,10080),
         "archive_interval_hours":(1,168),"expired_archive_delay_days":(1,365)}
-LABELS={"MATCH":"Совпадает","UNLIMITED_OK":"Бессрочный: совпадает",
+LABELS={"REFUND_HELD":"Возврат: восстановление и продление заблокированы","MATCH":"Совпадает","UNLIMITED_OK":"Бессрочный: совпадает",
         "LEGACY_EXPIRY_MATCH":"Срок совпадает, часовой пояс старой записи не подтверждён",
         "EXPIRY_TIME_UNVERIFIED":"Часовой пояс не подтверждён — изменение запрещено",
         "EXPIRY_DIFFERS":"Разница срока","EXPIRY_REPAIRED":"Срок исправлен",

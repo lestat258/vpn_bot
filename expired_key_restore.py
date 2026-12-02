@@ -203,12 +203,11 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                 with tx(path) as db:
                     from admin_key_removal import blocked as removed
                     from admin_key_edit import blocked as edited
-                    from refund_access import installed
+                    from refund_access import access_refund_hold
                     if (target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
                         or removed(db,sid) or edited(db,sid)
                         or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
-                        or (installed(db) and db.execute("""SELECT 1 FROM refunded_subscription_access
-                            WHERE subscription_id=? AND state IN ('queued','applying','unconfirmed','done')""",(sid,)).fetchone())):
+                        or access_refund_hold(db,sid)):
                         raise ValueError("Entitlement changed during restore")
                     paid_claim(db,payment_id,owner,tariff_id,days)
                     if db.execute("""UPDATE subscriptions SET end_date=?,tariff_id=?
