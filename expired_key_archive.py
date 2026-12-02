@@ -5,6 +5,7 @@ has a durable journal entry before the request; ambiguous effects are held.
 """
 import asyncio
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -153,7 +154,7 @@ def read_snapshot(api,key,ids,limits,previous):
     return archive
 
 
-def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None):
+def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=False,expected_preview=None):
     now=(clock or (lambda:time.time_ns()//1000000))()
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
@@ -182,6 +183,12 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None):
             with tx(path) as db:
                 if facts(db,sid,owner,now)!=original:
                     raise ValueError("Subscription changed")
+                receipt={"fingerprint":hashlib.sha256(json.dumps([original,saved],sort_keys=True,default=str).encode()).hexdigest(),
+                         "subscription_id":sid,"end":key["end_date"],"grace_days":delay,"used_bytes":saved["used_bytes"]}
+                if preview:
+                    return receipt
+                if expected_preview is not None and receipt!=expected_preview:
+                    raise ValueError("Preview changed")
                 if not apply or not activated(db):
                     return "WOULD_ARCHIVE"
                 existing=db.execute("SELECT state,original_end,payment_id,target_end FROM expired_key_archives WHERE subscription_id=?",(sid,)).fetchone()
@@ -267,11 +274,12 @@ def run_cycle(path,api_factory=None,*,apply=False,clock=None):
         return report
 
 
-async def worker(path,*,interval=INTERVAL_SECONDS):
+async def worker(path,*,interval=None):
     while True:
         try:
             report=await asyncio.to_thread(run_cycle,path,apply=True)
             LOG.info("Expiry archive: mode=%s counts=%s",report.get("mode"),report.get("counts",{}))
         except Exception as exc:
             LOG.warning("Expiry archive unavailable: %s",type(exc).__name__)
-        await asyncio.sleep(interval)
+        from sync_admin import intervals
+        await asyncio.sleep(interval if interval is not None else intervals(path)[2]*3600)

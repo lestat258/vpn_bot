@@ -16,6 +16,7 @@ from database import init_db
 from admin_pwa import pwa_router
 from admin_modules.campaigns import campaigns_router
 from admin_modules.export import export_router
+from admin_modules.synchronization import sync_router
 
 # Импорт всех модулей админ-панели
 from admin_modules import (
@@ -64,6 +65,7 @@ app.include_router(tariffs_router)       # /tariffs, /tariffs/add, /tariffs/edit
 app.include_router(payments_router)      # /payments
 app.include_router(promocodes_router)    # /promocodes
 app.include_router(export_router)
+app.include_router(sync_router)
 app.include_router(campaigns_router)    # /campaigns
 app.include_router(broadcast_router)     # /broadcast
 app.include_router(analytics_router)     # /analytics

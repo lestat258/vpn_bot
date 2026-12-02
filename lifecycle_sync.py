@@ -6,6 +6,7 @@ automatically. Panel mutations require two explicit activation gates.
 """
 import asyncio
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -127,7 +128,7 @@ def save_traffic(db,sid,used,previous):
     return True
 
 
-def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,expected_servers=None):
+def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,expected_servers=None,preview=False,expected_preview=None):
     now=(clock or (lambda:time.time_ns()//1000000))()
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
@@ -140,6 +141,8 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
         try:
             before,used=verified_state(api,key,ids)
             status=inspect(before,key,limits,now)
+            if (preview or expected_preview is not None) and status!="EXPIRY_DIFFERS":
+                raise ValueError("No eligible expiry difference")
             if status in ("MATCH","UNLIMITED_OK"):
                 with tx(path) as db:
                     if eligible(db,sid,owner)!=(key,ids,limits,previous):
@@ -147,7 +150,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     if not save_traffic(db,sid,used,previous):
                         return "TRAFFIC_COUNTER_DECREASED"
                 return status
-            if status!="EXPIRY_DIFFERS" or not allow_repair:
+            if status!="EXPIRY_DIFFERS" or not (allow_repair or preview):
                 return status
             # A narrow, idempotent partial update; never enables a client or changes limits.
             assert_supported(api)
@@ -173,7 +176,15 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             desired=local_expiry(key)
             if desired<=time.time_ns()//1000000 and clock is None:
                 raise ValueError("Expiry crossed during verification")
+            digest=hashlib.sha256(json.dumps([key,ids,limits,servers,before],sort_keys=True,default=str).encode()).hexdigest()
+            receipt={"fingerprint":digest,"subscription_id":sid,"before_ms":before["expiryTime"],"desired_ms":desired}
             with tx(path) as db:
+                if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
+                    raise ValueError("Local state changed")
+                if preview:
+                    return receipt
+                if expected_preview is not None and receipt!=expected_preview:
+                    raise ValueError("Preview changed")
                 if not repairs_enabled(db):
                     return "EXPIRY_DIFFERS"
                 if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
@@ -267,7 +278,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
                 "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
                 "counts":dict(Counter(r["status"] for r in details)),
                 "unlinked_counts":dict(Counter(r["status"] for r in unlinked)),
-                "subscriptions":details}
+                "subscriptions":details,"unlinked_panel_clients":unlinked}
         with tx(path) as db:
             ensure_schema(db)
             db.execute("INSERT INTO lifecycle_sync_reports(report_json) VALUES(?)",(json.dumps(report),))
@@ -275,7 +286,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
         return report
 
 
-async def worker(path,*,interval=TRAFFIC_INTERVAL):
+async def worker(path,*,interval=None):
     next_repair=0.0
     while True:
         try:
@@ -283,8 +294,10 @@ async def worker(path,*,interval=TRAFFIC_INTERVAL):
             repair=now>=next_repair
             report=await asyncio.to_thread(run_cycle,path,repair_cycle=repair)
             if repair and report["status"]!="BUSY":
-                next_repair=now+REPAIR_INTERVAL
+                from sync_admin import intervals
+                next_repair=now+intervals(path)[1]*60
             LOG.info("Lifecycle sync: status=%s counts=%s",report["status"],report.get("counts",{}))
         except Exception as exc:
             LOG.warning("Lifecycle sync unavailable: %s",type(exc).__name__)
-        await asyncio.sleep(interval)
+        from sync_admin import intervals
+        await asyncio.sleep(interval if interval is not None else intervals(path)[0]*60)

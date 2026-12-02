@@ -2313,3 +2313,180 @@ async def unknown_message_help(message: types.Message):
             "Не поняла сообщение. Выберите нужный раздел на клавиатуре "
             "или отправьте /help."
         )
+
+
+# Synchronization administration: private chat, current screen, one-use previews.
+from admin_broadcast import Previews as SyncPreviews
+_sync_previews=SyncPreviews()
+
+
+async def _sync_show(callback,notice=""):
+    import sync_admin as service
+    data=await asyncio.to_thread(service.overview,DB_PATH)
+    cfg=data["config"]
+    lines=["🔁 Синхронизация",notice,
+        f"Сверка: {cfg['sync_interval_minutes']} мин.",
+        f"Исправление: {cfg['repair_interval_minutes']} мин. — {'вкл' if data['repair_active'] else 'выкл'}",
+        f"Очистка: {cfg['archive_interval_hours']} ч. — {'вкл' if data['archive_active'] else 'выкл'}",
+        f"Ожидание: {cfg['expired_archive_delay_days']} дн."]
+    for kind,report in data["reports"].items():
+        if report:
+            lines.append(("Сверка" if kind=="sync" else "Очистка")+": "+report["created_at"]+" UTC")
+            lines.extend(f"{service.label(k)}: {v}" for k,v in report["counts"].items())
+            if kind=="sync":
+                lines.extend(f"{service.label(k)}: {v}" for k,v in report.get("unlinked_counts",{}).items())
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🔍 Панель → БД: сверка и трафик",callback_data="admin_sync_scan_sync")],
+        [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],
+        [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
+        [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
+        [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
+         types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
+        [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_back_to_menu")]])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=kb)
+
+
+@router.callback_query(F.data=="admin_sync_menu")
+async def admin_sync_menu(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer()
+    await _sync_show(callback)
+
+
+@router.callback_query(F.data.startswith("admin_sync_scan_"))
+async def admin_sync_scan(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Запущена проверка")
+    import sync_admin as service
+    try:
+        report=await asyncio.to_thread(service.scan,DB_PATH,callback.data.removeprefix("admin_sync_scan_"))
+        notice=service.label(report["status"])
+    except Exception:
+        notice="Проверка недоступна"
+    await _sync_show(callback,notice)
+
+
+@router.callback_query(F.data.startswith("admin_sync_list_"))
+async def admin_sync_list(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        action,page=callback.data.removeprefix("admin_sync_list_").split("_")
+        page=int(page)
+        if action not in ("repair","archive") or page<0:
+            raise ValueError()
+        data=await asyncio.to_thread(service.overview,DB_PATH)
+        report=data["reports"]["sync" if action=="repair" else "archive"] or {}
+        candidates=[r["subscription_id"] for r in report.get("subscriptions",[]) if r["status"]==("EXPIRY_DIFFERS" if action=="repair" else "WOULD_ARCHIVE")]
+    except Exception:
+        await callback.answer("Отчёт недоступен",show_alert=True)
+        return
+    rows=[[types.InlineKeyboardButton(text=f"Ключ №{sid}",callback_data=f"admin_sync_preview_{action}_{sid}")] for sid in candidates[page*8:page*8+8]]
+    if page:
+        rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_list_{action}_{page-1}")])
+    if len(candidates)>(page+1)*8:
+        rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_list_{action}_{page+1}")])
+    rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+    await render_screen(callback.message,f"Кандидаты из последнего отчёта: {len(candidates)}\nПеред изменением будет выполнена новая проверка.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+async def _sync_confirm_screen(callback,plan,summary):
+    token=_sync_previews.create(str(ADMIN_ID),plan,None,None,None)
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="Подтвердить",callback_data=f"admin_sync_apply_{token}")],
+        [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data="admin_sync_menu")]])
+    await render_screen(callback.message,summary,reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("admin_sync_preview_"))
+async def admin_sync_preview(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю ключ")
+    import sync_admin as service
+    try:
+        action,sid=callback.data.removeprefix("admin_sync_preview_").split("_")
+        plan=await asyncio.to_thread(service.preview,DB_PATH,action,int(sid))
+        await _sync_confirm_screen(callback,plan,service.describe(plan))
+    except Exception:
+        await _sync_show(callback,"Операция недоступна. Требуется сверка.")
+
+
+@router.callback_query(F.data=="admin_sync_settings")
+async def admin_sync_settings(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    cfg=await asyncio.to_thread(service.current,DB_PATH)
+    rows=[]
+    for short,key,name in (("s","lifecycle_sync_enabled","Сверка"),("r","lifecycle_repair_enabled","Исправление"),("a","expired_archive_enabled","Очистка")):
+        val="false" if cfg[key]=="true" else "true"
+        rows.append([types.InlineKeyboardButton(text=f"{name}: {'выключить' if val=='false' else 'включить'}",callback_data=f"admin_sync_set_{short}_{val}")])
+    for short,key,name,choices in (("i","sync_interval_minutes","Сверка, мин",(5,15,30)),("j","repair_interval_minutes","Исправление, мин",(30,60,120)),("h","archive_interval_hours","Очистка, ч",(12,24,48)),("d","expired_archive_delay_days","Ожидание, дней",(3,7,14,30))):
+        rows.append([types.InlineKeyboardButton(text=f"{name}: {n}",callback_data=f"admin_sync_set_{short}_{n}") for n in choices])
+    rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+    await render_screen(callback.message,"Настройки синхронизации\nИзменение требует подтверждения. Дополнительные интервалы доступны в веб-админке.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin_sync_set_"))
+async def admin_sync_set(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        short,value=callback.data.removeprefix("admin_sync_set_").split("_")
+        key={"s":"lifecycle_sync_enabled","r":"lifecycle_repair_enabled","a":"expired_archive_enabled","i":"sync_interval_minutes","j":"repair_interval_minutes","h":"archive_interval_hours","d":"expired_archive_delay_days"}[short]
+        before=await asyncio.to_thread(service.current,DB_PATH)
+        values=service.validate({**before,key:value})
+        await _sync_confirm_screen(callback,{"action":"settings","before":before,"values":values},
+            f"Настройка: {key}\n{before[key]} → {value}\nЗапись в панели требует серверного допуска.")
+        await callback.answer()
+    except Exception:
+        await callback.answer("Проверьте интервалы",show_alert=True)
+
+
+@router.callback_query(F.data.startswith("admin_sync_apply_"))
+async def admin_sync_apply(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        plan,*_=_sync_previews.take(str(ADMIN_ID),callback.data.removeprefix("admin_sync_apply_"))
+    except ValueError:
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    await callback.answer("Проверяю подтверждение")
+    try:
+        if plan["action"]=="settings":
+            result=await asyncio.to_thread(service.change,DB_PATH,plan["values"],plan["before"])
+        else:
+            result=await asyncio.to_thread(service.apply,DB_PATH,plan)
+        notice={"SETTINGS_SAVED":"Настройки сохранены","EXPIRY_DIFFERS":"Запись в панель выключена","WOULD_ARCHIVE":"Очистка выключена"}.get(result,service.label(result))
+    except Exception:
+        notice="Операция не подтверждена. Проверьте журнал."
+    await _sync_show(callback,notice)
+
+
+@router.callback_query(F.data=="admin_sync_journal")
+async def admin_sync_journal(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    data=await asyncio.to_thread(service.overview,DB_PATH)
+    lines=["Журнал синхронизации (последние 15)"]
+    lines.extend(f"#{r['subscription_id']} · {r['kind']} · {r['state']} · {r['updated_at']}" for r in data["journal"][:15])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=get_back_keyboard("admin_sync_menu"))
+    await callback.answer()

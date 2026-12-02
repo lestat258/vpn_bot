@@ -1,0 +1,168 @@
+"""Shared administration of synchronization. No batch panel mutation endpoint."""
+import json
+import os
+import sqlite3
+from contextlib import closing
+from datetime import datetime,timezone
+
+from lifecycle_sync import setting,table_exists,tx,repairs_enabled
+from expired_key_archive import activated,grace_days
+
+DEFAULTS={"lifecycle_sync_enabled":"true","lifecycle_repair_enabled":"false",
+          "expired_archive_enabled":"false","sync_interval_minutes":"5",
+          "repair_interval_minutes":"30","archive_interval_hours":"24",
+          "expired_archive_delay_days":"7"}
+RANGES={"sync_interval_minutes":(5,1440),"repair_interval_minutes":(30,10080),
+        "archive_interval_hours":(1,168),"expired_archive_delay_days":(1,365)}
+LABELS={"MATCH":"Совпадает","UNLIMITED_OK":"Бессрочный: совпадает",
+        "EXPIRY_DIFFERS":"Разница срока","EXPIRY_REPAIRED":"Срок исправлен",
+        "LIMITS_DIFFER":"Разница лимитов","UNLIMITED_CONFLICT":"Конфликт бессрочного ключа",
+        "EXPIRED":"Истёк","EXPIRED_CONFLICT":"Расхождение истёкшего ключа",
+        "EXPIRED_ARCHIVED":"В архиве","ARCHIVE_IN_PROGRESS":"Архивирование",
+        "RESTORE_IN_PROGRESS":"Восстановление","ARCHIVE_REVIEW":"Архив: требуется сверка",
+        "REPAIR_REVIEW":"Исправление: требуется сверка","HELD_OR_UNVERIFIED":"Не подтверждён",
+        "MATCH_HISTORICAL":"Исторический ключ","MATCH_MANAGED":"Управляемый ключ",
+        "SERVER_UNVERIFIED":"Панель не проверена","IDENTITY_INCOMPLETE":"Неполная идентификация",
+        "IDENTITY_CONFLICT":"Конфликт идентификации","ABSENT_ON_CHECKED_PANELS":"Нет на проверенных панелях",
+        "UNLINKED_USER_PREFIX_REVIEW":"Неопознанный user/site","UNLINKED_OTHER_PREFIX_PROTECT":"Личный/неопознанный: защищён",
+        "TRAFFIC_COUNTER_DECREASED":"Счётчик трафика уменьшился","EXPIRY_UNSUPPORTED":"Неподдерживаемый срок",
+        "WOULD_ARCHIVE":"Можно архивировать","ARCHIVED":"Архивирован","DEFERRED":"Отложен",
+        "OK":"Выполнено","PARTIAL":"Частичная проверка","BUSY":"Уже выполняется","DISABLED":"Выключено",
+        "PREVIEW":"Предпросмотр","APPLY":"Применение"}
+
+
+def label(value):
+    return LABELS.get(value,value)
+
+
+def config(db):
+    return {k:setting(db,k) if setting(db,k) is not None else v for k,v in DEFAULTS.items()}
+
+
+def validate(values):
+    if set(values)!=set(DEFAULTS):
+        raise ValueError("Неполные настройки")
+    for k,v in values.items():
+        if not isinstance(v,str):
+            raise ValueError("Неверное значение")
+        if k in RANGES:
+            lo,hi=RANGES[k]
+            if not v.isascii() or not v.isdigit() or len(v)>5 or not lo<=int(v)<=hi:
+                raise ValueError("Параметр вне допустимого диапазона")
+        elif v not in ("true","false"):
+            raise ValueError("Неверный переключатель")
+    if int(values["repair_interval_minutes"])<int(values["sync_interval_minutes"]):
+        raise ValueError("Интервал исправления не может быть меньше интервала сверки")
+    return dict(values)
+
+
+def intervals(path):
+    try:
+        with closing(sqlite3.connect(path)) as db:
+            v=validate(config(db))
+        return tuple(int(v[k]) for k in ("sync_interval_minutes","repair_interval_minutes","archive_interval_hours"))
+    except (ValueError,sqlite3.Error):
+        return 5,30,24
+
+
+def current(path):
+    with closing(sqlite3.connect(path)) as db:
+        return config(db)
+
+
+def change(path,values,expected):
+    values=validate(values)
+    with tx(path) as db:
+        if config(db)!=expected:
+            raise ValueError("Настройки изменились, откройте форму заново")
+        for key,value in values.items():
+            db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value))
+    return "SETTINGS_SAVED"
+
+
+def latest(db,table):
+    if not table_exists(db,table):
+        return None
+    row=db.execute(f"SELECT created_at,report_json FROM {table} ORDER BY id DESC LIMIT 1").fetchone()
+    return {"created_at":row[0],**json.loads(row[1])} if row else None
+
+
+def overview(path):
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory=sqlite3.Row
+        reports={k:latest(db,t) for k,t in (("sync","lifecycle_sync_reports"),("archive","expired_archive_reports"))}
+        journal=[]
+        for table,kind,fields in (
+            ("lifecycle_sync_edits","Срок", "subscription_id,state,updated_at"),
+            ("admin_key_edits","Параметры","subscription_id,state,updated_at"),
+            ("expired_key_archives","Архив","subscription_id,state,updated_at"),
+            ("admin_key_removals","Удаление","subscription_id,state,updated_at")):
+            if table_exists(db,table):
+                journal.extend({"kind":kind,"subscription_id":r[0],"state":r[1],"updated_at":r[2]}
+                    for r in db.execute(f"SELECT {fields} FROM {table} ORDER BY updated_at DESC LIMIT 50"))
+        journal.sort(key=lambda r:r["updated_at"],reverse=True)
+        return {"config":config(db),"repair_active":repairs_enabled(db),"archive_active":activated(db),
+                "repair_gate":os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1",
+                "archive_gate":os.environ.get("VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED")=="1",
+                "reports":reports,"journal":journal[:50]}
+
+
+def owner_for(path,sid):
+    if type(sid) is not int or sid<=0:
+        raise ValueError("Неверный номер ключа")
+    with closing(sqlite3.connect(path)) as db:
+        row=db.execute("SELECT telegram_id FROM subscriptions WHERE id=?",(sid,)).fetchone()
+        if not row:
+            raise ValueError("Ключ не найден")
+        return row[0]
+
+
+def preview(path,action,sid,api_factory=None):
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    owner=owner_for(path,sid)
+    if action=="repair":
+        from lifecycle_sync import reconcile_one
+        receipt=reconcile_one(path,sid,owner,api_factory,preview=True)
+    elif action=="archive":
+        from expired_key_archive import archive_one
+        receipt=archive_one(path,sid,owner,api_factory,preview=True)
+    else:
+        raise ValueError("Неизвестная операция")
+    return {"action":action,"owner":owner,"sid":sid,"receipt":receipt}
+
+
+def apply(path,plan,api_factory=None):
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    sid=plan["sid"]
+    if owner_for(path,sid)!=plan["owner"]:
+        raise ValueError("Владелец изменился")
+    if plan["action"]=="repair":
+        from lifecycle_sync import reconcile_one
+        return reconcile_one(path,sid,plan["owner"],api_factory,allow_repair=True,expected_preview=plan["receipt"])
+    if plan["action"]=="archive":
+        from expired_key_archive import archive_one
+        return archive_one(path,sid,plan["owner"],api_factory,apply=True,expected_preview=plan["receipt"])
+    raise ValueError("Неизвестная операция")
+
+
+def describe(plan):
+    r=plan["receipt"]
+    if plan["action"]=="repair":
+        def date(ms):
+            return datetime.fromtimestamp(ms/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        return f"Ключ №{plan['sid']}: срок в панели {date(r['before_ms'])} → {date(r['desired_ms'])} из БД."
+    return f"Ключ №{plan['sid']}: истёк {r['end']}; ожидание {r['grace_days']} дн. Удаление только из панели с сохранением подписки и трафика."
+
+
+def scan(path,kind):
+    if kind=="sync":
+        from lifecycle_sync import run_cycle
+        return run_cycle(path,repair_cycle=False)
+    if kind=="archive":
+        from expired_key_archive import run_cycle
+        return run_cycle(path,apply=False)
+    raise ValueError("Неизвестная проверка")
