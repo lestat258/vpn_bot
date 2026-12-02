@@ -117,6 +117,19 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("family-sub",json.dumps(report))
         self.assertFalse(self.posts())
 
+    def test_missing_server_reference_marks_partial_and_blocks_scheduled_repair(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES(2,11,99,'user_missing',?,'other-sub',?,1,1,0,1,0)",
+                       ("12345678-4321-4234-8234-123456789abc",self.end))
+        self.client["expiryTime"]+=86400000
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            report=run_cycle(self.path,self.factory,repair_cycle=True)
+        self.assertEqual(report["status"],"PARTIAL")
+        self.assertEqual(report["unconfigured_server_ids"],[99])
+        self.assertFalse(report["repair_enabled"])
+        self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
+        self.assertFalse(self.posts())
+
     def test_pending_payment_blocks(self):
         with sqlite3.connect(self.path) as db:db.execute("INSERT INTO payments VALUES('p',10,1,'pending')")
         with self.assertRaises(ValueError):self.one(True)

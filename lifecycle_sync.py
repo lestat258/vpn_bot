@@ -254,6 +254,13 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
                     api.session.close()
             except Exception:
                 unavailable.append(server_id)
+        # A subscription can reference a server no longer in the local
+        # configuration. Do not mark the overall report complete or authorize
+        # scheduled repair simply because all *configured* servers answered.
+        configured_ids={server_id for server_id,_,_,_ in servers}
+        missing_ids=sorted({r["server_id"] for r in rows if r["server_id"] not in configured_ids},
+                           key=lambda x:(x is None,str(x)))
+        complete=bool(snapshots and not unavailable and not missing_ids)
         inventory,unlinked=classify(rows,snapshots)
         local={r["id"]:r for r in rows}
         details=[]
@@ -269,13 +276,14 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
                     status=reconcile_one(path,sid,row["telegram_id"],api_factory,
-                        allow_repair=bool(enabled and not unavailable),expected_servers=servers)
+                        allow_repair=bool(enabled and complete),expected_servers=servers)
                 except Exception:
                     status="HELD_OR_UNVERIFIED"
             details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
-        report={"status":"PARTIAL" if unavailable or not snapshots else "OK",
-                "repair_enabled":bool(enabled and not unavailable and snapshots),
+        report={"status":"OK" if complete else "PARTIAL",
+                "repair_enabled":bool(enabled and complete),
                 "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
+                "unconfigured_server_ids":missing_ids,
                 "counts":dict(Counter(r["status"] for r in details)),
                 "unlinked_counts":dict(Counter(r["status"] for r in unlinked)),
                 "subscriptions":details,"unlinked_panel_clients":unlinked}
