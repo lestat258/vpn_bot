@@ -351,6 +351,8 @@ def init_db():
             ensure_lifecycle_sync(conn)
             from expired_key_archive import ensure_schema as ensure_archive_history
             ensure_archive_history(conn)
+            from orphan_key_removal import ensure_schema as ensure_orphan_removal
+            ensure_orphan_removal(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

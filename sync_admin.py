@@ -30,7 +30,10 @@ LABELS={"MATCH":"Совпадает","UNLIMITED_OK":"Бессрочный: со�
         "TRAFFIC_COUNTER_DECREASED":"Счётчик трафика уменьшился","EXPIRY_UNSUPPORTED":"Неподдерживаемый срок",
         "WOULD_ARCHIVE":"Можно архивировать","ARCHIVED":"Архивирован","DEFERRED":"Отложен",
         "OK":"Выполнено","PARTIAL":"Частичная проверка","BUSY":"Уже выполняется","DISABLED":"Выключено",
-        "PREVIEW":"Предпросмотр","APPLY":"Применение"}
+        "PREVIEW":"Предпросмотр","APPLY":"Применение",
+        "ORPHAN_REMOVED":"Неопознанный ключ удалён",
+        "ORPHAN_REMOVE_DISABLED":"Ручное удаление не разрешено на сервере",
+        "ORPHAN_REMOVE_REVIEW":"Удаление не подтверждено — требуется сверка"}
 
 
 def label(value):
@@ -102,10 +105,14 @@ def overview(path):
             if table_exists(db,table):
                 journal.extend({"kind":kind,"subscription_id":r[0],"state":r[1],"updated_at":r[2]}
                     for r in db.execute(f"SELECT {fields} FROM {table} ORDER BY updated_at DESC LIMIT 50"))
+        if table_exists(db,"orphan_key_removals"):
+            journal.extend({"kind":"Лишний ключ","subscription_id":r[0],"state":r[1],"updated_at":r[2]}
+                for r in db.execute("SELECT fingerprint,state,updated_at FROM orphan_key_removals ORDER BY updated_at DESC LIMIT 50"))
         journal.sort(key=lambda r:r["updated_at"],reverse=True)
         return {"config":config(db),"repair_active":repairs_enabled(db),"archive_active":activated(db),
                 "repair_gate":os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1",
                 "archive_gate":os.environ.get("VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED")=="1",
+                "orphan_gate":os.environ.get("VPN4US_ORPHAN_REMOVE_ACTIVATED")=="1",
                 "reports":reports,"journal":journal[:50]}
 
 
@@ -139,6 +146,9 @@ def apply(path,plan,api_factory=None):
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
+    if plan["action"]=="orphan":
+        from orphan_key_removal import remove
+        return remove(path,plan["receipt"],api_factory)
     sid=plan["sid"]
     if owner_for(path,sid)!=plan["owner"]:
         raise ValueError("Владелец изменился")
@@ -151,8 +161,19 @@ def apply(path,plan,api_factory=None):
     raise ValueError("Неизвестная операция")
 
 
+def orphan_preview(path,fingerprint,api_factory=None):
+    from orphan_key_removal import preview
+    return {"action":"orphan","receipt":preview(path,fingerprint,api_factory)}
+
+
 def describe(plan):
     r=plan["receipt"]
+    if plan["action"]=="orphan":
+        expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        return (f"Удалить клиент {r['email']} из панели №{r['server_id']}? "
+                f"Inbound: {', '.join(map(str,r['inbounds']))}. "
+                f"Срок: {expiry}. {'Включён' if r['enabled'] else 'Отключён'}. "
+                "Связь с БД не найдена. Подтверждайте только если уверены, что это лишний ключ. Доступ будет прекращён.")
     if plan["action"]=="repair":
         def date(ms):
             return datetime.fromtimestamp(ms/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")

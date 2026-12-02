@@ -21,5 +21,5 @@ jobs:
           d=$(mktemp -d)
           trap 'rm -rf "$d"' EXIT
           mkdir -p "$d/data"
-          VPN4US_DATA_DIR="$d/data" python -m unittest -v test_admin_form_navigation test_web_key_issue test_admin_number_key_display test_admin_key_edit test_admin_key_removal test_subscription_renewal test_expired_key_restore test_payment_fulfillment test_lifecycle_sync test_expired_key_archive test_sync_admin test_ui_wiring test_navigation_route_order test_persistent_navigation test_callback_navigation test_promo_form_navigation test_deposit_form_navigation
+          VPN4US_DATA_DIR="$d/data" python -m unittest -v test_admin_form_navigation test_web_key_issue test_admin_number_key_display test_admin_key_edit test_admin_key_removal test_subscription_renewal test_expired_key_restore test_payment_fulfillment test_lifecycle_sync test_expired_key_archive test_orphan_key_removal test_sync_admin test_ui_wiring test_navigation_route_order test_persistent_navigation test_callback_navigation test_promo_form_navigation test_deposit_form_navigation
           rm -rf "$d"

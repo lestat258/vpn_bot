@@ -2307,6 +2307,7 @@ async def _sync_show(callback,notice=""):
         [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],
         [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
         [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
+        [types.InlineKeyboardButton(text="Лишние ключи",callback_data="admin_sync_orphans_0")],
         [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
          types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
         [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_back_to_menu")]])
@@ -2364,10 +2365,50 @@ async def admin_sync_list(callback:types.CallbackQuery):
     await callback.answer()
 
 
+@router.callback_query(F.data.startswith("admin_sync_orphans_"))
+async def admin_sync_orphans(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        page=int(callback.data.removeprefix("admin_sync_orphans_"))
+        if page<0:
+            raise ValueError()
+        data=await asyncio.to_thread(service.overview,DB_PATH)
+        report=data["reports"]["sync"] or {}
+        candidates=[r for r in report.get("unlinked_panel_clients",[]) if r["status"]=="UNLINKED_USER_PREFIX_REVIEW" and r["complete_identity"]]
+        rows=[[types.InlineKeyboardButton(text=f"Сервер {r['server_id']} · {r['fingerprint']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
+        if page:
+            rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_orphans_{page-1}")])
+        if len(candidates)>(page+1)*8:
+            rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_orphans_{page+1}")])
+        rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+        text=f"Лишние ключи: {len(candidates)} кандидатов из последней сверки.\nВыберите для просмотра имени и проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
+        await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.answer()
+    except Exception:
+        await callback.answer("Отчёт недоступен",show_alert=True)
+
+
+@router.callback_query(F.data.startswith("admin_sync_orphan_"))
+async def admin_sync_orphan(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю ключ")
+    import sync_admin as service
+    try:
+        plan=await asyncio.to_thread(service.orphan_preview,DB_PATH,callback.data.removeprefix("admin_sync_orphan_"))
+        await _sync_confirm_screen(callback,plan,escape(service.describe(plan)))
+    except Exception:
+        await _sync_show(callback,"Ключ защищён или проверка не завершена.")
+
+
 async def _sync_confirm_screen(callback,plan,summary):
     token=_sync_previews.create(str(ADMIN_ID),plan,None,None,None)
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="Подтвердить",callback_data=f"admin_sync_apply_{token}")],
+        [types.InlineKeyboardButton(text="Удалить ключ" if plan["action"]=="orphan" else "Подтвердить",callback_data=f"admin_sync_apply_{token}")],
         [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data="admin_sync_menu")]])
     await render_screen(callback.message,summary,reply_markup=kb)
 

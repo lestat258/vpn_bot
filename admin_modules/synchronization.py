@@ -50,6 +50,9 @@ async def synchronization_action(request:Request):
                 raise ValueError("Настройки изменились")
             plan={"action":"settings","before":before,"values":values}
             summary="Сохранить настройки планировщиков. Автоматические записи в панель возможны только при активированных серверных защитных переключателях."
+        elif action=="orphan":
+            plan=await asyncio.to_thread(service.orphan_preview,DB_PATH,str(form.get("fingerprint","")))
+            summary=service.describe(plan)
         else:
             plan=await asyncio.to_thread(service.preview,DB_PATH,action,int(str(form.get("sid",""))))
             summary=service.describe(plan)
