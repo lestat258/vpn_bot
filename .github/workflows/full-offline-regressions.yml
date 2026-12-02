@@ -1,5 +1,7 @@
 name: vpn4us full offline regressions
 on:
+  push:
+    branches: [automation/v22-key-lifecycle-audit]
   pull_request:
     branches:
       - feature/installer-https
