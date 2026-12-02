@@ -268,7 +268,7 @@ class AdminFormNavigation(BaseMiddleware):
             await finish(event, state, "Ввод отменён. Изменения не сохранены.", clean_cancel=True)
             return
         if current in SELECT_STATES or current in CONFIRM_STATES:
-            await retry(event,state,"Используйте кнопки формы или отправьте /cancel.")
+            await retry(event,state,"Используйте кнопки формы.")
             await clean_form_input(event)
             return
         if not isinstance(text, str) or not text.strip():
