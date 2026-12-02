@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
 from key_inventory import label
-from orphan_key_removal import preview,remove
+from orphan_key_removal import preview,remove,candidate_list
 
 UID="12345678-1234-4234-8234-123456789abc"
 FAMILY="87654321-1234-4234-8234-123456789abc"
@@ -54,6 +54,14 @@ class OrphanTests(unittest.TestCase):
 
     def plan(self):
         return preview(self.path,self.fp,self.factory)
+
+    def test_live_list_excludes_personal_and_known_history(self):
+        self.assertEqual(candidate_list(self.path,self.factory),[{"server_id":2,"email":"user_lab","fingerprint":self.fp,"inbounds":[1]}])
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES(1,'USER_LAB','different','other')")
+        self.assertEqual(candidate_list(self.path,self.factory),[])
+        with self.assertRaises(ValueError):self.plan()
+        self.assertEqual(self.posts,0)
 
     def test_scoped_removal_and_gate(self):
         plan=self.plan()

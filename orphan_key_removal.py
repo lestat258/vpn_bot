@@ -56,7 +56,7 @@ def local_refs(db):
 
 
 def conflicts(key,refs):
-    return any(overlaps(key,r) for r in refs)
+    return any(overlaps(key,r) or (key[0] and r[0] and key[0].casefold()==r[0].casefold()) for r in refs)
 
 
 def check_journal(db,fingerprint,key):
@@ -101,6 +101,38 @@ def collect(path,api_factory):
     return refs,servers,panels
 
 
+def candidate_list(path,api_factory=None):
+    """Live names for authenticated admin screens only; no credentials."""
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    refs,servers,panels=collect(path,api_factory)
+    active={s[0] for s in servers if s[3]==1}
+    candidates=[]
+    with closing(sqlite3.connect(path)) as db:
+        if configured_servers(db)!=servers:
+            raise ValueError("Panel configuration changed")
+        refs=local_refs(db)
+        for sid,(_,groups) in panels.items():
+            if sid not in active:
+                continue
+            for key,ids in groups.items():
+                email=key[0]
+                if (not all(key) or not email.casefold().startswith(("user_","site_"))
+                    or len(email)>250 or any(ord(c)<32 or ord(c)==127 for c in email)
+                    or not ids or len(ids)!=len(set(ids)) or conflicts(key,refs)):
+                    continue
+                if sum(1 for _,other_groups in panels.values() for other in other_groups if conflicts(key,[other]))!=1:
+                    continue
+                fp=label(sid,key)
+                try:
+                    check_journal(db,fp,key)
+                except ValueError:
+                    continue
+                candidates.append({"server_id":sid,"email":email,"fingerprint":fp,"inbounds":sorted(ids)})
+    return sorted(candidates,key=lambda r:(r["server_id"],r["email"].casefold()))
+
+
 def resolve(path,fingerprint,api_factory):
     validate_id(fingerprint)
     refs,servers,panels=collect(path,api_factory)
@@ -116,7 +148,7 @@ def resolve(path,fingerprint,api_factory):
         raise ValueError("Unsupported name")
     if conflicts(key,refs) or not ids or len(ids)!=len(set(ids)):
         raise ValueError("Client linked to database or ambiguous")
-    if sum(1 for _,groups in panels.values() for other in groups if overlaps(key,other))!=1:
+    if sum(1 for _,groups in panels.values() for other in groups if conflicts(key,[other]))!=1:
         raise ValueError("Conflicting identity on panels")
     server=next(s for s in servers if s[0]==sid)
     if server[3]!=1:

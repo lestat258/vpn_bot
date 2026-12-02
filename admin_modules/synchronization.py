@@ -15,11 +15,11 @@ templates.env.filters["sync_label"]=service.label
 previews=Previews()
 
 
-def page(request,*,message=None,confirmation=None,status=200):
+def page(request,*,message=None,confirmation=None,status=200,orphans=None):
     return templates.TemplateResponse("synchronization.html",{
         "request":request,"data":service.overview(DB_PATH),
         "csrf":previews.csrf(request.cookies["session_id"]),
-        "message":message,"confirmation":confirmation,
+        "message":message,"confirmation":confirmation,"orphans":orphans,
     },status_code=status,headers={"Cache-Control":"no-store"})
 
 
@@ -40,6 +40,10 @@ async def synchronization_action(request:Request):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
     action=form.get("action")
     try:
+        if action=="scan_orphans":
+            from orphan_key_removal import candidate_list
+            rows=await asyncio.to_thread(candidate_list,DB_PATH)
+            return page(request,orphans=rows)
         if action in ("scan_sync","scan_archive"):
             report=await asyncio.to_thread(service.scan,DB_PATH,action.removeprefix("scan_"))
             return page(request,message=service.label(report["status"]))

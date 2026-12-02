@@ -2376,15 +2376,15 @@ async def admin_sync_orphans(callback:types.CallbackQuery):
         if page<0:
             raise ValueError()
         data=await asyncio.to_thread(service.overview,DB_PATH)
-        report=data["reports"]["sync"] or {}
-        candidates=[r for r in report.get("unlinked_panel_clients",[]) if r["status"]=="UNLINKED_USER_PREFIX_REVIEW" and r["complete_identity"]]
-        rows=[[types.InlineKeyboardButton(text=f"Сервер {r['server_id']} · {r['fingerprint']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
+        from orphan_key_removal import candidate_list
+        candidates=await asyncio.to_thread(candidate_list,DB_PATH)
+        rows=[[types.InlineKeyboardButton(text=f"{r['email'][:45]} · сервер {r['server_id']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
         if page:
             rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_orphans_{page-1}")])
         if len(candidates)>(page+1)*8:
             rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_orphans_{page+1}")])
         rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
-        text=f"Лишние ключи: {len(candidates)} кандидатов из последней сверки.\nВыберите для просмотра имени и проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
+        text=f"Лишние ключи: {len(candidates)} кандидатов по актуальной сверке.\nВыберите ключ для подробной проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
         await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
         await callback.answer()
     except Exception:
