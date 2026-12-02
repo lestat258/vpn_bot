@@ -50,9 +50,10 @@ def table_exists(db,name):
 
 
 def blocked(db,sid):
-    return table_exists(db,"lifecycle_sync_edits") and bool(db.execute(
+    from missing_key_restore import blocked as recovery_blocked
+    return recovery_blocked(db,sid) or (table_exists(db,"lifecycle_sync_edits") and bool(db.execute(
         "SELECT 1 FROM lifecycle_sync_edits WHERE subscription_id=? AND state IN ('applying','review')",
-        (sid,)).fetchone())
+        (sid,)).fetchone()))
 
 
 def membership_held(db,sid):
@@ -150,9 +151,19 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 with tx(path) as db:
                     if eligible(db,sid,owner)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
                         raise ValueError("Subscription changed")
+                    from missing_key_restore import capture,invalidate
                     if not save_traffic(db,sid,used,previous):
+                        invalidate(db,sid)
                         return "TRAFFIC_COUNTER_DECREASED"
+                    if status in ("MATCH","UNLIMITED_OK"):
+                        capture(db,path,api,key,ids,limits,used/1024**3,desired,now)
+                    else:
+                        invalidate(db,sid)
                 return status
+            if not preview and expected_preview is None:
+                from missing_key_restore import invalidate
+                with tx(path) as db:
+                    invalidate(db,sid)
             if status!="EXPIRY_DIFFERS" or not (allow_repair or preview):
                 return status
             # A narrow, idempotent partial update; never enables a client or changes limits.
@@ -284,6 +295,9 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
                         allow_repair=bool(enabled and complete),expected_servers=servers)
                 except Exception:
                     status="HELD_OR_UNVERIFIED"
+                    from missing_key_restore import invalidate
+                    with tx(path) as db:
+                        invalidate(db,sid)
             details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
         report={"status":"OK" if complete else "PARTIAL",
                 "repair_enabled":bool(enabled and complete),

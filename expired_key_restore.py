@@ -76,7 +76,7 @@ FIELDS=("email","id","subId","enable","expiryTime","totalGB","limitIp",
         "flow","security","tgId","comment","group","reset","limitHwid")
 
 
-def snapshot_payload(key,archive,ids,expiry):
+def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     client=json.loads(archive["client_json"])
     if not isinstance(client,dict) or set(client)-set(FIELDS):
         raise ValueError("Unsupported archived client settings")
@@ -87,7 +87,7 @@ def snapshot_payload(key,archive,ids,expiry):
     uid=str(uuid.UUID(key["xui_client_uid"]))
     if (client["email"]!=key["xui_email"] or str(uuid.UUID(client["id"]))!=uid
             or not key["xui_subid"] or client["subId"]!=key["xui_subid"]
-            or client["enable"] is not False
+            or client["enable"] is not enabled
             or tuple(json.loads(archive["inbound_ids_json"]))!=ids):
         raise ValueError("Archived identity or membership mismatch")
     old_ms=expiry

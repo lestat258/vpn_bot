@@ -22,6 +22,7 @@
 </div></div>
 <div class="row g-3">
 <div class="col-md-6"><div class="card h-100"><div class="card-header">БД → панель</div><div class="card-body">
+<form method="post" action="/synchronization/action" class="row g-2 mb-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="recover"><div class="col-12"><label class="form-label">Номер отсутствующего ключа</label><input class="form-control" name="sid" type="number" min="1" required></div><div class="col-12"><button class="btn btn-outline-warning w-100">Предпросмотр восстановления</button></div></form>
 <p>Автоисправление срока: <strong>{{ 'Включено' if data.repair_active else 'Выключено' }}</strong></p>
 <p>Серверный допуск: {{ 'Разрешён' if data.repair_gate else 'Заблокирован' }}</p>
 <form method="post" action="/synchronization/action" class="row g-2">

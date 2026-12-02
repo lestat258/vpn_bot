@@ -31,6 +31,9 @@ LABELS={"MATCH":"Совпадает","UNLIMITED_OK":"Бессрочный: со�
         "WOULD_ARCHIVE":"Можно архивировать","ARCHIVED":"Архивирован","DEFERRED":"Отложен",
         "OK":"Выполнено","PARTIAL":"Частичная проверка","BUSY":"Уже выполняется","DISABLED":"Выключено",
         "PREVIEW":"Предпросмотр","APPLY":"Применение",
+        "MISSING_RESTORED":"Ключ восстановлен из БД",
+        "MISSING_RESTORE_DISABLED":"Восстановление не разрешено на сервере",
+        "MISSING_RESTORE_REVIEW":"Восстановление не подтверждено — требуется сверка",
         "ORPHAN_REMOVED":"Неопознанный ключ удалён",
         "ORPHAN_REMOVE_DISABLED":"Ручное удаление не разрешено на сервере",
         "ORPHAN_REMOVE_REVIEW":"Удаление не подтверждено — требуется сверка"}
@@ -101,7 +104,8 @@ def overview(path):
             ("lifecycle_sync_edits","Срок", "subscription_id,state,updated_at"),
             ("admin_key_edits","Параметры","subscription_id,state,updated_at"),
             ("expired_key_archives","Архив","subscription_id,state,updated_at"),
-            ("admin_key_removals","Удаление","subscription_id,state,updated_at")):
+            ("admin_key_removals","Удаление","subscription_id,state,updated_at"),
+            ("missing_key_restores","Восстановление из БД","subscription_id,state,updated_at")):
             if table_exists(db,table):
                 journal.extend({"kind":kind,"subscription_id":r[0],"state":r[1],"updated_at":r[2]}
                     for r in db.execute(f"SELECT {fields} FROM {table} ORDER BY updated_at DESC LIMIT 50"))
@@ -137,6 +141,9 @@ def preview(path,action,sid,api_factory=None):
     elif action=="archive":
         from expired_key_archive import archive_one
         receipt=archive_one(path,sid,owner,api_factory,preview=True)
+    elif action=="recover":
+        from missing_key_restore import recover
+        receipt=recover(path,sid,owner,api_factory,preview=True)
     else:
         raise ValueError("Неизвестная операция")
     return {"action":action,"owner":owner,"sid":sid,"receipt":receipt}
@@ -155,6 +162,9 @@ def apply(path,plan,api_factory=None):
     if plan["action"]=="repair":
         from lifecycle_sync import reconcile_one
         return reconcile_one(path,sid,plan["owner"],api_factory,allow_repair=True,expected_preview=plan["receipt"])
+    if plan["action"]=="recover":
+        from missing_key_restore import recover
+        return recover(path,sid,plan["owner"],api_factory,expected_preview=plan["receipt"])
     if plan["action"]=="archive":
         from expired_key_archive import archive_one
         return archive_one(path,sid,plan["owner"],api_factory,apply=True,expected_preview=plan["receipt"])
@@ -174,6 +184,11 @@ def describe(plan):
                 f"Inbound: {', '.join(map(str,r['inbounds']))}. "
                 f"Срок: {expiry}. {'Включён' if r['enabled'] else 'Отключён'}. "
                 "Связь с БД не найдена. Подтверждайте только если уверены, что это лишний ключ. Доступ будет прекращён.")
+    if plan["action"]=="recover":
+        expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        return (f"Восстановить ключ №{plan['sid']} на сервере №{r['server_id']}? Inbound: {', '.join(map(str,r['inbounds']))}. "
+                f"Срок: {expiry}. UUID, SubID и исходная ссылка сохраняются. "
+                "Доступ будет включён. Подтверждайте только если ключ удалён случайно, а не отключён намеренно.")
     if plan["action"]=="repair":
         def date(ms):
             return datetime.fromtimestamp(ms/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")

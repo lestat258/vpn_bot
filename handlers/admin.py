@@ -2307,6 +2307,7 @@ async def _sync_show(callback,notice=""):
         [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],
         [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
         [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
+        [types.InlineKeyboardButton(text="Восстановить отсутствующий ключ",callback_data="admin_sync_list_recover_0")],
         [types.InlineKeyboardButton(text="Лишние ключи",callback_data="admin_sync_orphans_0")],
         [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
          types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
@@ -2347,11 +2348,12 @@ async def admin_sync_list(callback:types.CallbackQuery):
     try:
         action,page=callback.data.removeprefix("admin_sync_list_").split("_")
         page=int(page)
-        if action not in ("repair","archive") or page<0:
+        if action not in ("repair","archive","recover") or page<0:
             raise ValueError()
         data=await asyncio.to_thread(service.overview,DB_PATH)
-        report=data["reports"]["sync" if action=="repair" else "archive"] or {}
-        candidates=[r["subscription_id"] for r in report.get("subscriptions",[]) if r["status"]==("EXPIRY_DIFFERS" if action=="repair" else "WOULD_ARCHIVE")]
+        report=data["reports"]["archive" if action=="archive" else "sync"] or {}
+        wanted={"repair":"EXPIRY_DIFFERS","archive":"WOULD_ARCHIVE","recover":"ABSENT_ON_CHECKED_PANELS"}[action]
+        candidates=[r["subscription_id"] for r in report.get("subscriptions",[]) if r["status"]==wanted]
     except Exception:
         await callback.answer("Отчёт недоступен",show_alert=True)
         return
@@ -2384,7 +2386,7 @@ async def admin_sync_orphans(callback:types.CallbackQuery):
         if len(candidates)>(page+1)*8:
             rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_orphans_{page+1}")])
         rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
-        text=f"Лишние ключи: {len(candidates)} кандидатов по актуальной сверке.\nВыберите ключ для подробной проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
+        text=f"Лишние ключи. Найдено: {len(candidates)}.\nВыберите ключ для подробной проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
         await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
         await callback.answer()
     except Exception:

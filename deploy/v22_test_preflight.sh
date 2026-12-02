@@ -18,7 +18,7 @@ from pathlib import Path
 values=dict(item.split(b"=",1) for item in Path("/proc/"+sys.argv[1]+"/environ").read_bytes().split(b"\0") if b"=" in item)
 assert values.get(b"VPN4US_DATA_DIR")==b"/var/lib/vpn4us-test/data", "Unexpected service database"
 assert values.get(b"VPN4US_PAYMENT_MODE")==b"test", "Unexpected payment mode"
-for key in (b"VPN4US_LIFECYCLE_REPAIR_ACTIVATED",b"VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED",b"VPN4US_ORPHAN_REMOVE_ACTIVATED"):
+for key in (b"VPN4US_LIFECYCLE_REPAIR_ACTIVATED",b"VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED",b"VPN4US_ORPHAN_REMOVE_ACTIVATED",b"VPN4US_MISSING_RESTORE_ACTIVATED"):
     assert values.get(key,b"0")!=b"1", "Mutation gate active"
 PY
 done

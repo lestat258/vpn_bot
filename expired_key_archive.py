@@ -84,7 +84,7 @@ def empty(value):
     return value is None or value is False or value=="" or value==0 or value==[] or value=={}
 
 
-def read_snapshot(api,key,ids,limits,previous,expiry):
+def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
     reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""),retries=1)
     if not isinstance(reply,dict) or reply.get("success") is not True:
         raise ValueError("Client unavailable")
@@ -117,8 +117,8 @@ def read_snapshot(api,key,ids,limits,previous,expiry):
     if type(used) is not int or used<0 or (previous is not None and used+1<round(previous*1024**3)):
         raise ValueError("Unconfirmed traffic")
     updated=raw.get("updatedAt",raw.get("updated_at"))
-    if (raw["enable"] is not False or type(raw["expiryTime"]) is not int or abs(raw["expiryTime"]-expiry)>1
-        or type(updated) is not int or updated<expiry):
+    if (raw["enable"] is not enabled or type(raw["expiryTime"]) is not int or abs(raw["expiryTime"]-expiry)>1
+        or (not enabled and (type(updated) is not int or updated<expiry))):
         raise ValueError("Expiry disable not confirmed")
     if (raw["totalGB"],raw["limitIp"])!=limits:
         raise ValueError("Panel limits differ from stored terms")
@@ -128,7 +128,7 @@ def read_snapshot(api,key,ids,limits,previous,expiry):
     saved["id"]=identity
     archive={"client_json":json.dumps(saved,sort_keys=True),"inbound_ids_json":json.dumps(list(ids)),
              "used_bytes":used}
-    snapshot_payload(key,archive,ids,expiry)
+    snapshot_payload(key,archive,ids,expiry,enabled=enabled)
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
     for row in rows:
