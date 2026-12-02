@@ -155,6 +155,10 @@ def build_plan(db_path, server_id, inbounds):
         failed = 0
         for record in rows:
             sid = int(record['id'])
+            from expired_key_restore import blocks_membership_sync
+            if blocks_membership_sync(db,sid):
+                failed += 1
+                continue
             tracked = {int(r[0]) for r in db.execute('''
                 SELECT inbound_id FROM subscription_inbound_memberships
                 WHERE subscription_id=? AND server_id=?

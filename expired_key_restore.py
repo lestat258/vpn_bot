@@ -1,0 +1,224 @@
+"""Restore only an explicitly archived, verified expired VPN4US entitlement.
+
+The automatic expiry archive producer is deliberately separate. A missing
+panel client, an admin deletion, or an imported row never authorizes creation.
+"""
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import closing, contextmanager
+from datetime import datetime
+from urllib.parse import quote
+
+from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
+from subscription_renewal import renewal_lock, DAY_MS, client_state
+from admin_key_edit import assert_supported
+from inbound_policy import select_for_server
+
+
+def ensure_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS expired_key_archives(
+        subscription_id INTEGER PRIMARY KEY,
+        telegram_id INTEGER NOT NULL, server_id INTEGER NOT NULL,
+        original_end TEXT NOT NULL, client_json TEXT NOT NULL,
+        inbound_ids_json TEXT NOT NULL, used_bytes INTEGER NOT NULL CHECK(used_bytes>=0),
+        state TEXT NOT NULL CHECK(state IN ('archiving','archived','restoring','restored','review')),
+        payment_id TEXT, target_end TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_expired_restore_payment
+        ON expired_key_archives(payment_id) WHERE payment_id IS NOT NULL""")
+
+
+def state(db, sid):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='expired_key_archives'").fetchone():
+        return None
+    row=db.execute("SELECT state FROM expired_key_archives WHERE subscription_id=?",(sid,)).fetchone()
+    return row[0] if row else None
+
+
+def state_for(path,sid):
+    with closing(sqlite3.connect(path)) as db:
+        return state(db,sid)
+
+
+def blocks_renewal(db,sid):
+    return state(db,sid) in ("archiving","restoring","review")
+
+
+def blocks_membership_sync(db,sid):
+    return state(db,sid) in ("archiving","archived","restoring","review")
+
+
+@contextmanager
+def tx(path):
+    with closing(sqlite3.connect(path,timeout=15)) as db,db:
+        db.row_factory=sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def paid_claim(db,payment_id,owner,tariff_id,days):
+    row=db.execute("""SELECT p.telegram_id,p.tariff_id,p.amount_rub,p.status,p.origin,
+            j.payment_state,j.vpn_state,j.refund_state,j.is_legacy,
+            t.duration_days,t.price_rub,lower(trim(t.name))
+        FROM payments p JOIN payment_processing j USING(payment_id)
+        JOIN tariffs t ON t.id=p.tariff_id WHERE p.payment_id=?""",(payment_id,)).fetchone()
+    if (not row or tuple(row[:2])!=(owner,tariff_id) or row[2]<=0
+        or tuple(row[3:9])!=("pending","native","verified","processing","none",0)
+        or row[9]!=days or row[10]<=0 or row[11]=="admin tariff"):
+        raise ValueError("Verified paid renewal claim required")
+
+
+# Supported archive snapshots carry a deliberately small, explicit set of
+# client fields. Future archive producer must reject unsupported custom features.
+FIELDS=("email","id","subId","enable","expiryTime","totalGB","limitIp",
+        "flow","security","tgId","comment","group","reset","limitHwid")
+
+
+def snapshot_payload(key,archive,ids):
+    client=json.loads(archive["client_json"])
+    if not isinstance(client,dict) or set(client)-set(FIELDS):
+        raise ValueError("Unsupported archived client settings")
+    required={"email","id","subId","enable","expiryTime","totalGB","limitIp",
+              "flow","security","tgId","comment","group","reset","limitHwid"}
+    if not required<=set(client):
+        raise ValueError("Incomplete archived client settings")
+    uid=str(uuid.UUID(key["xui_client_uid"]))
+    if (client["email"]!=key["xui_email"] or str(uuid.UUID(client["id"]))!=uid
+            or not key["xui_subid"] or client["subId"]!=key["xui_subid"]
+            or client["enable"] is not False
+            or tuple(json.loads(archive["inbound_ids_json"]))!=ids):
+        raise ValueError("Archived identity or membership mismatch")
+    old_ms=int(datetime.fromisoformat(key["end_date"]).timestamp()*1000)
+    if type(client["expiryTime"]) is not int or old_ms<=0 or abs(client["expiryTime"]-old_ms)>1:
+        raise ValueError("Archived expiry mismatch")
+    for field in ("totalGB","limitIp","reset","limitHwid"):
+        if type(client[field]) is not int or client[field]<0:
+            raise ValueError("Archived limits invalid")
+    if client["reset"]!=0 or client["limitHwid"]!=0 or client["group"] not in ("",None):
+        raise ValueError("Custom quota or group requires review")
+    for field in ("flow","security","comment"):
+        if not isinstance(client[field],str):
+            raise ValueError("Archived settings invalid")
+    if client["totalGB"] and archive["used_bytes"]>=client["totalGB"]:
+        raise ValueError("Archived traffic quota depleted")
+    return client
+
+
+def load(db,sid,owner,payment_id,tariff_id,days,now):
+    from refund_access import blocks_renewal as refund_blocks
+    from auto_renewal import pending
+    key,ids=target(db,sid,owner)
+    archive=db.execute("SELECT * FROM expired_key_archives WHERE subscription_id=?",(sid,)).fetchone()
+    if (not archive or archive["state"]!="archived" or archive["payment_id"] is not None
+            or archive["telegram_id"]!=owner or archive["server_id"]!=key["server_id"]
+            or archive["original_end"]!=key["end_date"] or not key["end_date"]
+            or key["is_active"]!=1 or refund_blocks(db,sid) or pending(db,sid)
+            or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()):
+        raise ValueError("Archived entitlement unavailable")
+    if int(datetime.fromisoformat(key["end_date"]).timestamp()*1000)>now:
+        raise ValueError("Subscription has not expired")
+    paid_claim(db,payment_id,owner,tariff_id,days)
+    # No duplicate local identity anywhere, even inactive historical rows.
+    if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+            (xui_email=? OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
+            (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
+        raise ValueError("Duplicate local identity")
+    client=snapshot_payload(key,archive,ids)
+    return key,ids,dict(archive),client,configured_servers(db)
+
+
+def verify_restored(api,key,ids,expected,used_bytes):
+    client,actual,used=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+    if actual!=ids or type(used) is not int or used<used_bytes:
+        raise ValueError("Restored memberships or retained traffic unconfirmed")
+    if expected["totalGB"] and used>=expected["totalGB"]:
+        raise ValueError("Restored traffic quota depleted")
+    for field in ("expiryTime","totalGB","limitIp","enable","subId","flow","security","tgId","comment","group","reset","limitHwid"):
+        if client.get(field)!=expected[field] or type(client.get(field)) is not type(expected[field]):
+            raise ValueError("Restored settings differ")
+    rows=api.get_inbounds(use_cache=False)
+    verify_memberships(rows,key,ids)
+    for row in rows:
+        if row["id"] not in ids:
+            continue
+        settings=row["settings"]
+        if isinstance(settings,str):
+            settings=json.loads(settings)
+        item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
+        for field in ("expiryTime","totalGB","limitIp","enable","flow"):
+            if item.get(field)!=expected[field] or type(item.get(field)) is not type(expected[field]):
+                raise ValueError("Restored inbound settings differ")
+
+
+def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
+    if type(days) is not int or not 1<=days<=36500 or not isinstance(payment_id,str) or not payment_id:
+        raise ValueError("Invalid renewal request")
+    now=(clock or (lambda:time.time_ns()//1000000))()
+    with renewal_lock(path,sid):
+        with tx(path) as db:
+            key,ids,archive,client,servers=load(db,sid,owner,payment_id,tariff_id,days,now)
+        api=api_factory(url=key["url"],api_token=key["api_token"])
+        try:
+            assert_supported(api)
+            # All configured panels must be readable, including inactive ones.
+            if not any((i,u,t,a)==(key["server_id"],key["url"],key["api_token"],1) for i,u,t,a in servers):
+                raise ValueError("Server configuration changed")
+            for server_id,url,token,_ in servers:
+                if not url or not token:
+                    raise ValueError("Panel unavailable")
+                if server_id==key["server_id"]:
+                    absent_on_panel(api,key,ids)
+                else:
+                    other=api_factory(url=url,api_token=token)
+                    try:
+                        absent_on_panel(other,key,())
+                    finally:
+                        other.session.close()
+            # Do not silently relocate a subscription to different inbounds.
+            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+                raise ValueError("Inbound policy changed; restore requires review")
+            expiry_ms=now+days*DAY_MS
+            end=datetime.fromtimestamp(expiry_ms/1000,tz=datetime.fromisoformat(key["end_date"]).tzinfo)
+            client.update(expiryTime=expiry_ms,enable=True)
+            with tx(path) as db:
+                current=load(db,sid,owner,payment_id,tariff_id,days,now)
+                if current[:3]!=(key,ids,archive) or current[4]!=servers:
+                    raise ValueError("Archive or server changed")
+                changed=db.execute("""UPDATE expired_key_archives SET state='restoring',payment_id=?,target_end=?,
+                    updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='archived' AND payment_id IS NULL""",
+                    (payment_id,end.isoformat(),sid))
+                if changed.rowcount!=1:
+                    raise ValueError("Restore already claimed")
+            try:
+                reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(ids)},retries=1)
+                if not isinstance(reply,dict) or reply.get("success") is not True:
+                    raise ValueError("Restore outcome unconfirmed")
+                verify_restored(api,key,ids,client,archive["used_bytes"])
+                with tx(path) as db:
+                    from admin_key_removal import blocked as removed
+                    from admin_key_edit import blocked as edited
+                    from refund_access import installed
+                    if (target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
+                        or removed(db,sid) or edited(db,sid)
+                        or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
+                        or (installed(db) and db.execute("""SELECT 1 FROM refunded_subscription_access
+                            WHERE subscription_id=? AND state IN ('queued','applying','unconfirmed','done')""",(sid,)).fetchone())):
+                        raise ValueError("Entitlement changed during restore")
+                    paid_claim(db,payment_id,owner,tariff_id,days)
+                    if db.execute("""UPDATE subscriptions SET end_date=?,tariff_id=?
+                        WHERE id=? AND telegram_id=? AND end_date=? AND is_active=1""",
+                        (end.isoformat(),tariff_id,sid,owner,key["end_date"])).rowcount!=1:
+                        raise ValueError("Subscription update not confirmed")
+                    if db.execute("""UPDATE expired_key_archives SET state='restored',updated_at=CURRENT_TIMESTAMP
+                        WHERE subscription_id=? AND state='restoring' AND payment_id=?""",(sid,payment_id)).rowcount!=1:
+                        raise ValueError("Restore journal changed")
+                return end
+            except Exception:
+                with tx(path) as db:
+                    db.execute("""UPDATE expired_key_archives SET state='review',updated_at=CURRENT_TIMESTAMP
+                        WHERE subscription_id=? AND state='restoring' AND payment_id=?""",(sid,payment_id))
+                raise
+        finally:
+            api.session.close()

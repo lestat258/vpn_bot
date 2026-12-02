@@ -19,5 +19,5 @@ jobs:
       - run: |
           d=$(mktemp -d)
           mkdir -p "$d/data"
-          VPN4US_DATA_DIR="$d/data" python -m unittest -v test_admin_form_navigation test_web_key_issue test_admin_number_key_display test_admin_key_edit test_admin_key_removal test_subscription_renewal
+          VPN4US_DATA_DIR="$d/data" python -m unittest -v test_admin_form_navigation test_web_key_issue test_admin_number_key_display test_admin_key_edit test_admin_key_removal test_subscription_renewal test_expired_key_restore test_payment_fulfillment
           rm -rf "$d"

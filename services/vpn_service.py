@@ -275,6 +275,18 @@ class VPNService:
             return {'success': False, 'error': 'Требуется сверка продления'}
 
     @staticmethod
+    async def restore_expired_subscription(subscription_id: int, telegram_id: int,
+                                           payment_id: str, days_to_add: int, tariff_id: int):
+        from expired_key_restore import restore
+        try:
+            new_end = await asyncio.to_thread(restore, DB_PATH, subscription_id, telegram_id,
+                                              payment_id, tariff_id, days_to_add, XUIClient)
+            return {"success":True,"new_end_date":new_end}
+        except Exception as exc:
+            logger.warning("Expired key restore requires review: %s",type(exc).__name__)
+            return {"success":False,"error":"Восстановление требует сверки"}
+
+    @staticmethod
     async def get_subscription_link(subscription_id: int) -> Optional[str]:
         """Получает ссылку для подключения по ID подписки"""
         try:

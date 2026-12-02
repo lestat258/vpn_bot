@@ -65,6 +65,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Subscription is blocked for renewal by a refund")
         if pending(db,subscription_id):
             raise ValueError("Automatic renewal awaits reconciliation")
+        from expired_key_restore import state as archive_state
+        if archive_state(db,subscription_id)=="archived":
+            raise ValueError("Archived key requires explicit verified paid restoration")
         if auto is not None and (auto.subscription_id,auto.days,auto.tariff_id)!=(subscription_id,paid_days,tariff_id):
             raise ValueError("Automatic renewal identity mismatch")
         row=db.execute("""

@@ -62,7 +62,8 @@ def queue(db, payment_id):
 def blocks_renewal(db, subscription_id):
     from admin_key_removal import blocked
     from admin_key_edit import blocked as edit_blocked
-    if blocked(db,subscription_id) or edit_blocked(db,subscription_id):
+    from expired_key_restore import blocks_renewal as restore_blocked
+    if blocked(db,subscription_id) or edit_blocked(db,subscription_id) or restore_blocked(db,subscription_id):
         return True
     return installed(db) and db.execute("""
         SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?

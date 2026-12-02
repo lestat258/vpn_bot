@@ -186,9 +186,18 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
                 )
             if sub_id is not None:
                 renewed = True
-                result = await vpn_api.extend_subscription(
-                    subscription_id=sub_id, days_to_add=duration, tariff_id=tariff_id
-                )
+                from expired_key_restore import state_for
+                archived = await asyncio.to_thread(state_for,db_path,sub_id)
+                if archived == "archived":
+                    if action != "renew" or explicit_id in (None, ""):
+                        raise ValueError("Archived key requires explicit paid renewal")
+                    result = await vpn_api.restore_expired_subscription(
+                        subscription_id=sub_id, telegram_id=telegram_id, payment_id=payment_id,
+                        days_to_add=duration, tariff_id=tariff_id)
+                else:
+                    result = await vpn_api.extend_subscription(
+                        subscription_id=sub_id, days_to_add=duration, tariff_id=tariff_id
+                    )
                 if not isinstance(result, dict) or result.get('success') is not True:
                     raise RuntimeError('VPN renewal returned failure or unknown result')
             else:

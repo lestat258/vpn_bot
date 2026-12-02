@@ -345,6 +345,8 @@ def init_db():
             ensure_manual_terms(conn)
             from admin_key_edit import ensure_schema as ensure_admin_key_edit
             ensure_admin_key_edit(conn)
+            from expired_key_restore import ensure_schema as ensure_expired_archive
+            ensure_expired_archive(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")
