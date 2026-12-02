@@ -36,7 +36,7 @@ class AdminBalanceNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.screen=SimpleNamespace(bot=self.bot,chat=self.chat,from_user=SimpleNamespace(id=100),
             message_id=7,reply_markup=None)
         self.message=SimpleNamespace(bot=self.bot,chat=self.chat,from_user=self.admin,
-            text="",message_id=123,answer=AsyncMock())
+            text="",message_id=123,answer=AsyncMock(),delete=AsyncMock())
         self.callback=SimpleNamespace(bot=self.bot,message=self.screen,from_user=self.admin,
             data="",answer=AsyncMock())
         self.state=State()
