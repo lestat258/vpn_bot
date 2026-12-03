@@ -12,7 +12,7 @@ def callbacks(markup):
 
 
 class MenuTests(unittest.IsolatedAsyncioTestCase):
-    def test_root_and_group_routes(self):
+    async def test_root_and_group_routes(self):
         env=load_functions("keyboards/keyboards.py",{"get_admin_keyboard"},dict(
             InlineKeyboardButton=types.InlineKeyboardButton,InlineKeyboardMarkup=types.InlineKeyboardMarkup))
         self.assertEqual(callbacks(env["get_admin_keyboard"]()),[
