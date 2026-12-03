@@ -14,11 +14,17 @@ jobs:
         include:
           - channel: test
             base: e4a286f3c55a490d1037d382e96cdeb02612e135
+            target: c6a376500fb60cb363196c52c988ef52815705df
           - channel: stable
             base: adf407b6a2f80d0a9521b0a85663f37db659bf2a
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+          path: validation
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.target || github.sha }}
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@v4
@@ -36,6 +42,17 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r candidate/requirements.txt openpyxl==3.1.5 et-xmlfile==2.0.0
       - name: Synthetic migration and source rollback
-        run: python candidate/deploy/check_v23_migration.py --base baseline --target candidate
+        run: python validation/deploy/check_v23_migration.py --base baseline --target candidate
       - name: Full source delta with disposable signing key
-        run: python candidate/deploy/check_v23_package.py --base baseline --target candidate --updater updater --channel ${{ matrix.channel }}
+        run: python validation/deploy/check_v23_package.py --base baseline --target candidate --updater updater --channel ${{ matrix.channel }}
+      - name: Validate exact TEST release notes
+        if: matrix.channel == 'test'
+        run: |
+          cd candidate
+          python - <<'PY'
+          from pathlib import Path
+          from release_notes import validate
+          text=validate(Path("release_notes_data.py").read_bytes(),"e4a286f3c55a490d1037d382e96cdeb02612e135")
+          assert "V23" in text
+          print("TEST V23 release notes: OK")
+          PY
