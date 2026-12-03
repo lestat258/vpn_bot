@@ -38,6 +38,7 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in data["payments"]],[12,11,10,9,8,1])
         self.assertEqual(data["stats"],{"total":6,"gross":122.0,"completed_refunds":1.0,"pending":1,"canceled":1,"review":1})
         self.assertEqual(data["payments"][2]["customer"],None)
+        self.assertEqual(data["paid_without_refunds"],121.0)
 
     def test_filters(self):
         for key,ids in {"new":[11,10,9,8],"historical":[1],"trial":[12],"review":[11],"refund":[9],
@@ -102,6 +103,26 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(load_journal(self.path,page=999)["page"],3)
         self.assertEqual(load_journal(self.path,page="wrong")["page"],1)
 
+    def test_paid_total_excludes_all_recorded_refunds_without_hiding_history(self):
+        for state in ("partial_review","full_review","full_queued","full_processing","full_done"):
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE payment_processing SET refund_state=? WHERE payment_id='review'",(state,))
+            for selected in ("all","paid","no_refund"):
+                data=load_journal(self.path,selected,period="all")
+                self.assertEqual(data["paid_without_refunds"],1)
+                if selected=="all":
+                    self.assertEqual(data["count"],6)
+                    self.assertEqual(data["stats"]["completed_refunds"],121 if state=="full_done" else 1)
+            refunds=load_journal(self.path,"refund",period="all")
+            self.assertEqual(refunds["paid_without_refunds"],0)
+            self.assertEqual(refunds["count"],2)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET refund_state='none' WHERE payment_id='review'")
+        data=load_journal(self.path,"all",period="all")
+        self.assertEqual(data["paid_without_refunds"],121)
+        self.assertEqual(data["stats"]["completed_refunds"],1)
+        self.assertEqual(load_journal(self.path,query="not-found")["paid_without_refunds"],0)
+
     def test_links_allowlist(self):
         good="https://lknpd.nalog.ru/api/v1/receipt/123456789012/receipt1/print"
         self.assertEqual(safe_receipt_link(good,"receipt1"),good)
@@ -164,6 +185,8 @@ class JournalPagePeriodTests(unittest.IsolatedAsyncioTestCase):
             all_time=await open_page(period="all")
             self.assertEqual(all_time["stats"]["total"],6)
             self.assertEqual(all_time["stats"]["gross"],122)
+            self.assertEqual(all_time["paid_without_refunds"],121)
+            self.assertEqual(all_time["stats"]["completed_refunds"],1)
             self.assertEqual(all_time["period"],"all")
             archive=await open_page(month="2026-11")
             self.assertEqual(archive["period"],"archive")
