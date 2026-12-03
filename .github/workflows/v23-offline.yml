@@ -1,0 +1,44 @@
+name: V23 isolated offline regressions
+on:
+  push:
+    branches:
+      - development/v23
+  pull_request:
+    branches:
+      - validation/v23-base
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt openpyxl==3.1.5 et-xmlfile==2.0.0
+      - name: Compile tracked Python files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import subprocess, py_compile
+          files = subprocess.check_output(["git","ls-files","-z"]).decode().split("\0")
+          for path in files:
+              if path.endswith(".py"):
+                  py_compile.compile(path, doraise=True)
+          print("Python syntax: OK")
+          PY
+      - name: Run full regression suite with isolated data
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest discover -s . -p 'test_*.py' -v
