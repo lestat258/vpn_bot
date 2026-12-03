@@ -9,6 +9,7 @@ from contextlib import closing
 from .auth import check_auth
 from date_display import display_date
 from admin_number_format import register_number_filters
+from marketing_analytics import acquisition
 
 analytics_router = APIRouter(tags=["analytics"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
@@ -39,7 +40,8 @@ def analytics_data(path, period="7"):
             COALESCE(SUM(CASE WHEN amount_rub>0 THEN amount_rub ELSE 0 END),0),
             COUNT(CASE WHEN amount_rub=0 THEN 1 END)
             FROM payments WHERE status='paid' AND date(created_at,'+3 hours') BETWEEN ? AND ?""",bounds).fetchone()
-    return dict(period=period,payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
+        marketing=acquisition(db,first,today)
+    return dict(marketing=marketing,period=period,payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
         top_tariffs=tariffs,total_users=users[0],unblocked_users=users[1],active_users=users[2],
         total_payments=payments[0],free_activations=payments[2],total_revenue=payments[1])
 

@@ -27,6 +27,22 @@
     </div>
 </div>
 
+{% if marketing is defined %}
+<div class="card">
+    <div class="card-header">Привлечение и первые покупки · {{ period }} дней</div>
+    <div class="card-body">
+        <div class="stats-grid analytics-stats">
+            <div class="stat-card"><div class="number">{{ marketing.registered|ru_number }}</div><div class="label">Новых пользователей</div></div>
+            <div class="stat-card"><div class="number">{{ marketing.first_buyers|ru_number }}</div><div class="label">Первых платных покупателей</div></div>
+            <div class="stat-card"><div class="number">{{ marketing.trials|ru_number }}</div><div class="label">Подтверждённых пробных выдач без предшествующего платного заказа</div></div>
+            <div class="stat-card"><div class="number">{{ marketing.converted|ru_number }}</div><div class="label">Из них оформили первый оплаченный заказ</div>
+            {% if marketing.conversion is not none %}<small>Конверсия: {{ marketing.conversion|ru_number }}%</small>{% endif %}</div>
+        </div>
+        <p class="text-muted">Когорта: подтверждённые пробные выдачи за выбранный период. Покупка — первый платный заказ, созданный строго после выдачи и оплаченный на момент отчёта, до возвратов. Пополнения не учитываются. Исторические записи без подтверждённой даты выдачи и заказы с совпадающими секундами исключены. Недавние пробные подписки ещё могут конвертироваться.</p>
+    </div>
+</div>
+{% endif %}
+
 <!-- Графики в 2 колонки -->
 <div class="analytics-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
 
