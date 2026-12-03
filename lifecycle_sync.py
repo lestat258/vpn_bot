@@ -82,8 +82,17 @@ def tx(path):
         yield db
 
 
-def eligible(db,sid,owner):
-    key,ids=target(db,sid,owner)
+def eligible(db,sid,owner,*,historical=False):
+    if historical:
+        from historical_key_attestation import confirmed_target
+        key,ids=confirmed_target(db,sid,owner)
+    else:
+        key,ids=target(db,sid,owner)
+    return eligible_terms(db,key,ids,owner)
+
+
+def eligible_terms(db,key,ids,owner):
+    sid=key["id"]
     if key["is_active"]!=1 or membership_held(db,sid):
         raise ValueError("Held key")
     if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
@@ -136,7 +145,12 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
             db.row_factory=sqlite3.Row
-            key,ids,limits,previous=eligible(db,sid,owner)
+            key,ids,limits,previous=eligible(db,sid,owner,historical=True)
+            try:
+                target(db,sid,owner)
+                native=True
+            except ValueError:
+                native=False
             servers=configured_servers(db)
             desired=reference(db,sid,key["end_date"])
         if expected_servers is not None and servers!=expected_servers:
@@ -153,7 +167,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     backup_installed=table_exists(db,"active_key_snapshots")
                 saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if backup_installed and status in ("MATCH","UNLIMITED_OK") else None
                 with tx(path) as db:
-                    if eligible(db,sid,owner)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
+                    if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
                         raise ValueError("Subscription changed")
                     if not save_traffic(db,sid,used,previous):
                         invalidate(db,sid)
@@ -167,6 +181,10 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 from missing_key_restore import invalidate
                 with tx(path) as db:
                     invalidate(db,sid)
+            if status=="EXPIRY_DIFFERS" and not native:
+                if preview or expected_preview is not None:
+                    raise ValueError("Historical expiry adjustment requires separate review")
+                return "HISTORICAL_EXPIRY_REVIEW"
             if status!="EXPIRY_DIFFERS" or not (allow_repair or preview):
                 return status
             # A narrow, idempotent partial update; never enables a client or changes limits.
@@ -197,7 +215,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             digest=hashlib.sha256(json.dumps([key,ids,limits,servers,before],sort_keys=True,default=str).encode()).hexdigest()
             receipt={"fingerprint":digest,"subscription_id":sid,"before_ms":before["expiryTime"],"desired_ms":desired}
             with tx(path) as db:
-                if (eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers
+                if (eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers
                     or reference(db,sid,key["end_date"])!=desired):
                     raise ValueError("Local state changed")
                 if preview:
@@ -206,7 +224,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     raise ValueError("Preview changed")
                 if not repairs_enabled(db):
                     return "EXPIRY_DIFFERS"
-                if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
+                if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
                     raise ValueError("Local state changed")
                 op=db.execute("""INSERT INTO lifecycle_sync_edits(subscription_id,server_id,before_ms,desired_ms,state)
                     VALUES(?,?,?,?,'applying')""",(sid,key["server_id"],before["expiryTime"],desired)).lastrowid

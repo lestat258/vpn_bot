@@ -103,7 +103,7 @@ def capture(db,path,api,key,ids,limits,previous,expiry,now):
 
 def facts(db,sid,owner,now):
     from lifecycle_sync import eligible
-    key,ids,limits,previous=eligible(db,sid,owner)
+    key,ids,limits,previous=eligible(db,sid,owner,historical=True)
     expiry=require_reference(db,sid,key["end_date"])
     if expiry and expiry<=now:
         raise ValueError("Expired client must be renewed, not recovered")
@@ -171,7 +171,8 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     from refund_access import access_refund_hold
                     from auto_renewal import open_payment,pending
                     from referral_redemption import pending as bonus_pending
-                    if (target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
+                    from historical_key_attestation import confirmed_target
+                    if (confirmed_target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
                         or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
                         or open_payment(db,owner) or pending(db,sid) or bonus_pending(db,sid)
                         or access_refund_hold(db,sid)

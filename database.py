@@ -355,6 +355,8 @@ def init_db():
             ensure_orphan_removal(conn)
             from missing_key_restore import ensure_schema as ensure_missing_restore
             ensure_missing_restore(conn)
+            from historical_key_attestation import ensure_schema as ensure_historical_attestation
+            ensure_historical_attestation(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")
