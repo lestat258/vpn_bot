@@ -1,0 +1,16 @@
+name: V23 static architecture audit
+on:
+  push:
+    branches:
+      - audit/v23-architecture
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 deploy/audit_v23_architecture.py
