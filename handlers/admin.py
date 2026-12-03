@@ -2019,7 +2019,7 @@ def release_buttons(status):
 
 def release_status_text(discovery, status):
     import release_control_client as control
-    channel = discovery["channel"] if discovery else "test"
+    channel = discovery["channel"] if discovery else "stable"
     lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
     if status.get("state") == "ready":
         lines.append(control.describe(status).removeprefix("📦 Обновления VPN4US\n\n"))
