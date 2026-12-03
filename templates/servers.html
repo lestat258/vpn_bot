@@ -18,7 +18,8 @@
 <div class="card"><div class="card-header"><strong>{{ panel.name }}</strong> · {{ panel.checked_at|telemetry_time }}</div>
 <div class="card-body">
   {% for node in panel.cards %}
-  <div class="mb-3"><strong>{{ node.name }}</strong> · {{ node.role }}<p>{{ node.state }}</p>
+  <div class="mb-3">{% if node.name != panel.name %}<strong>{{ node.name }}</strong> · {{ node.role }}{% endif %}<p>{{ node.state }}</p>
+    {% if node.reason %}<p class="text-muted">{{ node.reason }}</p>{% endif %}
     {% for k,label in [('cpu','CPU'),('memory','RAM'),('disk','Диск')] %}
     <div class="mb-2">{{ label }}: {{ node[k]|telemetry_metric('%') }}
     {% if node[k] is not none %}<progress value="{{ node[k] }}" max="100" style="width:100%" aria-label="{{ label }}"></progress>{% endif %}</div>
@@ -27,7 +28,7 @@
     <p>Счётчики inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
   </div>
   {% endfor %}
-  {% if not panel.nodes_known %}<p>Список подключённых нод не подтверждён.</p>{% endif %}
+  {% if not panel.nodes_known %}<p>Список подключённых нод не подтверждён.</p>{% elif panel.cards|length == 1 %}<p>Подключённых нод нет.</p>{% endif %}
   <p class="text-muted">Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3X-UI. Ноды не суммируются.</p>
 </div></div>
 {% endfor %}

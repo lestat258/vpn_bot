@@ -1,6 +1,6 @@
 """Read-only panel/node telemetry for administrator screens, separate from routing.
 
-Only verified HTTPS, bounded responses, no redirects and no API secrets in
+Verified HTTPS or literal loopback HTTP, bounded responses, no redirects and no API secrets in
 snapshots. Inbound counters are cumulative since their last reset, not billing
 period usage or a count of physical network bytes across a cascade.
 """
@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
-from dashboard_metrics import server_targets,token_clear,probe_panel_metrics,probe_linked_nodes,read_db
+from dashboard_metrics import server_targets,token_clear,probe_panel_metrics,probe_linked_nodes,read_db,panel_url_allowed
 
 LOG=logging.getLogger(__name__)
 MAX_AGE=150
@@ -41,27 +41,40 @@ def emails(value):
     return set(value)
 
 
-async def fetch(client,row,key,method,endpoint):
+async def fetch(client,row,key,method,endpoint,*,diagnostics=None):
+    def fail(reason):
+        if diagnostics is not None:
+            diagnostics[endpoint]=reason
+        return None
+    if not panel_url_allowed(row["url"]):
+        return fail("Недопустимый адрес API")
     try:
-        p=urlsplit(row["url"])
-        if p.scheme!="https" or not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment:
-            return None
         token=token_clear(row["api_token"],key)
+    except Exception:
+        return fail("Не удалось прочитать токен API")
+    try:
         async def request():
             async with client.stream(method,row["url"].rstrip("/")+"/panel/api/"+endpoint,
                 headers={"Authorization":"Bearer "+token,"Accept":"application/json"}) as response:
                 if response.status_code!=200:
-                    return None
+                    return fail(f"HTTP {response.status_code}")
                 data=bytearray()
                 async for part in response.aiter_bytes():
                     if len(data)+len(part)>8*1024*1024:
-                        return None
+                        return fail("Ответ API слишком большой")
                     data.extend(part)
-                result=json.loads(data)
-            return result.get("obj") if isinstance(result,dict) and result.get("success") is True else None
+                try:
+                    result=json.loads(data)
+                except (ValueError,UnicodeError):
+                    return fail("Некорректный ответ API")
+            if not isinstance(result,dict) or result.get("success") is not True:
+                return fail("API не подтвердил запрос")
+            return result.get("obj")
         return await asyncio.wait_for(request(),8)
+    except TimeoutError:
+        return fail("Истекло время ожидания API")
     except Exception:
-        return None
+        return fail("Ошибка подключения к API (сеть или TLS)")
 
 
 def inbound_scope(inbounds,node_id):
@@ -162,13 +175,17 @@ def make_cards(row,inbounds,metrics,nodes,online_by_node,online_union,now):
 
 
 async def collect(client,row,key):
+    diagnostics={}
     inbound,metrics,nodes,by_node,union=await asyncio.gather(
-        fetch(client,row,key,"GET","inbounds/list"),
+        fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics),
         probe_panel_metrics(client,row,key),
         probe_linked_nodes(client,row,key),
         fetch(client,row,key,"POST","clients/onlinesByNode"),
         fetch(client,row,key,"POST","clients/onlines"))
-    return make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
+    result=make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
+    if not isinstance(inbound,list):
+        result["cards"][0]["reason"]=diagnostics.get("inbounds/list","Не подтверждён формат ответа API")
+    return result
 
 
 def save(path,row,result,now):
@@ -216,7 +233,7 @@ def snapshot(path,server_id=None,*,now=None):
             cards=payload["cards"] or [{"id":0,"name":row["name"],"role":"Панель / локальные inbound","state":"Нет данных",
                                        **dict.fromkeys(("cpu","memory","disk","online","registered","up","down"))}]
             if not fresh:
-                cards=[{**card,"state":"Устаревшие данные" if valid else "Отключён" if not row["is_active"] else "Нет данных",
+                cards=[{**card,"reason":None,"state":"Устаревшие данные" if valid else "Отключён" if not row["is_active"] else "Нет данных",
                         **dict.fromkeys(("cpu","memory","disk","online","registered","up","down"))} for card in cards]
             output.append({"id":row["id"],"name":row["name"],"cards":cards,
                 "fresh":bool(fresh),"nodes_known":bool(fresh and payload["nodes_known"]),
@@ -231,6 +248,12 @@ def time_label(ts):
 def metric_label(v,suffix=""):
     return "Нет данных" if v is None else f"{v:g}{suffix}"
 
+
+def meter(v):
+    if v is None:
+        return "—"
+    filled=round(v/10)
+    return "■"*filled+"□"*(10-filled)+"  "+metric_label(v,"%")
 
 def traffic_label(v):
     return "Нет данных" if v is None else f"{v/1024**3:.2f} ГиБ"

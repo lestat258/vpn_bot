@@ -164,11 +164,32 @@ def token_clear(raw,key):
     return raw
 
 
+def panel_url_allowed(url):
+    """External panels require verified HTTPS. Plain HTTP is permitted only
+    for literal loopback IPs, not hostnames, DNS aliases or remote addresses.
+    Callers retain TLS verification, disabled redirects and trust_env=False.
+    """
+    if not isinstance(url,str) or not url or any(
+        c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\" for c in url
+    ):
+        return False
+    try:
+        p=urlsplit(url)
+        port=p.port
+        if not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment:
+            return False
+        if port is not None and not 1<=port<=65535:
+            return False
+        if p.scheme=="https":
+            return True
+        return p.scheme=="http" and bool(re.fullmatch(r"(?:127\.0\.0\.1|\[::1\])(?::[0-9]+)?",p.netloc))
+    except ValueError:
+        return False
+
+
 async def probe_panel(client, row, key):
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme!="https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return "Не проверен"
         token = token_clear(row["api_token"],key)
         async def fetch():
@@ -194,9 +215,7 @@ async def probe_panel(client, row, key):
 async def probe_panel_metrics(client, row, key):
     """Read CPU, memory and disk for the host running this 3x-ui panel."""
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return {"cpu": None, "memory": None, "disk": None}
         token = token_clear(row["api_token"], key)
 
@@ -249,9 +268,7 @@ async def probe_panel_metrics(client, row, key):
 async def probe_linked_nodes(client, row, key):
     """Read the central panel's own heartbeat data for its attached nodes."""
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return None
         token = token_clear(row["api_token"], key)
 

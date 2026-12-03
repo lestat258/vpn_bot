@@ -118,3 +118,36 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(302,headers={"location":"https://other.example"})
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler),follow_redirects=False) as client:
             self.assertEqual(await probe_panel(client,{"url":"https://example.org","api_token":"abc"},None),"Не подтверждён")
+
+
+    async def test_literal_loopback_http_and_external_https_only(self):
+        from dashboard_metrics import panel_url_allowed,probe_panel_metrics,probe_linked_nodes
+        import httpx
+        for url in ("http://127.0.0.1:18253/test","http://[::1]:18253/test","https://example.org/panel"):
+            self.assertTrue(panel_url_allowed(url),url)
+        for url in ("http://localhost:18253/test","http://127.0.0.1.evil.example",
+                    "http://127.0.0.1@evil.example","http://127.1:18253",
+                    "http://2130706433:18253","http://0.0.0.0:18253",
+                    "http://127.0.0.1:18253/a?x=y","http://127.0.0.1:18253/a#x",
+                    "http://127.0.0.1:18253\\@evil.example","http://192.168.1.1",
+                    "https://user@example.org","http://127.0.0.1:99999"," http://127.0.0.1"):
+            self.assertFalse(panel_url_allowed(url),url)
+        calls=[]
+        async def handler(request):
+            calls.append(request)
+            self.assertEqual(request.url.host,"127.0.0.1")
+            self.assertEqual(request.headers["Authorization"],"Bearer abc")
+            if request.url.path.endswith("/server/status"):
+                return httpx.Response(200,json={"success":True,"obj":{"cpu":12,"mem":{"current":25,"total":100},"disk":{"current":1,"total":4}}})
+            return httpx.Response(200,json={"success":True,"obj":[]})
+        row={"url":"http://127.0.0.1:18253/custom","api_token":"abc"}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),follow_redirects=False,trust_env=False) as client:
+            self.assertEqual(await probe_panel(client,row,None),"API доступен")
+            self.assertEqual(await probe_panel_metrics(client,row,None),{"cpu":12,"memory":25,"disk":25})
+            self.assertEqual(await probe_linked_nodes(client,row,None),[])
+            self.assertEqual(len(calls),3)
+            row["url"]="http://127.0.0.1.evil.example"
+            self.assertEqual(await probe_panel(client,row,None),"Не проверен")
+            self.assertIsNone(await probe_linked_nodes(client,row,None))
+            self.assertIsNone((await probe_panel_metrics(client,row,None))["cpu"])
+            self.assertEqual(len(calls),3)

@@ -1259,7 +1259,7 @@ async def servers_refresh(callback: types.CallbackQuery):
 
 
 async def render_server_metrics(callback,server_id):
-    from server_telemetry import snapshot,time_label,metric_label,traffic_label
+    from server_telemetry import snapshot,time_label,metric_label,traffic_label,meter
     rows=await asyncio.to_thread(snapshot,DB_PATH,server_id)
     if not rows:
         await callback.answer("Сервер не найден",show_alert=True)
@@ -1267,16 +1267,27 @@ async def render_server_metrics(callback,server_id):
     panel=rows[0]
     lines=[f"<b>{escape(panel['name'])}</b>"]
     for card in panel["cards"]:
-        lines.extend([f"\n<b>{escape(card['name'])}</b> · {card['role']}",card["state"],
-            f"CPU: {metric_label(card['cpu'],'%')} · RAM: {metric_label(card['memory'],'%')}",
-            f"Диск: {metric_label(card['disk'],'%')}",
-            f"Клиенты онлайн: {metric_label(card['online'])}",
+        lines.append("")
+        if card["name"]!=panel["name"] or card["id"]!=0:
+            lines.append(f"<b>{escape(card['name'])}</b> · {card['role']}")
+        lines.append(card["state"])
+        if card.get("reason"):
+            lines.append(escape(card["reason"]))
+        lines.extend(["","<b>Нагрузка</b>",
+            f"CPU: {meter(card['cpu'])}",
+            f"RAM: {meter(card['memory'])}",
+            f"Диск: {meter(card['disk'])}",
+            "","<b>Клиенты</b>",
+            f"Онлайн: {metric_label(card['online'])}",
             f"Зарегистрировано: {metric_label(card['registered'])}",
-            f"Счётчики inbound ↑ {traffic_label(card['up'])} / ↓ {traffic_label(card['down'])}"])
+            "","<b>Трафик</b>",
+            f"↑ {traffic_label(card['up'])}    ↓ {traffic_label(card['down'])}"])
     if not panel["nodes_known"]:
-        lines.append("\nСписок подключённых нод не подтверждён.")
-    lines.append("\nЗамер: "+time_label(panel["checked_at"]))
-    lines.append("Трафик: накопленные счётчики inbound, не сумма за месяц. Онлайн — оценка 3X-UI.")
+        lines.append("\nСписок нод не подтверждён.")
+    elif len(panel["cards"])==1:
+        lines.append("\nПодключённых нод нет.")
+    lines.append("\nПроверено: "+time_label(panel["checked_at"]))
+    lines.append("Трафик — с последнего сброса. Онлайн — по данным 3X-UI.")
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="Проверить",callback_data=f"server_check_{server_id}")],
         [types.InlineKeyboardButton(text="Удалить сервер",callback_data=f"server_delete_{server_id}")],
