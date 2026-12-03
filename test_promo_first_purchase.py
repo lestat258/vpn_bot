@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from promo_first_purchase import configure_unused,first_paid_eligible,begin_ordinary
+from promo_first_purchase import configure_unused,first_paid_eligible,begin_ordinary,create_restricted,set_active,policy_for
 from promo_reservations import reserve,save_manual_grant,ReservationBusy,attach,metadata_for,payable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,8 +20,8 @@ class FirstPurchaseTests(unittest.TestCase):
                     discount_percent INTEGER,discount_amount REAL,expires_at TEXT,is_used INTEGER,used_at TEXT);
                 CREATE TABLE promocode_uses(promocode_id INTEGER,user_id INTEGER,source TEXT);
                 CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
-                CREATE TABLE promocodes(id INTEGER PRIMARY KEY,used_count INTEGER,trigger_type TEXT);
-                INSERT INTO promocodes VALUES(1,0,'manual');
+                CREATE TABLE promocodes(id INTEGER PRIMARY KEY,used_count INTEGER,trigger_type TEXT,code TEXT UNIQUE,discount_percent INTEGER,discount_amount REAL,valid_until TEXT,max_uses INTEGER,is_active INTEGER,trigger_params TEXT);
+                INSERT INTO promocodes(id,used_count,trigger_type,code) VALUES(1,0,'manual','FIRST');
                 CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,is_active INTEGER);
                 INSERT INTO tariffs VALUES(1,'Месяц',150,30,1);
                 INSERT INTO settings VALUES('promocode_user_42','0|30');
@@ -65,3 +65,19 @@ class FirstPurchaseTests(unittest.TestCase):
                 return False
         with ThreadPoolExecutor(max_workers=4) as pool:
             self.assertEqual(sum(pool.map(attempt,range(8))),1)
+
+
+    def test_create_inactive_and_explicit_activation(self):
+        from datetime import datetime,timedelta
+        from broadcast_schedule import MSK
+        deadline=(datetime.now(MSK)+timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        pid=create_restricted(self.path,"new2027",1,0,"30",100,deadline)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT code,is_active FROM promocodes WHERE id=?",(pid,)).fetchone(),("NEW2027",0))
+            self.assertEqual(policy_for(db,pid),1)
+        set_active(self.path,pid,True)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT is_active FROM promocodes WHERE id=?",(pid,)).fetchone(),(1,))
+        set_active(self.path,pid,False)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT is_active FROM promocodes WHERE id=?",(pid,)).fetchone(),(0,))

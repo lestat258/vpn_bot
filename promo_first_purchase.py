@@ -8,6 +8,10 @@ from contextlib import contextmanager,closing
 import fcntl
 import sqlite3
 import time
+import re
+from datetime import datetime,timezone
+from balance_ledger import kopecks
+from broadcast_schedule import parse_schedule
 from pathlib import Path
 
 
@@ -114,3 +118,74 @@ def configure_unused(db,promo_id,tariff_id):
         AND duration_days=30 AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone():
         raise ValueError("Выберите действующий месячный тариф")
     db.execute("INSERT INTO promo_first_purchase_policy(promocode_id,tariff_id) VALUES(?,?)",(promo_id,tariff_id))
+
+
+def create_restricted(path,code,tariff_id,percent,amount,max_uses,deadline):
+    """Create an inactive first-purchase code; activation is separate."""
+    code=code.strip().upper() if isinstance(code,str) else ""
+    if not re.fullmatch(r"[A-Z0-9_-]{3,32}",code):
+        raise ValueError("Код: 3–32 латинских буквы, цифры, дефис или подчёркивание")
+    if type(percent) is not int or not 0<=percent<100 or type(max_uses) is not int or not 1<=max_uses<=100000:
+        raise ValueError("Некорректная скидка или лимит")
+    fixed=kopecks(amount)
+    if fixed<0 or (percent>0)==(fixed>0):
+        raise ValueError("Укажите один вид скидки")
+    due=parse_schedule(deadline)
+    if due is None:
+        raise ValueError("Укажите срок действия промокода")
+    valid_until=datetime.fromtimestamp(due,timezone.utc).isoformat()
+    with closing(sqlite3.connect(path,timeout=15)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("""SELECT price_rub FROM tariffs WHERE id=? AND is_active=1
+            AND duration_days=30 AND price_rub>0 AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone()
+        if not row or fixed>=kopecks(row[0],positive=True):
+            raise ValueError("Выберите месячный тариф и скидку меньше его цены")
+        if db.execute("SELECT 1 FROM promocodes WHERE code=? COLLATE NOCASE",(code,)).fetchone():
+            raise ValueError("Промокод уже существует")
+        pid=db.execute("""INSERT INTO promocodes(code,discount_percent,discount_amount,valid_until,max_uses,
+            used_count,is_active,trigger_type,trigger_params) VALUES(?,?,?,?,?,0,0,'manual','{}')""",
+            (code,percent,fixed/100,valid_until,max_uses)).lastrowid
+        configure_unused(db,pid,tariff_id)
+        return pid
+
+
+def set_active(path,promo_id,enabled):
+    if type(enabled) is not bool:
+        raise ValueError("Некорректный статус")
+    with closing(sqlite3.connect(path,timeout=15)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        tariff_id=policy_for(db,promo_id)
+        if tariff_id is None:
+            raise ValueError("Промокод не найден")
+        promo=db.execute("""SELECT discount_percent,discount_amount,valid_until,max_uses,used_count,trigger_type
+            FROM promocodes WHERE id=?""",(promo_id,)).fetchone()
+        if not promo or promo[5]!="manual":
+            raise ValueError("Промокод не найден")
+        if enabled:
+            from promo_reservations import _unexpired,_discount
+            tariff=db.execute("""SELECT price_rub FROM tariffs WHERE id=? AND is_active=1
+                AND duration_days=30 AND price_rub>0 AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone()
+            if not tariff or not _unexpired(promo[2]) or promo[4]>=promo[3]:
+                raise ValueError("Тариф или срок действия промокода недоступен")
+            original=kopecks(tariff[0],positive=True)
+            if not 0<_discount(original,promo[0],promo[1])<original:
+                raise ValueError("Скидка несовместима с текущей ценой")
+        db.execute("UPDATE promocodes SET is_active=? WHERE id=?",(int(enabled),promo_id))
+
+
+def overview(db):
+    """No mutation on rendering. Count paid reservations, not activations."""
+    tariffs=db.execute("""SELECT id,name,price_rub FROM tariffs WHERE is_active=1 AND duration_days=30
+        AND price_rub>0 AND lower(trim(name))<>'admin tariff' ORDER BY id""").fetchall()
+    if not exists(db,"promo_first_purchase_policy"):
+        return tariffs,{}
+    stats={}
+    for pid,tid in db.execute("SELECT promocode_id,tariff_id FROM promo_first_purchase_policy"):
+        paid=0
+        if exists(db,"promo_first_purchase_checkouts") and exists(db,"promo_reservations"):
+            paid=db.execute("""SELECT COUNT(DISTINCT c.telegram_id)
+                FROM promo_first_purchase_checkouts c JOIN promo_reservations r USING(checkout_id)
+                JOIN payments p ON p.payment_id=r.payment_id
+                WHERE c.promocode_id=? AND r.state='consumed' AND p.status='paid'""",(pid,)).fetchone()[0]
+        stats[pid]={"tariff_id":tid,"paid":paid}
+    return tariffs,stats

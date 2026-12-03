@@ -359,6 +359,10 @@ def manual_discount_status(path,owner):
         value=db.execute("SELECT value FROM settings WHERE key=?",(f"promocode_user_{owner}",)).fetchone()
         if not value or not value[0]:
             return None
+        from promo_first_purchase import restricted_grant,first_paid_eligible
+        restricted=restricted_grant(db,owner,value[0])
+        if restricted is not None and not has_open(db,owner) and not first_paid_eligible(db,owner):
+            return None
         deadline=None
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_promo_grants'").fetchone():
             grant=db.execute("SELECT valid_until FROM manual_promo_grants WHERE telegram_id=? AND value=?",(owner,value[0])).fetchone()
