@@ -222,9 +222,35 @@ def decorate_method(method):
     return method.model_copy(update=changes) if changes else method
 
 
+def skin_enabled(path=None):
+    """The service environment overrides the shared, read-only DB setting."""
+    value=os.environ.get("VPN4US_IOS_ICONS")
+    if value is not None:
+        return value=="1"
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    if path is None:
+        from runtime_config import DB_PATH
+        path=DB_PATH
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+            row=db.execute("SELECT value FROM settings WHERE key='ios_icons_enabled'").fetchone()
+            return bool(row and row[0]=="true")
+    except (sqlite3.Error,OSError,ValueError):
+        return False
+
+
+def attach_icon_skin(bot):
+    """Apply one presentation middleware to a newly constructed Bot instance."""
+    if skin_enabled():
+        bot.session.middleware.register(IconSkin(enabled=True))
+    return bot
+
+
 class IconSkin:
-    def __init__(self):
-        self.enabled=os.environ.get("VPN4US_IOS_ICONS")=="1"
+    def __init__(self, *, enabled=None):
+        self.enabled=skin_enabled() if enabled is None else bool(enabled)
 
     async def __call__(self,make_request,bot,method):
         if not self.enabled:

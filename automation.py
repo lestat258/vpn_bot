@@ -29,7 +29,8 @@ class AutomationManager:
         if not self.bot:
             token = get_setting('bot_token')
             if token:
-                self.bot = Bot(token=token)
+                from bot_icons import attach_icon_skin
+                self.bot = attach_icon_skin(Bot(token=token))
                 logger.info("✅ Бот инициализирован для авто-уведомлений")
             else:
                 logger.error("❌ Токен бота не найден")

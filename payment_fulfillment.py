@@ -93,7 +93,8 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subsc
     markup = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"notice_install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
     ]]) if include_guide else None
-    bot = Bot(token=token)
+    from bot_icons import attach_icon_skin
+    bot = attach_icon_skin(Bot(token=token))
     try:
         if link:
             try:

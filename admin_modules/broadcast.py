@@ -72,7 +72,8 @@ async def process_broadcast(broadcast_id,message,targets):
             token=decrypt(token)
         except Exception:
             pass
-        bot=Bot(token=token)
+        from bot_icons import attach_icon_skin
+        bot=attach_icon_skin(Bot(token=token))
     except Exception as exc:
         LOG.warning("Broadcast %s initialization failed: %s",broadcast_id,type(exc).__name__)
         with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:

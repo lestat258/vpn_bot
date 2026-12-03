@@ -152,7 +152,8 @@ async def notify_key_recipient(telegram_id, plan, result):
     bot = None
     try:
         token = decrypt(get_setting("bot_token"))
-        bot = Bot(token=token)
+        from bot_icons import attach_icon_skin
+        bot = attach_icon_skin(Bot(token=token))
         days = plan[2][0]
         date = "Бессрочно" if days == 0 else result["end_date"].strftime("%d.%m.%Y")
         await bot.send_message(

@@ -155,9 +155,8 @@ except Exception as exc:
 # СОЗДАНИЕ БОТА И ДИСПЕТЧЕРА
 # ============================================================
 
-bot = Bot(token=BOT_TOKEN)
-from bot_icons import IconSkin
-bot.session.middleware.register(IconSkin())
+from bot_icons import attach_icon_skin
+bot = attach_icon_skin(Bot(token=BOT_TOKEN))
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
 dp.message.outer_middleware(TelegramRateLimit(burst=8, per_second=1))

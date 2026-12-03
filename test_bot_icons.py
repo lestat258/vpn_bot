@@ -1,10 +1,13 @@
 import os
 import unittest
-from unittest.mock import AsyncMock,patch
+from unittest.mock import AsyncMock,Mock,patch
+import sqlite3
+import tempfile
+from pathlib import Path
 from aiogram.types import InlineKeyboardButton,InlineKeyboardMarkup,KeyboardButton,ReplyKeyboardMarkup
 from aiogram.methods import SendMessage
 from aiogram.exceptions import TelegramBadRequest
-from bot_icons import decorate_button,decorate_markup,decorate_html,decorate_method,IconSkin,ICONS
+from bot_icons import decorate_button,decorate_markup,decorate_html,decorate_method,IconSkin,ICONS,skin_enabled,attach_icon_skin
 
 class IconTests(unittest.TestCase):
     def test_exact_callbacks_and_links(self):
@@ -84,3 +87,44 @@ class IconMiddlewareTests(unittest.IsolatedAsyncioTestCase):
         request=AsyncMock(side_effect=TimeoutError())
         with self.assertRaises(TimeoutError):await skin(request,None,m)
         self.assertEqual(request.await_count,1)
+
+class SharedSkinTests(unittest.TestCase):
+    def test_database_setting_and_environment_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"data.db"
+            with patch.dict(os.environ,{},clear=True):
+                self.assertFalse(skin_enabled(path))
+                self.assertFalse(path.exists())
+                with sqlite3.connect(path) as db:
+                    db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+                    db.execute("INSERT INTO settings VALUES('ios_icons_enabled','true')")
+                self.assertTrue(skin_enabled(path))
+                with patch.dict(os.environ,{"VPN4US_IOS_ICONS":"0"}):
+                    self.assertFalse(skin_enabled(path))
+                with sqlite3.connect(path) as db:
+                    db.execute("UPDATE settings SET value='false'")
+                self.assertFalse(skin_enabled(path))
+                with patch.dict(os.environ,{"VPN4US_IOS_ICONS":"1"}):
+                    self.assertTrue(skin_enabled(path))
+
+    def test_register_on_new_bot_only_when_enabled(self):
+        bot=Mock()
+        with patch("bot_icons.skin_enabled",return_value=False):
+            self.assertIs(attach_icon_skin(bot),bot)
+            bot.session.middleware.register.assert_not_called()
+        with patch("bot_icons.skin_enabled",return_value=True):
+            self.assertIs(attach_icon_skin(bot),bot)
+            bot.session.middleware.register.assert_called_once()
+            self.assertTrue(bot.session.middleware.register.call_args.args[0].enabled)
+
+    def test_payment_photo_preserves_notice_callback(self):
+        from aiogram.methods import SendPhoto
+        markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+            text="📥 Установить ключ",callback_data="notice_install_key_87")]])
+        original=SendPhoto(chat_id=1,photo="file-id",caption="✅ <b>Ваш VPN-ключ!</b>",
+                           parse_mode="HTML",reply_markup=markup)
+        styled=decorate_method(original)
+        self.assertIn(ICONS["check"],styled.caption)
+        self.assertEqual(styled.reply_markup.inline_keyboard[0][0].callback_data,"notice_install_key_87")
+        self.assertEqual(styled.photo,original.photo)
+        self.assertEqual(original.caption,"✅ <b>Ваш VPN-ключ!</b>")
