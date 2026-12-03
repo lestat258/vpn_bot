@@ -14,6 +14,10 @@ class PresentationTests(unittest.TestCase):
         env = Environment(loader=FileSystemLoader("templates"), autoescape=select_autoescape())
         register_number_filters(env)
         env.filters["display_date"] = display_date
+        from server_telemetry import time_label,metric_label,traffic_label
+        from broadcast_schedule import schedule_label
+        env.filters.update(telemetry_time=time_label,telemetry_metric=metric_label,
+                           telemetry_traffic=traffic_label,schedule_label=schedule_label)
         return env
 
     def test_money_and_number(self):
@@ -29,7 +33,7 @@ class PresentationTests(unittest.TestCase):
         env = self.env()
         for name in ("users","user_detail","dashboard","analytics","payments","tariffs",
                      "promocodes","edit_promocode","servers","backup","add_key",
-                     "achievements","admin_logs","broadcast"):
+                     "achievements","admin_logs","broadcast","broadcast_delivery"):
             env.get_template(name + ".html")
 
     def test_page_keys_are_owned_and_all_shown_without_secrets(self):

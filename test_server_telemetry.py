@@ -72,3 +72,23 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls,[])
             self.assertIsNone(await fetch(client,{"url":"https://example.org","api_token":"abc"},None,"POST","clients/onlinesByNode"))
             self.assertEqual(len(calls),1)
+
+
+    async def test_server_template_displays_unknown_and_zero_separately(self):
+        from jinja2 import Environment,FileSystemLoader,select_autoescape
+        from types import SimpleNamespace
+        from admin_number_format import register_number_filters
+        from server_telemetry import time_label,metric_label,traffic_label
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        env.filters.update(telemetry_time=time_label,telemetry_metric=metric_label,telemetry_traffic=traffic_label)
+        node={"name":"<node>","role":"VPN","state":"Нода доступна","cpu":0,"memory":None,
+              "disk":None,"online":0,"registered":12,"up":0,"down":None}
+        output=env.get_template("servers.html").render(
+            request=SimpleNamespace(url=SimpleNamespace(path="/servers"),query_params={}),
+            servers=[],telemetry=[{"name":"central","checked_at":1000,"cards":[node],"nodes_known":True}])
+        self.assertIn("&lt;node&gt;",output)
+        self.assertIn("CPU: 0%",output)
+        self.assertIn("RAM: Нет данных",output)
+        self.assertIn("Онлайн: 0",output)
+        self.assertIn("0.00 ГиБ",output)

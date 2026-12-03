@@ -64,7 +64,7 @@ async def fetch(client,row,key,method,endpoint):
         return None
 
 
-def inbound_scope(inbounds,node_id,*,standalone=False):
+def inbound_scope(inbounds,node_id):
     """Deduplicate emails within a node; sum each inbound counter once."""
     unknown={"registered":None,"up":None,"down":None}
     if not isinstance(inbounds,list):

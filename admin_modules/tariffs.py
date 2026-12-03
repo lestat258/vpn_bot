@@ -181,13 +181,17 @@ async def choose_website_price(request:Request):
 
 
 @tariffs_router.get("/public/price")
-async def public_monthly_price():
+async def public_monthly_price(request:Request):
     # Publish only this exact read-only route via a separately configured
     # reverse proxy. Never expose the admin service as a whole.
     try:
         payload=await asyncio.to_thread(prices.public_price,DB_PATH)
     except (sqlite3.Error,ValueError,OSError):
         payload=None
+    headers={"Cache-Control":"no-store" if payload is None else "public, max-age=30","Vary":"Origin"}
+    origin=request.headers.get("origin")
+    if origin in ("https://vpn4us.ru","https://www.vpn4us.ru"):
+        headers["Access-Control-Allow-Origin"]=origin
     if payload is None:
-        return JSONResponse({"status":"unavailable"},status_code=503,headers={"Cache-Control":"no-store"})
-    return JSONResponse(payload,headers={"Cache-Control":"public, max-age=30"})
+        return JSONResponse({"status":"unavailable"},status_code=503,headers=headers)
+    return JSONResponse(payload,headers=headers)

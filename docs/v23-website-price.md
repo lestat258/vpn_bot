@@ -1,0 +1,7 @@
+# VPN4US V23 website price integration
+
+The static website V3.4 price patch expects GET https://bot.vpn4us.ru/public/price (HTTPS, no cookies). The API returns currency RUB, integer price_kopecks, duration_days 30, as_of UTC ISO timestamp. Only the exact website origins https://vpn4us.ru and https://www.vpn4us.ru receive CORS permission from this route. Browser CORS is not authentication: price is intentionally public.
+
+Deployment prerequisites: verify production virtual hosts, certificate, trusted host and app binding before editing nginx. Publish ONLY the exact /public/price route, proxy it to the verified loopback admin listener, permit GET only, never proxy the whole admin application. Do not copy test URLs or tokens into production. Apply appropriate rate limiting. Do not change unrelated webhook or 3X-UI routing. Check nginx -t and retain rollback config before reload.
+
+Administrator must select the actual paid 30-day public tariff explicitly. Nothing is selected or scheduled on upgrade. Verify 503 before selection and JSON after selection; verify CORS for the website and no CORS for an unrelated origin. Verify public admin/login and other admin routes are not newly exposed. Test website cache fallback and price update before approving deployment. Static patch V3.4 remains separate from signed bot release. Do not enable a production schedule or publish a marketing promotion without approval.
