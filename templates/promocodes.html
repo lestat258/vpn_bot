@@ -7,14 +7,14 @@
 
 {% if request.query_params.get('error') %}<div class="alert alert-danger">{{ request.query_params.get('error') }}</div>{% endif %}
 {% if request.query_params.get('saved') %}
-<div class="alert alert-success">✅ Промокод создан!</div>
+<div class="alert alert-success">Промокод создан!</div>
 {% endif %}
 {% if request.query_params.get('deleted') %}
-<div class="alert alert-success">✅ Промокод удалён!</div>
+<div class="alert alert-success">Промокод удалён!</div>
 {% endif %}
 
 <div class="card">
-    <div class="card-header">➕ Создать промокод</div>
+    <div class="card-header">Создать промокод</div>
     <div class="card-body">
         <form method="POST" action="/promocodes/add">
             <div class="row">
@@ -47,7 +47,7 @@
                 </div>
             </div>
 
-            <button type="submit" class="btn btn-primary">✅ Создать промокод</button>
+            <button type="submit" class="btn btn-primary">Создать промокод</button>
         </form>
     </div>
 </div>
@@ -75,7 +75,7 @@
 
 <div class="card">
     <div class="card-header">
-        <span>📋 Список промокодов</span>
+        <span>Список промокодов</span>
         <span class="text-muted">Всего: {{ promocodes|length|ru_number }}</span>
     </div>
     <div class="card-body">
@@ -85,6 +85,8 @@
                     <tr>
                         <th>Код</th>
                         <th>Скидка</th>
+                        <th>Цена со скидкой</th>
+                        <th>Действует до</th>
                         <th>Тип</th>
                         <th>Использовано</th>
                         <th>Статус</th>
@@ -100,19 +102,21 @@
                             {% if promo[3] > 0 %}{{ promo[3]|ru_money }}₽{% endif %}
                             {% if promo[2] == 0 and promo[3] == 0 %}0{% endif %}
                         </td>
+                        <td data-label="Цена со скидкой">{% if first_purchase and promo[0] in first_purchase and first_purchase[promo[0]].price is not none %}{{ first_purchase[promo[0]].price|ru_money }} ₽{% else %}—{% endif %}</td>
+                        <td data-label="Действует до">{% if not promo[4] %}Без срока{% elif first_purchase and promo[0] in first_purchase %}{{ promo[4]|display_utc_msk }}{% else %}{{ promo[4]|display_date(with_time=true) }}{% endif %}</td>
                         <td data-label="Тип">
                             {% if first_purchase and promo[0] in first_purchase %}
                             <span class="badge badge-secondary">Первая покупка</span><br>Оплатили: {{ first_purchase[promo[0]].paid|ru_number }}
                             {% elif promo[7] == 'manual' %}
-                            <span class="badge badge-secondary">✋ Ручной</span>
+                            <span class="badge badge-secondary">Ручной</span>
                             {% elif promo[7] == 'referrals' %}
-                            <span class="badge badge-info">👥 Рефералы</span>
+                            <span class="badge badge-info">Рефералы</span>
                             {% elif promo[7] == 'purchases' %}
-                            <span class="badge badge-warning">🛒 Покупки</span>
+                            <span class="badge badge-warning">Покупки</span>
                             {% elif promo[7] == 'subscription_days' %}
-                            <span class="badge badge-info">📅 Дни подписки</span>
+                            <span class="badge badge-info">Дни подписки</span>
                             {% elif promo[7] == 'first_payment' %}
-                            <span class="badge badge-success">💳 Первая оплата</span>
+                            <span class="badge badge-success">Первая оплата</span>
                             {% else %}
                             <span class="badge badge-secondary">{{ promo[7] }}</span>
                             {% endif %}
@@ -120,9 +124,9 @@
                         <td data-label="Использовано">{{ promo[6]|ru_number }}/{{ promo[5]|ru_number }}</td>
                         <td data-label="Статус">
                             {% if promo[8] == 1 %}
-                            <span class="badge badge-success">✅ Активен</span>
+                            <span class="badge badge-success">Активен</span>
                             {% else %}
-                            <span class="badge badge-danger">❌ Неактивен</span>
+                            <span class="badge badge-danger">Неактивен</span>
                             {% endif %}
                         </td>
                         <td data-label="Действия">

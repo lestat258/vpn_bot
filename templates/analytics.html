@@ -1,12 +1,24 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>
+.analytics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;display:grid}
+.analytics-grid > .card{min-width:0;align-self:start}
+.analytics-chart-scroll{overflow-x:auto;max-width:100%;padding-bottom:8px}
+.analytics-chart{display:grid;align-items:end;gap:4px;grid-template-columns:repeat(var(--days),minmax(0,1fr))}
+.analytics-chart[data-long="yes"]{min-width:calc(var(--days)*64px)}
+.analytics-bar{min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center}
+.analytics-bar-value{font-size:11px;overflow-wrap:anywhere;line-height:1.2}
+.analytics-bar-date{font-size:10px;color:var(--text-muted);white-space:nowrap;margin-top:4px}
+@media(max-width:768px){.analytics-grid{grid-template-columns:minmax(0,1fr)!important}.analytics-chart:not([data-long="yes"]) .analytics-bar-value{font-size:10px}.analytics-bar-date{font-size:9px}}
+</style>
 <div class="page-header">
     <h1><i class="fas fa-chart-line"></i> Аналитика</h1>
 </div>
 
-<form method="get" action="/analytics" class="card" style="padding:14px"><label for="analytics-period">Период оплаченных заказов (МСК)</label><select id="analytics-period" name="period" class="form-control">{% for p in ['7','30','90'] %}<option value="{{ p }}"{% if period==p %} selected{% endif %}>{{ p }} дней</option>{% endfor %}</select><button class="btn btn-primary" type="submit" style="margin-top:8px">Применить</button></form>
-<p class="text-muted">Пользователи и действующие тарифы — на текущий момент. Финансы — по дате создания заказа, до возвратов, включая оплаченные пополнения.</p>
+<form method="get" action="/analytics" class="card" style="padding:14px"><label for="analytics-period">Период оплаченных заказов (МСК)</label><select id="analytics-period" name="period" class="form-control">{% for p,label in [('month','Текущий месяц'),('7','7 дней'),('30','30 дней'),('90','90 дней')] %}<option value="{{ p }}"{% if period==p %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="btn btn-primary" type="submit" style="margin-top:8px">Применить</button></form>
+<p class="text-muted">Пользователи и ключи — сейчас. Оплаты — за выбранный период.</p>
+<details class="text-muted"><summary>Как считаются показатели</summary><p>Финансы — по дате создания заказа (МСК), включая оплаченные пополнения. Заказы с любой зарегистрированной записью о возврате исключены из суммы и количества оплат; полные завершённые возвраты показаны отдельно. Исторические возвраты могут отсутствовать в локальном журнале. Пользователи с подпиской — уникальные незаблокированные пользователи; ключи — все действующие подписки, включая несколько у одного пользователя.</p></details>
 <!-- Статистика -->
 <div class="stats-grid analytics-stats">
     <div class="stat-card">
@@ -15,50 +27,57 @@
     </div>
     <div class="stat-card">
         <div class="number">{{ active_users|ru_number }}</div>
-        <div class="label">С активной подпиской</div><small>Не заблокированы: {{ unblocked_users|ru_number }}</small>
+        <div class="label">Пользователей с подпиской</div><small>Не заблокированы всего: {{ unblocked_users|default(none)|ru_number }}</small>
     </div>
     <div class="stat-card">
         <div class="number">{{ total_payments|ru_number }}</div>
-        <div class="label">Платных заказов</div><small>Бесплатных записей: {{ free_activations|ru_number }}</small>
+        <div class="label">Оплат без возвратов</div><small>Бесплатных записей: {{ free_activations|ru_number }}</small>
     </div>
     <div class="stat-card">
         <div class="number">{{ total_revenue|ru_money }} ₽</div>
-        <div class="label">Оплачено до возвратов</div>
+        <div class="label">Оплачено без возвратов</div>
     </div>
+    <div class="stat-card"><div class="number">{{ active_keys|default(none)|ru_number }}</div><div class="label">Действующих ключей</div></div>
+    <div class="stat-card"><div class="number">{{ total_refunds|default(none)|ru_money }} ₽</div><div class="label">Полные возвраты</div></div>
 </div>
 
 {% if marketing is defined %}
 <div class="card">
-    <div class="card-header">Привлечение и первые покупки · {{ period }} дней</div>
+    <div class="card-header">Привлечение и первые покупки · {{ period_label|default('Выбранный период') }}</div>
     <div class="card-body">
         <div class="stats-grid analytics-stats">
             <div class="stat-card"><div class="number">{{ marketing.registered|ru_number }}</div><div class="label">Новых пользователей</div></div>
             <div class="stat-card"><div class="number">{{ marketing.first_buyers|ru_number }}</div><div class="label">Первых платных покупателей</div></div>
-            <div class="stat-card"><div class="number">{{ marketing.trials|ru_number }}</div><div class="label">Подтверждённых пробных выдач без предшествующего платного заказа</div></div>
-            <div class="stat-card"><div class="number">{{ marketing.converted|ru_number }}</div><div class="label">Из них оформили первый оплаченный заказ</div>
+            <div class="stat-card"><div class="number">{{ marketing.trials|ru_number }}</div><div class="label">Пробных доступов</div></div>
+            <div class="stat-card"><div class="number">{{ marketing.converted|ru_number }}</div><div class="label">Из них купили подписку</div>
             {% if marketing.conversion is not none %}<small>Конверсия: {{ marketing.conversion|ru_number }}%</small>{% endif %}</div>
         </div>
-        <p class="text-muted">Когорта: подтверждённые пробные выдачи за выбранный период. Покупка — первый платный заказ, созданный строго после выдачи и оплаченный на момент отчёта, до возвратов. Пополнения не учитываются. Исторические записи без подтверждённой даты выдачи и заказы с совпадающими секундами исключены. Недавние пробные подписки ещё могут конвертироваться.</p>
+        <details class="text-muted"><summary>Как считается конверсия</summary><p>Когорта: подтверждённые пробные выдачи за выбранный период без предшествующей оплаты. Покупка — первый платный заказ, созданный после выдачи и оплаченный на момент отчёта, до возвратов. Пополнения не учитываются. Исторические записи без подтверждённой даты выдачи и заказы с совпадающими секундами исключены. Недавние пробные подписки ещё могут конвертироваться.</p></details>
     </div>
 </div>
 {% endif %}
 
 <!-- Графики в 2 колонки -->
-<div class="analytics-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+<div class="analytics-grid">
 
     <div class="card">
         <div class="card-header">
-            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаченные заказы по дате создания ({{ period }} дней, МСК)</span>
+            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаты без возвратов · {{ period_label|default('Выбранный период') }}</span>
         </div>
-        <div class="card-body" style="min-height: 200px; display: flex; align-items: flex-end; gap: 4px; padding: 16px 10px; overflow-x: auto;">
+        <div class="card-body" style="padding:16px 10px;min-width:0">
             {% if payments_daily %}
                 {% set peak = payments_daily|map(attribute=1)|max %}
-                {% for item in payments_daily %}
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 62px;">
-                        <span style="font-size:10px;overflow-wrap:anywhere">{{ item[1]|ru_money }} ₽</span><div style="width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; height: {{ (item[1] / peak * 120) if peak > 0 else 0 }}px; min-height: 0;"></div>
-                        <span style="font-size: 8px; color: var(--text-muted); margin-top: 4px;  white-space: nowrap;">{{ item[0]|display_date }}</span>
+                {% if payments_daily|length > 7 %}<p class="text-muted">Листайте график по горизонтали.</p>{% endif %}
+                <div class="analytics-chart-scroll" tabindex="0" aria-label="График оплат по дням">
+                  <div class="analytics-chart" style="--days:{{ payments_daily|length }}" data-long="{{ 'yes' if payments_daily|length > 7 else 'no' }}">
+                    {% for item in payments_daily %}
+                    <div class="analytics-bar" title="{{ item[0]|display_date }}: {{ item[1]|ru_money }} ₽">
+                        <span class="analytics-bar-value">{{ item[1]|ru_money }} ₽</span><div style="width:100%;background:var(--accent);border-radius:4px 4px 0 0;height:{{ (item[1]/peak*120) if peak>0 else 0 }}px"></div>
+                        <span class="analytics-bar-date">{{ item[0]|display_date|truncate(5,true,'') }}</span>
                     </div>
-                {% endfor %}
+                    {% endfor %}
+                  </div>
+                </div>
             {% else %}
                 <div style="width: 100%; text-align: center; color: var(--text-muted); padding: 40px 0;">Нет данных</div>
             {% endif %}
@@ -69,7 +88,7 @@
         <div class="card-header">
             <span><i class="fas fa-chart-pie" style="color: var(--warning);"></i> Действующие подписки по тарифам</span>
         </div>
-        <div class="card-body" style="min-height: 200px;">
+        <div class="card-body">
             {% if top_tariffs %}
                 {% for tariff in top_tariffs %}
                     <div style="display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border-color);">

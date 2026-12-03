@@ -130,11 +130,14 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
         stats = dict(db.execute(cte+"""
             SELECT COUNT(*) AS total,
               COALESCE(SUM(CASE WHEN status='paid' AND amount_rub>0 THEN amount_rub ELSE 0 END),0) AS gross,
+              COALESCE(SUM(CASE WHEN status='paid' AND amount_rub>0
+                AND COALESCE(refund_state,'none')='none' THEN amount_rub ELSE 0 END),0) AS paid_without_refunds,
               COALESCE(SUM(CASE WHEN refund_state='full_done' THEN amount_rub ELSE 0 END),0) AS completed_refunds,
               COUNT(CASE WHEN status='pending' THEN 1 END) AS pending,
               COUNT(CASE WHEN status='canceled' THEN 1 END) AS canceled,
               COUNT(CASE WHEN is_new=1 AND needs_review=1 THEN 1 END) AS review
             FROM dated WHERE """ + predicate, args).fetchone())
+        paid_without_refunds = stats.pop("paid_without_refunds")
         months = [row[0] for row in db.execute(cte +
             "SELECT DISTINCT month FROM dated WHERE month IS NOT NULL ORDER BY month DESC")]
         if month and month not in months:
@@ -172,7 +175,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
             row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
     navigation = {"filter": selected, "month": month, "q": query,"period":period,"start":start,"end":end}
-    return {"payments":items,"stats":stats,"filters":FILTERS,"selected":selected,
+    return {"payments":items,"stats":stats,"paid_without_refunds":paid_without_refunds,"filters":FILTERS,"selected":selected,
             "page":page,"pages":pages,"count":count,"month":month,"months":months,"q":query,
             "period":period,"periods":PERIODS,"start":start,"end":end,"export_query":urlencode(navigation),
             "previous_query":urlencode({**navigation,"page":max(1,page-1)}),

@@ -81,7 +81,23 @@ async def deliver_job(bot,job,path):
             LOG.warning("Broadcast %s delivery unconfirmed: %s",bid,type(exc).__name__)
         await db_call(queue.record,path,bid,uid,state,reason,int(time.time()))
         await asyncio.sleep(0.1)
-    await db_call(queue.finish,path,bid,int(time.time()))
+    counts=await db_call(queue.finish,path,bid,int(time.time()))
+    # Completion notice is separate from recipient results; never retry an
+    # ambiguous Telegram send or roll back the completed broadcast.
+    try:
+        from broadcast_content import configured_admin_id
+        from database import get_setting
+        admin=configured_admin_id(await asyncio.to_thread(get_setting,"admin_id"))
+        sent=counts.get("sent",0)
+        total=sum(counts.values())
+        message=(f"Рассылка №{bid} завершена\n\n"
+                 f"Получателей: {total}\nДоставлено: {sent}\n"
+                 f"Отклонено Telegram: {counts.get('failed',0)}\n"
+                 f"Не подтверждено: {counts.get('unknown',0)}\n"
+                 f"Пропущено: {counts.get('skipped',0)}")
+        await asyncio.wait_for(bot.send_message(admin,message),timeout=30)
+    except Exception as exc:
+        LOG.warning("Broadcast completion notice unavailable: %s",type(exc).__name__)
 
 
 async def broadcast_worker(bot,path=DB_PATH):
