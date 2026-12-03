@@ -2,6 +2,7 @@
 {% block content %}
 <style>
 .broadcast-preview{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border-color);border-radius:10px;padding:14px}
+.broadcast-preview-photo{display:block;max-width:100%;max-height:420px;object-fit:contain;margin:0 auto 12px;border-radius:10px}
 .broadcast-history td{overflow-wrap:anywhere}
 .broadcast-history [data-label="Статус"] .badge{white-space:normal;word-break:normal}
 @media(max-width:768px){.broadcast-history td[data-label="Сообщение"]{display:block}.broadcast-history td[data-label="Сообщение"]::before{display:block;margin-bottom:6px}}
@@ -12,10 +13,13 @@
 <div class="card">
 <div class="card-header">Создать рассылку</div>
 <div class="card-body">
-<form method="post" action="/broadcast/preview">
+<form method="post" action="/broadcast/preview" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="form-group"><label for="broadcast-message">Текст сообщения (HTML)</label>
-<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000" required>{{ message }}</textarea></div>
+<div class="form-group"><label for="broadcast-photo">Изображение (необязательно)</label>
+<input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png">
+<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При новом предпросмотре выберите файл заново.</p></div>
+<div class="form-group"><label for="broadcast-message">Текст сообщения или подпись (HTML)</label>
+<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea></div>
 <div class="form-group"><label for="broadcast-filter">Получатели</label>
 <select id="broadcast-filter" class="form-control" name="filter">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if value==kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -31,6 +35,7 @@
 <div class="card-body">
 <p><strong>{{ preview.label }}</strong> · {{ preview.count|ru_number }} получателей</p>
 <p class="text-muted">Текст без форматирования и активных ссылок. Предпросмотр действует 5 минут.</p>
+{% if preview.photo %}<img class="broadcast-preview-photo" alt="Изображение рассылки" src="data:image/jpeg;base64,{{ preview.photo }}">{% endif %}
 <div class="broadcast-preview">{{ preview.text }}</div>
 <form method="post" action="/broadcast/send" style="margin-top:16px" onsubmit="return confirm('Отправить сообщение выбранным получателям?')">
 <input type="hidden" name="csrf" value="{{ csrf }}">

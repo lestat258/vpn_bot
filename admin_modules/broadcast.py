@@ -1,9 +1,12 @@
 """Authenticated, confirmed broadcasts; no automatic replay after interruptions."""
 import asyncio
+import base64
 import logging
 import sqlite3
 from contextlib import closing
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
+from starlette.datastructures import UploadFile
+from broadcast_media import normalize_photo, MAX_PHOTO_BYTES
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from runtime_config import DB_PATH, TEMPLATE_DIR
@@ -16,7 +19,8 @@ broadcast_router = APIRouter(tags=["broadcast"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 register_number_filters(templates.env)
 templates.env.filters["display_date"] = display_date
-previews = Previews()
+previews = Previews(max_entries=8)
+preview_lock = asyncio.Lock()
 LOG = logging.getLogger(__name__)
 tasks=set()
 
@@ -54,9 +58,10 @@ def record_delivery(bid,ok):
         else:
             db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?",(bid,))
 
-async def process_broadcast(broadcast_id,message,targets):
+async def process_broadcast(broadcast_id,message,targets,photo=None):
     from aiogram import Bot
     from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.types import BufferedInputFile
     from database import get_setting
     from encryption import decrypt
     bot=None
@@ -80,6 +85,14 @@ async def process_broadcast(broadcast_id,message,targets):
             db.execute("UPDATE broadcasts SET status='failed' WHERE id=?",(broadcast_id,))
             db.execute("UPDATE broadcast_delivery_stats SET failed=total WHERE broadcast_id=?",(broadcast_id,))
         return
+    async def deliver(uid):
+        if photo is None:
+            await bot.send_message(chat_id=uid,text=message,parse_mode="HTML")
+        else:
+            await bot.send_photo(chat_id=uid,
+                                 photo=BufferedInputFile(photo,filename="broadcast.jpg"),
+                                 caption=message or None,parse_mode="HTML")
+
     try:
         for uid in targets:
             with closing(sqlite3.connect(DB_PATH)) as db:
@@ -88,12 +101,12 @@ async def process_broadcast(broadcast_id,message,targets):
             if eligible:
                 try:
                     try:
-                        await bot.send_message(chat_id=uid,text=message,parse_mode="HTML")
+                        await deliver(uid)
                     except TelegramRetryAfter as exc:
                         if not 0<=exc.retry_after<=30:
                             raise
                         await asyncio.sleep(exc.retry_after+0.2)
-                        await bot.send_message(chat_id=uid,text=message,parse_mode="HTML")
+                        await deliver(uid)
                     ok=True
                 except Exception as exc:
                     LOG.warning("Broadcast %s delivery not confirmed: %s",broadcast_id,type(exc).__name__)
@@ -120,27 +133,70 @@ async def broadcast_page(request: Request):
         return RedirectResponse("/")
     return page(request)
 
+async def bounded_form_request(request):
+    """Bound even chunked uploads before handing bytes to the multipart parser."""
+    limit=MAX_PHOTO_BYTES+65536
+    length=request.headers.get("content-length")
+    if length is not None:
+        if not length.isascii() or not length.isdigit() or len(length)>10:
+            raise HTTPException(400,"Некорректный размер запроса")
+        if int(length)>limit:
+            raise HTTPException(413,"Изображение должно быть не больше 5 МБ")
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(chunk)>limit-len(data):
+            raise HTTPException(413,"Изображение должно быть не больше 5 МБ")
+        data.extend(chunk)
+    body=bytes(data)
+    del data
+    consumed=False
+    async def receive():
+        nonlocal consumed
+        if consumed:
+            return {"type":"http.disconnect"}
+        consumed=True
+        return {"type":"http.request","body":body,"more_body":False}
+    return Request(request.scope,receive=receive)
+
+
 @broadcast_router.post("/broadcast/preview")
 async def preview_broadcast(request: Request):
     if not check_auth(request):
         return RedirectResponse("/",status_code=303)
-    form=await request.form()
-    session=request.cookies["session_id"]
-    if not previews.check(session,form.get("csrf","")):
-        return PlainTextResponse("Invalid CSRF token",status_code=403)
-    message=str(form.get("message",""))
-    kind=str(form.get("filter",""))
-    ids=str(form.get("ids",""))
-    try:
-        plain=validate_message(message)
-        targets=recipients(kind,ids)
-        if not targets:
-            raise ValueError("Нет получателей по выбранному фильтру")
-        token=previews.create(session,message,kind,ids,targets)
-    except ValueError as exc:
-        return page(request,message=message,kind=kind,ids=ids,error=str(exc),status=400)
-    return page(request,message=message,kind=kind,ids=ids,
-                preview={"token":token,"text":plain,"count":len(targets),"label":AUDIENCES[kind]})
+    if preview_lock.locked():
+        return page(request,error="Другая загрузка обрабатывается. Повторите попытку.",status=429)
+    async with preview_lock:
+        bounded=await bounded_form_request(request)
+        session=request.cookies["session_id"]
+        message,kind,ids="","active",""
+        try:
+            async with bounded.form(max_files=1,max_fields=6) as form:
+                if not previews.check(session,form.get("csrf","")):
+                    return PlainTextResponse("Invalid CSRF token",status_code=403)
+                message=str(form.get("message",""))
+                kind=str(form.get("filter",""))
+                ids=str(form.get("ids",""))
+                if len(message)>12000 or len(ids)>2000 or len(kind)>40:
+                    raise ValueError("Слишком длинные поля")
+                upload=form.get("photo")
+                photo=None
+                if isinstance(upload,UploadFile) and upload.filename:
+                    data=await upload.read(MAX_PHOTO_BYTES+1)
+                    photo=await asyncio.to_thread(normalize_photo,data)
+                elif upload and not isinstance(upload,UploadFile):
+                    raise ValueError("Загрузите JPG или PNG")
+                if photo is not None and not message.strip():
+                    message=""
+                plain=validate_message(message,photo=photo is not None)
+                targets=recipients(kind,ids)
+                if not targets:
+                    raise ValueError("Нет получателей по выбранному фильтру")
+                token=previews.create(session,(message,photo),kind,ids,targets)
+        except ValueError as exc:
+            return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400)
+        return page(request,message=message,kind=kind,ids=ids,
+                    preview={"token":token,"text":plain,"count":len(targets),"label":AUDIENCES[kind],
+                             "photo":base64.b64encode(photo).decode("ascii") if photo else None})
 
 @broadcast_router.post("/broadcast/send")
 async def send_broadcast(request: Request):
@@ -151,13 +207,16 @@ async def send_broadcast(request: Request):
     if not previews.check(session,form.get("csrf","")):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
     try:
-        message,kind,ids,targets=previews.take(session,form.get("preview_token",""))
+        payload,kind,ids,targets=previews.take(session,form.get("preview_token",""))
+        # Text-only previews from older workers are never required, but preserve their shape.
+        message,photo=payload if isinstance(payload,tuple) else (payload,None)
         if targets!=recipients(kind,ids):
             raise ValueError("Список получателей изменился. Повторите предпросмотр.")
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
-    bid=create_broadcast(message,kind,targets)
-    task=asyncio.create_task(process_broadcast(bid,message,targets))
+    history_message=("[Фото] "+message) if photo is not None else message
+    bid=create_broadcast(history_message,kind,targets)
+    task=asyncio.create_task(process_broadcast(bid,message,targets,photo))
     tasks.add(task)
     task.add_done_callback(task_done)
     log_admin_action(None,"send_broadcast",f"Рассылка #{bid}; фильтр {kind}; получателей {len(targets)}")
