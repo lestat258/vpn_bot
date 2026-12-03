@@ -19,6 +19,7 @@ from broadcast_content import validate_button, deliver_content
 from broadcast_delivery import enqueue_broadcast
 from broadcast_media import normalize_photo, MAX_PHOTO_BYTES
 from broadcast_schedule import parse_schedule, schedule_label
+import broadcast_drafts as drafts
 from form_navigation import FORM_SCREEN, is_current_screen, menu_navigation
 from screen_navigation import render_screen, render_command, clean_form_input, technical_notice
 from runtime_config import DB_PATH
@@ -59,6 +60,7 @@ def confirmation_keyboard(due=None):
                      [("Запланировать рассылку" if due is not None else "Подтвердить рассылку",PREFIX+"send")],
                      [("Изменить время" if due is not None else "Отложить отправку",PREFIX+"schedule")],
                      *([ [("Отправить сразу",PREFIX+"now")] ] if due is not None else []),
+                     [("Сохранить / заменить черновик",PREFIX+"save")],
                      [("Выбрать другую аудиторию",PREFIX+"audiences")],
                      [("Отмена",CANCEL)]])
 
@@ -201,7 +203,35 @@ def register(router,admin_id):
             return
         value=callback.data
         current=await state.get_state()
+        if value==PREFIX+"open":
+            if current is not None:
+                await callback.answer("Сначала завершите текущую форму.",show_alert=True)
+                return
+            try:
+                fields=await asyncio.to_thread(drafts.load,DB_PATH,"telegram",admin_id)
+            except Exception:
+                fields=None
+            if not fields:
+                await callback.answer("Сохранённый черновик недоступен.",show_alert=True)
+                return
+            await callback.answer()
+            fields["started"]=time.monotonic()
+            notice=("Срок сохранённого расписания истёк. Выберите время заново или подтвердите немедленную отправку.\n"
+                    if fields.pop("expired_schedule") else "")
+            await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей сохранённого черновика:",
+                       audiences_keyboard(),fields)
+            return
         if value==PREFIX+"start":
+            if current is not None:
+                await callback.answer("Сначала завершите текущую форму.",show_alert=True)
+                return
+            await callback.answer()
+            await render_screen(callback.message,"<b>Рассылки</b>",parse_mode="HTML",
+                                reply_markup=keyboard([[("Новая рассылка",PREFIX+"new")],
+                                    [("Открыть черновик",PREFIX+"open")],
+                                    [("Назад","admin_back_to_menu")]]))
+            return
+        if value==PREFIX+"new":
             if current is not None:
                 await callback.answer("Сначала завершите текущую форму.",show_alert=True)
                 return
@@ -239,6 +269,19 @@ def register(router,admin_id):
             await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
             return
         if current==AdminBroadcast.confirm.state:
+            if value==PREFIX+"save":
+                await callback.answer()
+                try:
+                    ref=await asyncio.to_thread(drafts.save,DB_PATH,"telegram",admin_id,
+                        fields["message"],fields["photo"],fields.get("button"),fields["kind"],fields["ids"],
+                        fields.get("due_at"),expected=fields.get("draft_ref"))
+                    fields["draft_ref"]=ref
+                except Exception:
+                    await show(callback,state,AdminBroadcast.confirm,summary(fields)+"\n\nНе удалось сохранить черновик.",
+                               confirmation_keyboard(fields.get("due_at")),fields)
+                    return
+                await finish(callback,state,"Черновик сохранён. Рассылка не запущена.")
+                return
             if value==PREFIX+"schedule":
                 await callback.answer()
                 await show(callback,state,AdminBroadcast.schedule,
@@ -283,7 +326,7 @@ def register(router,admin_id):
                 # Consume the draft before starting an irreversible delivery.
                 await state.clear()
                 try:
-                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"],due_at=fields.get("due_at"))
+                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"],due_at=fields.get("due_at"),draft_ref=fields.get("draft_ref"))
                     result=f"Рассылка #{bid} принята. Отправка: {schedule_label(fields.get('due_at'))}. Результаты — в истории веб-админки."
                 except Exception as exc:
                     LOG.warning("Telegram broadcast enqueue not confirmed: %s",type(exc).__name__)

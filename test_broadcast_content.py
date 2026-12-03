@@ -58,7 +58,7 @@ class ContentTests(unittest.IsolatedAsyncioTestCase):
 class TestRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_only_preview_uses_server_payload_and_keeps_confirm_token(self):
         p=Previews()
-        payload=("approved",b"jpeg",("Сайт","https://vpn4us.ru"),200)
+        payload=("approved",b"jpeg",("Сайт","https://vpn4us.ru"),200,None)
         token=p.create("session",payload,"active","",(123,456))
         fields={"csrf":p.csrf("session"),"preview_token":token,
                 "telegram_id":"999","message":"tampered"}

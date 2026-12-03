@@ -29,8 +29,8 @@ def record_delivery(bid,ok):
         else:
             db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?",(bid,))
 
-def enqueue_broadcast(message,kind,targets,photo=None,button=None,*,ids="",due_at=None):
-    return queue.enqueue(DB_PATH,message,kind,ids,targets,photo,button,due_at)
+def enqueue_broadcast(message,kind,targets,photo=None,button=None,*,ids="",due_at=None,draft_ref=None):
+    return queue.enqueue(DB_PATH,message,kind,ids,targets,photo,button,due_at,draft_ref=draft_ref)
 
 
 async def db_call(fn,*args):

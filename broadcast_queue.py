@@ -14,6 +14,7 @@ from broadcast_content import validate_button
 from broadcast_media import MAX_PHOTO_BYTES
 from broadcast_schedule import MAX_DELAY
 import broadcast_guard as guard
+import broadcast_drafts as drafts
 
 MAX_PENDING_JOBS = 20
 MAX_LATENESS = 86400
@@ -49,7 +50,7 @@ def ensure_schema(db):
         ON broadcast_recipients_v23(broadcast_id,state,telegram_id)""")
 
 
-def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,now=None):
+def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,now=None,draft_ref=None):
     now=int(time.time()) if now is None else int(now)
     due=now if due_at is None else due_at
     if type(due) is not int or not now<=due<=now+MAX_DELAY or (due_at is not None and due<=now):
@@ -74,6 +75,8 @@ def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,n
             raise ValueError("Аудитория изменилась. Повторите предпросмотр.")
         if db.execute("SELECT COUNT(*) FROM broadcast_queue_v23 WHERE completed_at IS NULL").fetchone()[0]>=MAX_PENDING_JOBS:
             raise ValueError("Очередь рассылок заполнена")
+        if draft_ref is not None:
+            drafts.consume(db,draft_ref)
         history=("[Фото] "+message) if photo is not None else message
         bid=db.execute("INSERT INTO broadcasts(message,filter,status) VALUES(?,?,'pending')",
                        (history,kind)).lastrowid

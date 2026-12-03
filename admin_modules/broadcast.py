@@ -12,6 +12,7 @@ from broadcast_content import validate_button, configured_admin_id, deliver_cont
 from broadcast_delivery import enqueue_broadcast
 from broadcast_schedule import parse_schedule, schedule_label, schedule_input
 from broadcast_queue import cancel as cancel_queued, delivery_page
+import broadcast_drafts as drafts
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from runtime_config import DB_PATH, TEMPLATE_DIR
@@ -122,7 +123,7 @@ async def preview_broadcast(request: Request):
                     raise ValueError("Нет получателей по выбранному фильтру")
                 button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
                 due=parse_schedule(str(form.get("scheduled","")))
-                token=previews.create(session,(message,photo,button,due),kind,ids,targets)
+                token=previews.create(session,(message,photo,button,due,None),kind,ids,targets)
         except ValueError as exc:
             return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400)
         return preview_page(request,token,message,photo,button,kind,ids,targets,plain=plain,due=due)
@@ -168,7 +169,7 @@ async def test_broadcast(request: Request):
         token=str(form.get("preview_token",""))
     try:
         payload,kind,ids,targets=previews.peek(session,token)
-        message,photo,button,due=payload
+        message,photo,button,due,draft_ref=payload
     except (ValueError,TypeError):
         return page(request,error="Предпросмотр устарел. Создайте новый.",status=400)
     if test_send_lock.locked():
@@ -197,13 +198,13 @@ async def send_broadcast(request: Request):
         token=str(form.get("preview_token",""))
     try:
         payload,kind,ids,targets=previews.take(session,token)
-        message,photo,button,due=payload
+        message,photo,button,due,draft_ref=payload
         if targets!=recipients(kind,ids):
             raise ValueError("Список получателей изменился. Повторите предпросмотр.")
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
     try:
-        bid=enqueue_broadcast(message,kind,targets,photo,button,ids=ids,due_at=due)
+        bid=enqueue_broadcast(message,kind,targets,photo,button,ids=ids,due_at=due,draft_ref=draft_ref)
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
     log_admin_action(None,"send_broadcast",f"Рассылка #{bid}; фильтр {kind}; получателей {len(targets)}")
@@ -239,3 +240,50 @@ async def cancel_broadcast(request:Request,bid:int):
         return page(request,error=str(exc),status=409)
     log_admin_action(None,"cancel_broadcast",f"Рассылка #{bid} отменена")
     return RedirectResponse("/broadcast",status_code=303)
+
+
+def draft_owner():
+    from database import get_setting
+    return configured_admin_id(get_setting("admin_id"))
+
+
+@broadcast_router.post("/broadcast/draft/save")
+async def save_draft(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    bounded=await bounded_form_request(request,limit=8192)
+    session=request.cookies["session_id"]
+    async with bounded.form(max_files=0,max_fields=2) as form:
+        if not previews.check(session,form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+        token=str(form.get("preview_token",""))
+    try:
+        payload,kind,ids,targets=previews.take(session,token)
+        message,photo,button,due,ref=payload
+        ref=await asyncio.to_thread(drafts.save,DB_PATH,"web",draft_owner(),message,photo,button,kind,ids,due,expected=ref)
+        token=previews.create(session,(message,photo,button,due,ref),kind,ids,targets)
+    except ValueError as exc:
+        return page(request,error=str(exc),status=409)
+    return preview_page(request,token,message,photo,button,kind,ids,targets,due=due,
+                        notice="Черновик сохранён. Рассылка не запущена.")
+
+
+@broadcast_router.get("/broadcast/draft")
+async def open_draft(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    try:
+        saved=await asyncio.to_thread(drafts.load,DB_PATH,"web",draft_owner())
+        if saved is None:
+            raise ValueError("Нет сохранённого черновика")
+        kind,ids=saved["kind"],saved["ids"]
+        targets=recipients(kind,ids)
+        if not targets:
+            raise ValueError("В сохранённой аудитории нет получателей. Черновик сохранён.")
+        message,photo,button,due=(saved[k] for k in ("message","photo","button","due_at"))
+        token=previews.create(request.cookies["session_id"],(message,photo,button,due,saved["draft_ref"]),kind,ids,targets)
+    except ValueError as exc:
+        return page(request,error=str(exc),status=409)
+    notice=("Срок сохранённого расписания истёк. Новый предпросмотр — немедленная отправка только после вашего подтверждения."
+            if saved["expired_schedule"] else "Черновик открыт. Аудитория пересчитана.")
+    return preview_page(request,token,message,photo,button,kind,ids,targets,due=due,notice=notice)
