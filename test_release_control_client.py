@@ -103,8 +103,19 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
         self.render.assert_awaited_once()
-        self.assertIn("отдельным уведомлением",self.render.await_args.args[1])
+        self.assertIn("По завершении вы получите отдельное уведомление",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
+
+    async def test_progress_uses_advisory_version_not_raw_commit(self):
+        self.cb.data="upd_do_i_"+TARGET
+        self.cb.message=SimpleNamespace(text="Что нового в V23:\n• Изменения")
+        with patch.object(client,"query",AsyncMock(return_value={"state":"accepted"})) as query:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+        rendered=self.render.await_args.args[1]
+        self.assertIn("Установка обновления V23",rendered)
+        self.assertNotIn(TARGET[:12],rendered)
+        self.assertIn("Бот может быть временно недоступен",rendered)
 
     async def test_non_admin_and_stale_rejected(self):
         self.cb.data="upd_do_i_"+TARGET
@@ -184,14 +195,14 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
         self.assertEqual(self.render.await_count,2)
         self.assertIs(self.render.await_args.args[0],rendered)
-        self.assertIn("Операция не принята",self.render.await_args.args[1])
+        self.assertIn("Не удалось начать операцию",self.render.await_args.args[1])
 
     async def test_ambiguous_request_never_retried(self):
         self.cb.data="upd_do_i_"+TARGET
         with patch.object(client,"query",AsyncMock(side_effect=TimeoutError)) as query:
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
-        self.assertIn("Результат запроса неизвестен",self.render.await_args.args[1])
+        self.assertIn("Не удалось подтвердить начало операции",self.render.await_args.args[1])
 
     def test_removed_test_label(self):
         self.assertNotIn("Тестовый пакет",client.describe(ready()))

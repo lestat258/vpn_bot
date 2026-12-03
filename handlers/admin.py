@@ -2127,23 +2127,29 @@ async def release_execute(callback: types.CallbackQuery):
     except ValueError:
         await callback.answer("Некорректная версия.", show_alert=True)
         return
-    await callback.answer("Передаю запрос исполнителю…")
-    verb = "Установка" if action == "install" else "Откат"
-    title = f"📦 Обновления VPN4US\n\n{verb}: {target[:12]}\n\n"
+    await callback.answer("Начинаю обновление…" if action == "install" else "Начинаю откат…")
+    # Version is an advisory label from the current confirmation screen.
+    # The exact callback SHA remains the only installation identity.
+    import re
+    source_text = getattr(callback.message, "text", "") or ""
+    version = re.search(r"Что нового в (V[1-9][0-9]{0,5}):", source_text)
+    verb = "Установка обновления" if action == "install" else "Возврат предыдущей версии"
+    label = (" " + version.group(1)) if action == "install" and version else ""
+    title = f"📦 Обновления VPN4US\n\n{verb}{label}\n\n"
     screen = await render_screen(callback.message,
-        title + "Запрос передаётся установщику. Итог операции придёт отдельным уведомлением.\n"
-        "Актуальное состояние доступно по кнопке «Проверить обновления».",
+        title + "Начинается обновление. Бот может быть временно недоступен.\n\n"
+        "По завершении вы получите отдельное уведомление.",
         reply_markup=release_buttons({}))
     try:
         outcome = await control.query(action, target)
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
-        text = "⚠️ Результат запроса неизвестен. Проверьте статус; не повторяйте операцию вслепую."
+        text = "⚠️ Не удалось подтвердить начало операции. Проверьте состояние обновления перед повторной попыткой."
     else:
         if outcome["state"] == "accepted":
             # The installer may stop this very process immediately after its
             # acknowledgement. The durable screen is already in place.
             return
-        text = "Операция не принята. Проверьте статус обновлений."
+        text = "Не удалось начать операцию. Проверьте состояние обновлений."
     await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
 
 
