@@ -70,7 +70,9 @@ def main():
             systemctl("--no-block","start","vpn4us-test-update-notices.service")
         except Exception:
             logging.warning("Completion notification queued for timer delivery")
-    serve(sys.stdin.buffer,sys.stdout.buffer,Controller(engine,completion=completion))
+    def refresh():
+        systemctl("--no-block","start","vpn4us-test-release-download.service")
+    serve(sys.stdin.buffer,sys.stdout.buffer,Controller(engine,completion=completion,refresh=refresh))
 
 
 if __name__ == "__main__":

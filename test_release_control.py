@@ -27,11 +27,32 @@ class ControlTests(unittest.TestCase):
 
     def test_exact_protocol(self):
         self.assertEqual(parse_request(b"STATUS\n"), ("status", None))
+        self.assertEqual(parse_request(b"REFRESH\n"), ("refresh",None))
         self.assertEqual(parse_request(("INSTALL "+TARGET+"\n").encode()), ("install",TARGET))
         for value in (b"INSTALL /tmp/file\n", b"INSTALL main\n", b"STATUS\nextra",
-                      b"ROLLBACK\n", b"EXEC reboot\n", b"INSTALL "+b"a"*41+b"\n"):
+                      b"ROLLBACK\n", b"EXEC reboot\n", b"REFRESH main\n", b"REFRESH /tmp/file\n", b"INSTALL "+b"a"*41+b"\n"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_request(value)
+
+    def test_refresh_only_fixed_callback_and_rate_limited(self):
+        c=self.prepare_controller()
+        self.assertEqual(self.send(c,b"REFRESH\n")["state"],"rejected")
+        calls=[]
+        def refresh():
+            # A real downloader needs the same control lock.
+            with locked(c.lock):
+                calls.append("download")
+        c.refresh=refresh
+        with patch("release_control.time.time",return_value=1000):
+            self.assertEqual(self.send(c,b"REFRESH\n"),{"state":"refresh_requested"})
+            self.assertEqual(self.send(c,b"REFRESH\n"),{"state":"busy"})
+        self.assertEqual(calls,["download"])
+        self.assertEqual(self.engine.revision(),BASE)
+        self.assertEqual(self.services.events,[])
+        c.save_result("install",TARGET,"accepted")
+        with patch("release_control.time.time",return_value=1100):
+            self.assertEqual(self.send(c,b"REFRESH\n"),{"state":"rejected"})
+        self.assertEqual(calls,["download"])
 
     def test_install_status_rollback_and_replay(self):
         c = self.prepare_controller()

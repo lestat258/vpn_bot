@@ -6,6 +6,7 @@ Only a locally staged, signed and explicitly approved release is installable.
 """
 import json
 import logging
+import time
 import re
 from uuid import uuid4
 from pathlib import Path
@@ -22,6 +23,8 @@ MAX_REPLY = 1024
 def parse_request(raw):
     if raw == b"STATUS\n":
         return "status", None
+    if raw == b"REFRESH\n":
+        return "refresh", None
     match = COMMAND.fullmatch(raw)
     if not match:
         raise ValueError("Invalid request")
@@ -41,9 +44,10 @@ class Controller:
     control.lock is held across admission and execution. Engine additionally
     holds its deployment lock, shared with manual maintenance.
     """
-    def __init__(self, engine, *, completion=None):
+    def __init__(self, engine, *, completion=None, refresh=None):
         self.engine = engine
         self.completion = completion
+        self.refresh = refresh
         self.state = tx.trusted_directory(engine.state)
         self.approved = self.state / "approved-revision"
         self.result = self.state / "control-result.json"
@@ -131,11 +135,44 @@ class Controller:
                 "installable":installable,"rollbackable":rollbackable,
                 "recovery_required":recovery,"last":result}
 
+    def request_refresh(self):
+        """Schedule the fixed trusted downloader; no target or install action."""
+        if self.refresh is None:
+            return {"state":"rejected"}
+        try:
+            with locked(self.state/"refresh.lock"):
+                with locked(self.lock):
+                    result=self.last_result()
+                    if (self.engine.pending.exists() or self.engine.pending.is_symlink()
+                            or (result and result["state"] in ("accepted","recovery_required"))):
+                        return {"state":"rejected"}
+                    marker=self.state/"refresh-requested-at"
+                    now=int(time.time())
+                    if marker.exists() or marker.is_symlink():
+                        trusted_file(marker)
+                        raw=read_regular(self.state,marker.name,32).decode().strip()
+                        require(raw.isascii() and raw.isdigit() and len(raw)<=16,"Invalid refresh marker")
+                        if now-int(raw)<30:
+                            return {"state":"busy"}
+                    tx.atomic_write(marker,(str(now)+"\n").encode())
+                # The downloader takes control.lock itself. Never launch while
+                # holding it, and never wait for download completion here.
+                self.refresh()
+                return {"state":"refresh_requested"}
+        except BlockingIOError:
+            return {"state":"busy"}
+        except Exception as exc:
+            logging.warning("Trusted refresh request refused: %s",type(exc).__name__)
+            return {"state":"rejected"}
+
     def handle(self, raw, reply):
         try:
             action, revision = parse_request(raw)
         except ValueError:
             reply({"state":"rejected"})
+            return
+        if action=="refresh":
+            reply(self.request_refresh())
             return
         admitted = False
         try:

@@ -1,0 +1,19 @@
+name: V23 updater offline tests
+on:
+  push:
+    branches:
+      - development/v23-updater
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_release_control test_release_download test_release_engine test_release_completion
