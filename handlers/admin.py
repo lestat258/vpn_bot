@@ -1977,7 +1977,10 @@ def release_status_text(discovery, status):
     channel = discovery["channel"] if discovery else "stable"
     lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
     if status.get("state") == "ready":
-        lines.append(control.describe(status).removeprefix("📦 Обновления VPN4US\n\n"))
+        description=control.describe(status).removeprefix("📦 Обновления VPN4US\n\n")
+        if discovery and discovery["candidate"] and discovery["candidate"]!=status["installed"]:
+            description=description.replace("✅ Установлена актуальная одобренная версия.","Установлена последняя одобренная версия; новая версия в GitHub ещё не допущена.")
+        lines.append(description)
     else:
         if discovery:
             lines.append("Установленная версия: " + discovery["installed"][:12])
@@ -2009,7 +2012,22 @@ async def admin_check_updates(callback: types.CallbackQuery):
         status = await control.query()
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         status = {}
-    text = release_status_text(discovery, status)
+    refresh_notice=""
+    if status.get("state")=="ready" and not status["recovery_required"]:
+        if not status["installable"] or (discovery and discovery["candidate"] not in (None,status["installed"],status["candidate"])):
+            try:
+                outcome=await control.query("refresh")
+            except (OSError,ValueError,TimeoutError,RuntimeError,TypeError):
+                refresh_notice="\n\nЗапрос загрузки не подтверждён. Повторите проверку позже."
+            else:
+                state=outcome["state"]
+                if state=="refresh_requested":
+                    refresh_notice="\n\nЗагрузка подписанного пакета запрошена. Проверьте обновления после её завершения."
+                elif state=="busy":
+                    refresh_notice="\n\nЗагрузчик занят или действует интервал между проверками."
+                else:
+                    refresh_notice="\n\nРучной запрос загрузки не принят установщиком. Действует штатная проверка по расписанию."
+    text = release_status_text(discovery, status)+refresh_notice
     if status.get("state")=="ready" and status["installable"] and not status["recovery_required"]:
         from release_notes import describe
         text += "\n\n" + await describe(status["installed"],status["candidate"])

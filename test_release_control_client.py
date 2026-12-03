@@ -33,6 +33,15 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             client.validate({"state":"accepted","action":"rollback","revision":TARGET},"install",TARGET)
 
+    def test_refresh_protocol_is_argument_free(self):
+        self.assertEqual(client.request("refresh"),b"REFRESH\n")
+        self.assertEqual(client.validate({"state":"refresh_requested"},"refresh",None),{"state":"refresh_requested"})
+        for value in ({"state":"accepted"},{"state":"refresh_requested","revision":TARGET}):
+            with self.assertRaises(ValueError):
+                client.validate(value,"refresh",None)
+        with self.assertRaises(ValueError):
+            client.request("refresh",TARGET)
+
     async def test_unix_socket_exchange(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=str(Path(tmp)/"control.sock")
@@ -60,9 +69,24 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.allowed=True
         self.current=True
         self.env=load_functions("handlers/admin.py",{"release_buttons","release_action","release_action_allowed",
-            "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
+            "release_confirm","release_execute","release_status_text","admin_check_updates","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
             private_admin=lambda *args:self.allowed,callback_is_current=lambda *args:self.current,
             render_screen=self.render,render_update_notice=self.promote))
+
+    async def test_manual_check_requests_refresh_not_install(self):
+        discovery={"channel":"stable","installed":BASE,"candidate":TARGET}
+        waiting=ready(candidate=BASE,installable=False)
+        with patch("release_check.query",AsyncMock(return_value=discovery)), \
+             patch.object(client,"query",AsyncMock(side_effect=[waiting,{"state":"refresh_requested"}])) as query:
+            await self.env["admin_check_updates"](self.cb)
+            self.assertEqual([x.args for x in query.await_args_list],[(),("refresh",)])
+        self.assertIn("Загрузка подписанного пакета запрошена",self.render.await_args.args[1])
+        self.assertNotIn("актуальная одобренная версия",self.render.await_args.args[1])
+        self.render.reset_mock()
+        with patch("release_check.query",AsyncMock(return_value=discovery)), \
+             patch.object(client,"query",AsyncMock(return_value=ready())) as query:
+            await self.env["admin_check_updates"](self.cb)
+            query.assert_awaited_once_with()
 
     async def test_confirmation_does_not_install(self):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
@@ -111,7 +135,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не является одобренным пакетом",text)
         self.assertIn("Обновление доступно",text)
         text=self.env["release_status_text"](discovery,ready(candidate=BASE,installable=False))
-        self.assertIn("актуальная одобренная версия",text)
+        self.assertIn("новая версия в GitHub ещё не допущена",text)
         self.assertNotIn("Обновление доступно",text)
 
     async def test_notice_opens_confirmation_not_install(self):
