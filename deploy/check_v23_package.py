@@ -54,7 +54,10 @@ def main():
     new=set(filter(allowed,tracked(target)))
     assert not old-new,("Unsupported source removals",sorted(old-new))
     for name in ("requirements.txt","runtime_config.py","config.py"):
-        assert (base/name).read_bytes()==(target/name).read_bytes(),("External configuration/dependency changed",name)
+        a,b=base/name,target/name
+        assert a.exists()==b.exists(),("External configuration/dependency presence changed",name)
+        if a.exists():
+            assert a.read_bytes()==b.read_bytes(),("External configuration/dependency changed",name)
     delta=sorted(p for p in new if p not in old or read_regular(base,p)!=read_regular(target,p))
     assert delta
     base_sha=git(base,"rev-parse","HEAD").decode().strip()
