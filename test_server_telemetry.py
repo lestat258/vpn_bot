@@ -1,0 +1,74 @@
+import sqlite3,tempfile,unittest
+from pathlib import Path
+from server_telemetry import make_cards,inbound_scope,save,snapshot,fetch
+
+
+def inbound(i,node,clients,up=0,down=0):
+    return {"id":i,"nodeId":node,"settings":{"clients":[{"email":c} for c in clients]},"up":up,"down":down}
+
+
+class TelemetryTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        self.row={"id":1,"name":"central","url":"https://panel.example","api_token":"secret"}
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER)")
+            db.execute("INSERT INTO servers VALUES(1,'central','https://panel.example','secret',1)")
+
+    def cards(self):
+        nodes=[{"id":7,"name":"DE","enable":True,"status":"online","lastHeartbeat":990,"cpuPct":0,"memPct":25},
+               {"id":8,"name":"NL","enable":True,"status":"online","lastHeartbeat":1,"cpuPct":99}]
+        rows=[inbound(1,7,["a","b"],100,200),inbound(2,7,["a"],300,400),inbound(3,8,["a"],2,3)]
+        return make_cards(self.row,rows,{"cpu":2,"memory":30,"disk":11},nodes,{"7":["a","a"],"8":["a"]},["a","b"],1000)
+
+    def test_node_scope_and_unknown(self):
+        cards=self.cards()["cards"]
+        self.assertIsNone(cards[0]["online"])
+        self.assertEqual(cards[1]["online"],1)
+        self.assertEqual(cards[1]["registered"],2)
+        self.assertEqual(cards[1]["up"],400)
+        self.assertEqual(cards[1]["down"],600)
+        self.assertEqual(cards[1]["cpu"],0)
+        self.assertIsNone(cards[2]["cpu"])
+        self.assertIsNone(cards[2]["online"])
+        self.assertIsNone(cards[2]["up"])
+
+    def test_bad_rows_do_not_become_zero(self):
+        self.assertIsNone(inbound_scope([inbound(1,7,["a"]),inbound(1,7,["a"])],7)["registered"])
+        self.assertIsNone(inbound_scope(None,7)["up"])
+        self.assertIsNone(inbound_scope([inbound(1,7,["a"],up=-1)],7)["up"])
+
+    def test_snapshot_stale_and_changed_config(self):
+        self.assertFalse(snapshot(self.path,now=1000)[0]["fresh"])
+        save(self.path,self.row,self.cards(),1000)
+        result=snapshot(self.path,now=1010)[0]
+        self.assertTrue(result["fresh"])
+        self.assertEqual(len(result["cards"]),3)
+        self.assertNotIn("secret",str(result))
+        result=snapshot(self.path,now=1200)[0]
+        self.assertFalse(result["fresh"])
+        self.assertIsNone(result["cards"][1]["online"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET api_token='new-secret'")
+        self.assertFalse(snapshot(self.path,now=1010)[0]["fresh"])
+
+    def test_union_only_for_confirmed_standalone(self):
+        for nodes,expected in ((None,None),([],2)):
+            result=make_cards(self.row,[],{},nodes,None,["a","b"],1000)
+            self.assertEqual(result["cards"][0]["online"],expected)
+
+
+class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_redirect_or_invalid_http(self):
+        import httpx
+        calls=[]
+        async def handler(request):
+            calls.append(request)
+            return httpx.Response(302,headers={"Location":"https://evil.example"})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),follow_redirects=False) as client:
+            self.assertIsNone(await fetch(client,{"url":"http://example.org","api_token":"abc"},None,"POST","clients/onlinesByNode"))
+            self.assertEqual(calls,[])
+            self.assertIsNone(await fetch(client,{"url":"https://example.org","api_token":"abc"},None,"POST","clients/onlinesByNode"))
+            self.assertEqual(len(calls),1)
