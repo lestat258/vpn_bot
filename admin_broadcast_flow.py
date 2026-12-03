@@ -75,6 +75,10 @@ class BroadcastNavigation(BaseMiddleware):
         self.admin_id=admin_id
 
     async def __call__(self,handler,event,data):
+        if getattr(event,"data",None)=="upd_dismiss":
+            from callback_navigation import notice_button
+            if notice_button(getattr(event,"message",None),event.data):
+                return await handler(event,data)
         state=data.get("state")
         if state is None:
             return await handler(event,data)
@@ -165,7 +169,7 @@ def summary(data):
            "Изображение: "+("прикреплено" if data["photo"] is not None else "нет"),
            "Текст: "+(escape(plain) if plain else "без подписи")]
     if button:
-        lines.append("Кнопка: "+escape(button[0])+"\n"+escape(button[1]))
+        lines.append("Кнопка: "+escape(button[0])+"\n"+escape(button[1][:256])+("…" if len(button[1])>256 else ""))
     lines.append("Отправьте тест, чтобы увидеть точное сообщение в Telegram. Тест не запускает рассылку.")
     return "\n\n".join(lines)
 
@@ -176,8 +180,9 @@ async def select(event,state,kind,ids=""):
         targets=await asyncio.to_thread(recipients,kind,ids)
         if not targets:
             raise ValueError("Нет получателей по выбранному фильтру")
-    except ValueError as exc:
-        await show(event,state,AdminBroadcast.audience,escape(str(exc))+"\nВыберите аудиторию:",
+    except Exception as exc:
+        detail=escape(str(exc)) if isinstance(exc,ValueError) else "Не удалось получить аудиторию"
+        await show(event,state,AdminBroadcast.audience,detail+"\nВыберите аудиторию:",
                    audiences_keyboard(),fields)
         return
     fields.update(kind=kind,ids=ids,targets=targets)
