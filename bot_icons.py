@@ -78,7 +78,7 @@ PREFIX={
     "📋":"list","📝":"edit","📄":"file","🧾":"file","🔗":"link",
     "🔒":"lock","🔓":"unlock","🎉":"party","⭐":"star","☁":"cloud",
     "🌐":"globe","🚀":"bolt","🆘":"help","🛑":"cancel","🚫":"lock",
-    "🏆":"award","✋":"hand","👆":"tap","☝":"tap","🧹":"clean",
+    "🏆":"award","✋":"hand","👆":"tap","☝":"tap","🧹":"clean","📌":"tag",
 }
 LEADING=re.compile(r"^("+"|".join(map(re.escape,sorted(PREFIX,key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$)")
 TOKENS=re.compile(r"(<[^>]*>)")
@@ -188,6 +188,9 @@ def decorate_html(text):
             # Inline glyphs are handled before adding any HTML tags.
             line=INLINE.sub(wrap,line)
             if beginning or j:
+                # Plain numbering replaces colored keycap glyphs in FAQ and
+                # instructions; do not touch digits inside code or links.
+                line=re.sub(r"^([0-9])\ufe0f?\u20e3(?=\s)",r"\1.",line)
                 line=LEADING.sub(wrap,line,count=1)
             lines[j]=line
         parts[i]="\n".join(lines)

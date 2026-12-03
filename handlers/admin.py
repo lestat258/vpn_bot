@@ -1835,137 +1835,31 @@ async def backup_menu_back(callback: types.CallbackQuery):
 # ============================================================
 
 @router.callback_query(F.data == "admin_broadcast_promo")
-async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-
-    c.execute("SELECT COUNT(*) FROM promocodes WHERE trigger_type != 'manual' AND is_active = 1")
-    achievement_count = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM promocodes WHERE trigger_type = 'manual' AND is_active = 1")
-    manual_count = c.fetchone()[0]
-    conn.close()
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(
-            text=f"🏆 Достижения ({achievement_count})",
-            callback_data="promo_broadcast_achievements"
-        )],
-        [types.InlineKeyboardButton(
-            text=f"✋ Ручные ({manual_count})",
-            callback_data="promo_manual"
-        )],
-        [types.InlineKeyboardButton(
-            text="⬅️ Назад",
-            callback_data="admin_back_to_menu"
-        )]
-    ])
-
-    text = "📢 <b>Рассылка промокодов</b>\n\nВыберите раздел:"
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
-
 @router.callback_query(F.data == "promo_broadcast_achievements")
-async def promo_broadcast_achievements_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT code, discount_percent, trigger_type
-        FROM promocodes
-        WHERE trigger_type != 'manual' AND is_active = 1
-        ORDER BY trigger_type, code
-    ''')
-    promos = c.fetchall()
-    conn.close()
-
-    if not promos:
-        await render_screen(callback.message,
-            "🏆 <b>Достижения</b>\n\n❌ Нет активных промокодов в этом разделе.",
-            reply_markup=get_back_keyboard("admin_broadcast_promo"),
-            parse_mode="HTML"
-        )
-        await callback.answer()
-        return
-
-    buttons = []
-    for code, discount, trigger_type in promos:
-        icons = {
-            'referrals': '👥',
-            'purchases': '🛒',
-            'subscription_days': '📅',
-            'first_payment': '💳'
-        }
-        icon = icons.get(trigger_type, '🎯')
-        buttons.append([types.InlineKeyboardButton(
-            text=f"{icon} {code} ({discount}%)",
-            callback_data=f"broadcast_promo_{code}"
-        )])
-
-    buttons.append([types.InlineKeyboardButton(
-        text="⬅️ Назад к разделам",
-        callback_data="admin_broadcast_promo"
-    )])
-
-    await render_screen(callback.message,
-        f"🏆 <b>Достижения</b>\n\nВсего: {len(promos)}\n\nВыберите промокод для рассылки:",
-        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        parse_mode="HTML"
-    )
-    await callback.answer()
-
 @router.callback_query(F.data == "promo_manual")
-async def promo_manual_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT code, discount_percent
-        FROM promocodes
-        WHERE trigger_type = 'manual' AND is_active = 1
-        ORDER BY created_at DESC
-    ''')
-    promos = c.fetchall()
-    conn.close()
+    from promo_broadcast_menu import available_promos
+    promos = available_promos(DB_PATH)
+    buttons = [
+        [types.InlineKeyboardButton(text=f"🏷️ {code} ({discount}%)",
+                                    callback_data=f"broadcast_promo_{code}")]
+        for code, discount, _ in promos
+    ]
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")])
+    text = "📢 <b>Рассылка промокодов</b>\n\n"
+    if promos:
+        text += f"Доступно промокодов: {len(promos)}\n\nВыберите промокод для рассылки:"
+    else:
+        text += "Нет активных промокодов для рассылки."
 
-    if not promos:
-        await render_screen(callback.message,
-            "✋ <b>Ручные</b>\n\n❌ Нет активных промокодов в этом разделе.",
-            reply_markup=get_back_keyboard("admin_broadcast_promo"),
-            parse_mode="HTML"
-        )
-        await callback.answer()
-        return
-
-    buttons = []
-    for code, discount in promos:
-        buttons.append([types.InlineKeyboardButton(
-            text=f"📌 {code} ({discount}%)",
-            callback_data=f"broadcast_promo_{code}"
-        )])
-
-    buttons.append([types.InlineKeyboardButton(
-        text="⬅️ Назад к разделам",
-        callback_data="admin_broadcast_promo"
-    )])
-
-    await render_screen(callback.message,
-        f"✋ <b>Ручные</b>\n\nВсего: {len(promos)}\n\nВыберите промокод для рассылки:",
-        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        parse_mode="HTML"
-    )
+    await render_screen(callback.message, text,
+        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await callback.answer()
+
 
 @router.callback_query(F.data.startswith("broadcast_promo_"))
 async def broadcast_promo_confirm(callback: types.CallbackQuery):
@@ -1979,7 +1873,8 @@ async def broadcast_promo_confirm(callback: types.CallbackQuery):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT code, discount_percent, valid_until FROM promocodes WHERE upper(code) = upper(?) AND is_active = 1", (code,))
+    from promo_broadcast_menu import ELIGIBLE
+    c.execute("SELECT code, discount_percent, valid_until FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
     promo = c.fetchone()
     conn.close()
 
@@ -2015,7 +1910,8 @@ async def confirm_send_handler(callback: types.CallbackQuery):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT code, discount_percent FROM promocodes WHERE upper(code) = upper(?) AND is_active = 1", (code,))
+    from promo_broadcast_menu import ELIGIBLE
+    c.execute("SELECT code, discount_percent FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
     promo = c.fetchone()
     conn.close()
 
@@ -2025,7 +1921,7 @@ async def confirm_send_handler(callback: types.CallbackQuery):
 
     code, discount = promo
 
-    message = f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{code}</b> — скидка {discount}%\n\n💡 Введите код в разделе «🎫 Промокоды и достижения»"
+    message = f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{code}</b> — скидка {discount}%\n\n💡 Введите код в разделе «🎫 Промокоды»"
 
     await render_screen(callback.message,"⏳ Отправка...", parse_mode="HTML")
 

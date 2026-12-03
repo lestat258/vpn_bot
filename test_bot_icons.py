@@ -58,6 +58,10 @@ class IconTests(unittest.TestCase):
         self.assertEqual(updated.media.media,m.media.media)
         self.assertEqual(m.media.caption,"✅ Ключ")
 
+    def test_plain_numbering(self):
+        self.assertEqual(decorate_html("1️⃣ <b>Вопрос</b>\n2️⃣ Ответ"),"1. <b>Вопрос</b>\n2. Ответ")
+        self.assertEqual(decorate_html("<code>1️⃣ x</code>"),"<code>1️⃣ x</code>")
+
     def test_plain_parse_mode_untouched(self):
         m=SendMessage(chat_id=1,text="✅ Текст")
         self.assertIs(decorate_method(m),m)
