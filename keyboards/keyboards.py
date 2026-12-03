@@ -77,6 +77,7 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
         [InlineKeyboardButton(text="🔑 Ключи и серверы", callback_data="admin_section_keys")],
         [InlineKeyboardButton(text="🏷️ Промокоды", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="Рассылки", callback_data="bc23_start")],
         [InlineKeyboardButton(text="🔧 Обслуживание", callback_data="admin_section_service")],
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]

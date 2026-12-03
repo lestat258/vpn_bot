@@ -74,8 +74,9 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["free_activations"],1)
         self.assertEqual(len(env["analytics_data"](self.path,"bad")["payments_daily"]),7)
     def test_delivery_counters(self):
-        env=load_functions("admin_modules/broadcast.py",{"create_broadcast","record_delivery","history"},
+        env=load_functions("broadcast_delivery.py",{"create_broadcast","record_delivery"},
             dict(sqlite3=sqlite3,closing=closing,DB_PATH=self.path))
+        load_functions("admin_modules/broadcast.py",{"history"},env)
         bid=env["create_broadcast"]("Hi","active",(1,6))
         env["record_delivery"](bid,True)
         env["record_delivery"](bid,False)

@@ -2450,6 +2450,9 @@ async def admin_sync_journal(callback:types.CallbackQuery):
     await callback.answer()
 
 
+from handlers.admin_broadcast_flow import register as register_broadcast_flow
+register_broadcast_flow(router, ADMIN_ID)
+
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
 @router.callback_query()
 async def unknown_callback_help(callback: types.CallbackQuery):

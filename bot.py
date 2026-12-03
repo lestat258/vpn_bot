@@ -166,6 +166,9 @@ dp.callback_query.outer_middleware(CurrentCallbackNavigation())
 dp.callback_query.outer_middleware(UserFormNavigation())
 dp.message.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
+from handlers.admin_broadcast_flow import BroadcastNavigation
+dp.message.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
+dp.callback_query.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
 
 # ============================================================
 # КОМАНДЫ БОТА

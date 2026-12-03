@@ -71,3 +71,11 @@ class UserExtendKey(StatesGroup):
 
 class CustomDeposit(StatesGroup):
     amount = State()
+
+
+class AdminBroadcast(StatesGroup):
+    content = State()
+    button = State()
+    audience = State()
+    individual = State()
+    confirm = State()
