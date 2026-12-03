@@ -2206,6 +2206,7 @@ async def _sync_show(callback,notice=""):
         [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
         [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
         [types.InlineKeyboardButton(text="Восстановить отсутствующий ключ",callback_data="admin_sync_list_recover_0")],
+        [types.InlineKeyboardButton(text="🔄 Массовое восстановление",callback_data="admin_sync_batch_recover")],
         [types.InlineKeyboardButton(text="Лишние ключи",callback_data="admin_sync_orphans_0")],
         [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
          types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
@@ -2303,6 +2304,24 @@ async def admin_sync_orphan(callback:types.CallbackQuery):
         await _sync_confirm_screen(callback,plan,escape(service.describe(plan)))
     except Exception:
         await _sync_show(callback,"Ключ защищён или проверка не завершена.")
+
+
+@router.callback_query(F.data=="admin_sync_batch_recover")
+async def admin_sync_batch_recover(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю отсутствующие ключи")
+    import sync_admin as service
+    try:
+        plan=await asyncio.to_thread(service.batch_preview,DB_PATH)
+        if not plan["plans"]:
+            await render_screen(callback.message,service.describe(plan),
+                                reply_markup=get_back_keyboard("admin_sync_menu"))
+            return
+        await _sync_confirm_screen(callback,plan,service.describe(plan))
+    except Exception:
+        await _sync_show(callback,"Массовое восстановление недоступно: панель не проверена.")
 
 
 async def _sync_confirm_screen(callback,plan,summary):

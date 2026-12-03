@@ -57,6 +57,11 @@ async def synchronization_action(request:Request):
         elif action=="orphan":
             plan=await asyncio.to_thread(service.orphan_preview,DB_PATH,str(form.get("fingerprint","")))
             summary=service.describe(plan)
+        elif action=="batch_recover":
+            plan=await asyncio.to_thread(service.batch_preview,DB_PATH)
+            summary=service.describe(plan)
+            if not plan["plans"]:
+                return page(request,message=summary)
         else:
             plan=await asyncio.to_thread(service.preview,DB_PATH,action,int(str(form.get("sid",""))))
             summary=service.describe(plan)

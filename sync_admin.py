@@ -156,6 +156,9 @@ def apply(path,plan,api_factory=None):
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
+    if plan["action"]=="batch_recover":
+        from batch_key_recovery import apply as batch_apply
+        return batch_apply(path,plan,api_factory)
     if plan["action"]=="orphan":
         from orphan_key_removal import remove
         return remove(path,plan["receipt"],api_factory)
@@ -179,7 +182,18 @@ def orphan_preview(path,fingerprint,api_factory=None):
     return {"action":"orphan","receipt":preview(path,fingerprint,api_factory)}
 
 
+def batch_preview(path,api_factory=None):
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    from batch_key_recovery import preview as batch
+    return batch(path,api_factory)
+
+
 def describe(plan):
+    if plan["action"]=="batch_recover":
+        from batch_key_recovery import describe as batch_description
+        return batch_description(plan)
     r=plan["receipt"]
     if plan["action"]=="orphan":
         expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")

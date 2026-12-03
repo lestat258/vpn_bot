@@ -4,7 +4,7 @@
 {% if message %}<div class="alert alert-info">{{ message }}</div>{% endif %}
 {% if confirmation %}
 <div class="card mb-3"><div class="card-header">Подтверждение</div><div class="card-body">
-<p>{{ confirmation.summary }}</p>
+<p style="white-space:pre-line">{{ confirmation.summary }}</p>
 {% if confirmation.plan %}<dl>{% for k,v in confirmation.plan['values'].items() %}<dt>{{ k }}</dt><dd>{{ confirmation.plan.before[k] }} → {{ v }}</dd>{% endfor %}</dl>{% endif %}
 <form method="post" action="/synchronization/confirm">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ confirmation.token }}">
@@ -23,6 +23,7 @@
 <div class="row g-3">
 <div class="col-md-6"><div class="card h-100"><div class="card-header">БД → панель</div><div class="card-body">
 <form method="post" action="/synchronization/action" class="row g-2 mb-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="recover"><div class="col-12"><label class="form-label">Номер отсутствующего ключа</label><input class="form-control" name="sid" type="number" min="1" required></div><div class="col-12"><button class="btn btn-outline-warning w-100">Предпросмотр восстановления</button></div></form>
+<form method="post" action="/synchronization/action" class="mb-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="batch_recover"><button class="btn btn-outline-warning w-100" type="submit">Предпросмотр массового восстановления</button></form>
 <p>Автоисправление срока: <strong>{{ 'Включено' if data.repair_active else 'Выключено' }}</strong></p>
 <p>Серверный допуск: {{ 'Разрешён' if data.repair_gate else 'Заблокирован' }}</p>
 <form method="post" action="/synchronization/action" class="row g-2">
