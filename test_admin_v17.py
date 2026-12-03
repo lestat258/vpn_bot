@@ -86,6 +86,8 @@ class AdminV17(unittest.TestCase):
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
         register_number_filters(env)
         env.filters["display_date"]=display_date
+        from broadcast_schedule import schedule_label
+        env.filters["schedule_label"]=schedule_label
         req=SimpleNamespace(url=SimpleNamespace(path="/broadcast"),query_params={})
         html=env.get_template("broadcast.html").render(request=req,broadcasts=[(1,"test","active","partial",1,"2026-12-01",2,1)],
             audiences={"active":"Активные"},message="test",kind="active",ids="",csrf="test",
