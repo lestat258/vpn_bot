@@ -3,10 +3,12 @@ import asyncio
 import base64
 import logging
 import sqlite3
+import time
 from contextlib import closing
 from fastapi import APIRouter, Request, HTTPException
 from starlette.datastructures import UploadFile
 from broadcast_media import normalize_photo, MAX_PHOTO_BYTES
+from broadcast_content import validate_button, configured_admin_id, deliver_content
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from runtime_config import DB_PATH, TEMPLATE_DIR
@@ -23,6 +25,8 @@ previews = Previews(max_entries=8)
 preview_lock = asyncio.Lock()
 LOG = logging.getLogger(__name__)
 tasks=set()
+test_send_lock=asyncio.Lock()
+last_test_send=None
 
 def history():
     with closing(sqlite3.connect(DB_PATH)) as db:
@@ -32,10 +36,11 @@ def history():
         return db.execute(f"""SELECT b.id,b.message,b.filter,b.status,b.total_sent,b.created_at,{stats}
              FROM broadcasts b {join} ORDER BY b.created_at DESC,b.id DESC LIMIT 50""").fetchall()
 
-def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200):
+def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None):
     return templates.TemplateResponse("broadcast.html",{
         "request":request,"broadcasts":history(),"audiences":AUDIENCES,
         "message":message,"kind":kind,"ids":ids,"preview":preview,"error":error,
+        "button":button,"notice":notice,
         "csrf":previews.csrf(request.cookies["session_id"])
     },status_code=status,headers={"Cache-Control":"no-store"})
 
@@ -58,10 +63,9 @@ def record_delivery(bid,ok):
         else:
             db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?",(bid,))
 
-async def process_broadcast(broadcast_id,message,targets,photo=None):
+async def process_broadcast(broadcast_id,message,targets,photo=None,button=None):
     from aiogram import Bot
     from aiogram.exceptions import TelegramRetryAfter
-    from aiogram.types import BufferedInputFile
     from database import get_setting
     from encryption import decrypt
     bot=None
@@ -86,12 +90,7 @@ async def process_broadcast(broadcast_id,message,targets,photo=None):
             db.execute("UPDATE broadcast_delivery_stats SET failed=total WHERE broadcast_id=?",(broadcast_id,))
         return
     async def deliver(uid):
-        if photo is None:
-            await bot.send_message(chat_id=uid,text=message,parse_mode="HTML")
-        else:
-            await bot.send_photo(chat_id=uid,
-                                 photo=BufferedInputFile(photo,filename="broadcast.jpg"),
-                                 caption=message or None,parse_mode="HTML")
+        await deliver_content(bot,uid,message,photo,button)
 
     try:
         for uid in targets:
@@ -191,12 +190,69 @@ async def preview_broadcast(request: Request):
                 targets=recipients(kind,ids)
                 if not targets:
                     raise ValueError("Нет получателей по выбранному фильтру")
-                token=previews.create(session,(message,photo),kind,ids,targets)
+                button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
+                token=previews.create(session,(message,photo,button),kind,ids,targets)
         except ValueError as exc:
             return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400)
-        return page(request,message=message,kind=kind,ids=ids,
-                    preview={"token":token,"text":plain,"count":len(targets),"label":AUDIENCES[kind],
-                             "photo":base64.b64encode(photo).decode("ascii") if photo else None})
+        return preview_page(request,token,message,photo,button,kind,ids,targets,plain=plain)
+
+
+def preview_page(request,token,message,photo,button,kind,ids,targets,*,plain=None,notice=None,error=None,status=200):
+    return page(request,message=message,kind=kind,ids=ids,button=button,notice=notice,error=error,status=status,
+                preview={"token":token,"text":validate_message(message,photo=photo is not None) if plain is None else plain,
+                         "count":len(targets),"label":AUDIENCES[kind],"button":button,
+                         "photo":base64.b64encode(photo).decode("ascii") if photo else None})
+
+
+async def send_admin_preview(message,photo,button):
+    from aiogram import Bot
+    from database import get_setting
+    from encryption import decrypt
+    from bot_icons import attach_icon_skin
+    uid=configured_admin_id(get_setting("admin_id"))
+    token=get_setting("bot_token")
+    if not token:
+        raise ValueError("Токен бота не настроен")
+    try:
+        token=decrypt(token)
+    except Exception:
+        pass
+    bot=attach_icon_skin(Bot(token=token))
+    try:
+        await deliver_content(bot,uid,message,photo,button)
+    finally:
+        await bot.session.close()
+
+
+@broadcast_router.post("/broadcast/test")
+async def test_broadcast(request: Request):
+    global last_test_send
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    bounded=await bounded_form_request(request)
+    session=request.cookies["session_id"]
+    async with bounded.form(max_files=0,max_fields=2) as form:
+        if not previews.check(session,form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+        token=str(form.get("preview_token",""))
+    try:
+        payload,kind,ids,targets=previews.peek(session,token)
+        message,photo,button=payload
+    except (ValueError,TypeError):
+        return page(request,error="Предпросмотр устарел. Создайте новый.",status=400)
+    if test_send_lock.locked():
+        return preview_page(request,token,message,photo,button,kind,ids,targets,error="Тест уже выполняется",status=429)
+    async with test_send_lock:
+        now=time.monotonic()
+        if last_test_send is not None and now-last_test_send<15:
+            return preview_page(request,token,message,photo,button,kind,ids,targets,error="Повторите тест не раньше чем через 15 секунд",status=429)
+        last_test_send=now
+        try:
+            await asyncio.wait_for(send_admin_preview(message,photo,button),timeout=30)
+        except Exception as exc:
+            LOG.warning("Broadcast test not confirmed: %s",type(exc).__name__)
+            return preview_page(request,token,message,photo,button,kind,ids,targets,error="Тестовая доставка не подтверждена. Проверьте личный чат бота.",status=502)
+    return preview_page(request,token,message,photo,button,kind,ids,targets,notice="Тест отправлен только администратору. Массовая рассылка не запущена.")
 
 @broadcast_router.post("/broadcast/send")
 async def send_broadcast(request: Request):
@@ -208,15 +264,14 @@ async def send_broadcast(request: Request):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
     try:
         payload,kind,ids,targets=previews.take(session,form.get("preview_token",""))
-        # Text-only previews from older workers are never required, but preserve their shape.
-        message,photo=payload if isinstance(payload,tuple) else (payload,None)
+        message,photo,button=payload
         if targets!=recipients(kind,ids):
             raise ValueError("Список получателей изменился. Повторите предпросмотр.")
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
     history_message=("[Фото] "+message) if photo is not None else message
     bid=create_broadcast(history_message,kind,targets)
-    task=asyncio.create_task(process_broadcast(bid,message,targets,photo))
+    task=asyncio.create_task(process_broadcast(bid,message,targets,photo,button))
     tasks.add(task)
     task.add_done_callback(task_done)
     log_admin_action(None,"send_broadcast",f"Рассылка #{bid}; фильтр {kind}; получателей {len(targets)}")

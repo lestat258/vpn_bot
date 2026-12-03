@@ -101,9 +101,12 @@ class Previews:
         token=secrets.token_urlsafe(32)
         self.entries[session]=(now+300,token,message,kind,ids,recipients)
         return token
-    def take(self,session,token):
+    def peek(self,session,token):
         v=self.entries.get(session)
         if not v or v[0]<=self.clock() or not hmac.compare_digest(v[1],str(token)):
             raise ValueError("Предпросмотр устарел. Создайте новый.")
-        del self.entries[session]
         return v[2:]
+    def take(self,session,token):
+        value=self.peek(session,token)
+        del self.entries[session]
+        return value
