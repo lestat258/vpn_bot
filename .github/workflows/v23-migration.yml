@@ -17,7 +17,7 @@ jobs:
             target: c6a376500fb60cb363196c52c988ef52815705df
           - channel: test
             base: c6a376500fb60cb363196c52c988ef52815705df
-            target: 03fbd00c46cbde9d1511ad7904113feacf5fb628
+            target: 1484d75ae44b3cbbebc24d2c603835e5718dba42
           - channel: stable
             base: adf407b6a2f80d0a9521b0a85663f37db659bf2a
     steps:
