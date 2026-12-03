@@ -53,4 +53,43 @@
         </div>
     </div>
 </div>
+<div class="card">
+  <div class="card-header">Изменение цены по расписанию</div>
+  <div class="card-body">
+    <p>Меняется только цена новых счетов. Ранее выставленные счета и срок действующих ключей не меняются.</p>
+    {% if monthly %}
+    <form method="post" action="/tariffs/price-schedule" onsubmit="return confirm('Запланировать изменение цены выбранного тарифа?')">
+      <input type="hidden" name="csrf" value="{{ price_csrf }}">
+      <div class="form-group"><label>Тариф и текущая цена</label><select class="form-control" name="tariff" required>
+      {% for t in monthly %}<option value="{{ t[0] }}:{{ t[2] }}">{{ t[1] }} · {{ t[2]|ru_money }} ₽</option>{% endfor %}
+      </select></div>
+      <div class="form-group"><label>Новая цена, ₽</label><input class="form-control" type="number" name="price" min="0.01" step="0.01" required></div>
+      <div class="form-group"><label>Дата и время (МСК, UTC+3)</label><input class="form-control" type="datetime-local" name="due" required></div>
+      <button class="btn btn-primary" type="submit">Запланировать</button>
+    </form>
+    {% endif %}
+    {% for job in price_jobs|default([]) %}
+      <div class="mt-3"><strong>Тариф №{{ job.tariff_id }}: {{ job.old|ru_money }} → {{ job.new|ru_money }} ₽</strong>
+        <p>{{ job.due }} · {{ {'pending':'Ожидает','applied':'Применено','cancelled':'Отменено','review':'Требуется проверка'}.get(job.state,job.state) }}</p>
+        {% if job.state=='pending' %}<form method="post" action="/tariffs/price-schedule/{{ job.id }}/cancel" onsubmit="return confirm('Отменить изменение цены?')">
+          <input type="hidden" name="csrf" value="{{ price_csrf }}"><button class="btn btn-secondary" type="submit">Отменить</button>
+        </form>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+<div class="card">
+  <div class="card-header">Публичная цена для сайта</div>
+  <div class="card-body">
+    <p>Выберите основной месячный тариф, не пробный и не акционный. Сайт получает только сумму и длительность подписки через отдельный API.</p>
+    {% if monthly %}<form method="post" action="/tariffs/website-price">
+      <input type="hidden" name="csrf" value="{{ price_csrf }}">
+      <select class="form-control" name="tariff_id" required>
+        <option value="">Выберите тариф</option>
+        {% for t in monthly %}<option value="{{ t[0] }}" {% if t[0]|string == website_tariff %}selected{% endif %}>{{ t[1] }} · {{ t[2]|ru_money }} ₽</option>{% endfor %}
+      </select>
+      <button class="btn btn-primary mt-2" type="submit">Сохранить публичный тариф</button>
+    </form>{% endif %}
+  </div>
+</div>
 {% endblock %}

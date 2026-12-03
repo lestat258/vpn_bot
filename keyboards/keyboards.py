@@ -45,20 +45,34 @@ def get_device_keyboard():
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_tariffs_keyboard(subscription_id=None):
+def get_tariffs_keyboard(subscription_id=None, *, telegram_id=None):
     """Клавиатура выбора тарифа"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
-    if subscription_id is not None:
-        query += ' AND price_rub>0 AND duration_days>0'
-    if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
-        trial=c.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()
-        if trial:
-            query += " AND (price_rub>0 OR (id=CAST((SELECT value FROM settings WHERE key='trial_tariff_id') AS INTEGER) AND price_rub=0 AND duration_days=3 AND traffic_gb=20 AND ip_limit=10))"
-    c.execute(query + ' ORDER BY price_rub')
-    tariffs = c.fetchall()
-    conn.close()
+    from contextlib import closing
+    from vpn_issue_journal import trial_used, TRIAL_NAME, TRIAL_TERMS
+    # A missing identity or incomplete trial configuration never advertises
+    # free access. The issuance journal remains the final authority.
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute("BEGIN")
+        c = conn.cursor()
+        query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
+        args = ()
+        query += " AND (price_rub>0 AND duration_days>0"
+        if subscription_id is None and type(telegram_id) is int and telegram_id>0:
+            try:
+                trial=c.execute("""SELECT t.id FROM tariffs t JOIN settings s
+                    ON s.key='trial_tariff_id' AND s.value=CAST(t.id AS TEXT)
+                    WHERE t.is_active=1 AND t.name=? AND t.price_rub=? AND t.duration_days=?
+                    AND t.traffic_gb=? AND t.ip_limit=?""",(TRIAL_NAME,*TRIAL_TERMS)).fetchone()
+                user=c.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(telegram_id,)).fetchone()
+                if trial and user and not trial_used(conn,telegram_id):
+                    query += " OR id=?"
+                    args = (trial[0],)
+            except sqlite3.Error:
+                # A partial historical database cannot establish eligibility.
+                pass
+        query += ")"
+        c.execute(query + " ORDER BY price_rub,id",args)
+        tariffs = c.fetchall()
 
     buttons = []
     for t in tariffs:
@@ -77,6 +91,7 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
         [InlineKeyboardButton(text="🔑 Ключи и серверы", callback_data="admin_section_keys")],
         [InlineKeyboardButton(text="🏷️ Промокоды", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="Рассылки", callback_data="bc23_start")],
         [InlineKeyboardButton(text="🔧 Обслуживание", callback_data="admin_section_service")],
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]

@@ -2,26 +2,39 @@
 {% block content %}
 <style>
 .broadcast-preview{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border-color);border-radius:10px;padding:14px}
+.broadcast-preview-photo{display:block;max-width:100%;max-height:420px;object-fit:contain;margin:0 auto 12px;border-radius:10px}
 .broadcast-history td{overflow-wrap:anywhere}
 .broadcast-history [data-label="Статус"] .badge{white-space:normal;word-break:normal}
 @media(max-width:768px){.broadcast-history td[data-label="Сообщение"]{display:block}.broadcast-history td[data-label="Сообщение"]::before{display:block;margin-bottom:6px}}
 </style>
 <div class="page-header"><h1><i class="fas fa-bullhorn"></i> Рассылка</h1></div>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert alert-success" role="status">{{ notice }}</div>{% endif %}
 {% if request.query_params.get("queued")=="1" %}<div class="alert alert-info">Рассылка принята к обработке. Результат появится в истории.</div>{% endif %}
 <div class="card">
 <div class="card-header">Создать рассылку</div>
+<div class="card-body pb-0"><a class="btn btn-outline-primary" href="/broadcast/draft">Открыть сохранённый черновик</a></div>
 <div class="card-body">
-<form method="post" action="/broadcast/preview">
+<form method="post" action="/broadcast/preview" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="form-group"><label for="broadcast-message">Текст сообщения (HTML)</label>
-<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000" required>{{ message }}</textarea></div>
+<div class="form-group"><label for="broadcast-photo">Изображение (необязательно)</label>
+<input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png">
+<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При новом предпросмотре выберите файл заново.</p></div>
+<div class="form-group"><label for="broadcast-message">Текст сообщения или подпись (HTML)</label>
+<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea></div>
+<div class="form-group"><label for="broadcast-button-label">Кнопка под сообщением (необязательно)</label>
+<input id="broadcast-button-label" class="form-control" name="button_label" maxlength="64" placeholder="Например, Продлить подписку" value="{{ button[0] if button else '' }}">
+<input class="form-control mt-2" aria-label="HTTPS-ссылка кнопки" name="button_url" type="url" maxlength="2048" placeholder="https://vpn4us.ru/" value="{{ button[1] if button else '' }}">
+<p class="text-muted">Одна кнопка с HTTPS-ссылкой. Без команд и произвольных callback.</p></div>
 <div class="form-group"><label for="broadcast-filter">Получатели</label>
 <select id="broadcast-filter" class="form-control" name="filter">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if value==kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
 </select></div>
 <div class="form-group" id="broadcast-id-field"><label for="broadcast-ids">Telegram ID (через пробел или запятую, до 100)</label><input id="broadcast-ids" class="form-control" name="ids" value="{{ ids }}" maxlength="2000"></div>
 <p class="text-muted">Фильтры прошлых покупок используют локальные оплаченные заказы, без пополнений баланса. Заблокированные исключены.</p>
+<div class="form-group"><label for="broadcast-scheduled">Время отправки (МСК, UTC+3)</label>
+<input id="broadcast-scheduled" type="datetime-local" class="form-control" name="scheduled" value="{{ scheduled|default('') }}">
+<p class="text-muted">Оставьте пустым для немедленной отправки. Планирование до 90 дней.</p></div>
 <button type="submit" class="btn btn-primary">Предпросмотр и подсчёт</button>
 </form>
 </div></div>
@@ -30,29 +43,39 @@
 <div class="card-header">Подтвердите отправку</div>
 <div class="card-body">
 <p><strong>{{ preview.label }}</strong> · {{ preview.count|ru_number }} получателей</p>
+{% if preview.schedule %}<p>Отправка: <strong>{{ preview.schedule }}</strong></p>{% endif %}
 <p class="text-muted">Текст без форматирования и активных ссылок. Предпросмотр действует 5 минут.</p>
+{% if preview.photo %}<img class="broadcast-preview-photo" alt="Изображение рассылки" src="data:image/jpeg;base64,{{ preview.photo }}">{% endif %}
 <div class="broadcast-preview">{{ preview.text }}</div>
+{% if preview.button %}<div class="text-center mt-2"><span class="btn btn-outline-primary">{{ preview.button[0] }}</span><div class="text-muted" style="overflow-wrap:anywhere">{{ preview.button[1] }}</div></div>{% endif %}
+<form method="post" action="/broadcast/test" class="mt-3">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="preview_token" value="{{ preview.token }}">
+<button type="submit" class="btn btn-outline-primary">Отправить тест администратору</button></form>
+<form method="post" action="/broadcast/draft/save" class="mt-2" onsubmit="return confirm('Сохранить или заменить черновик веб-админки?')">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="preview_token" value="{{ preview.token }}">
+<button type="submit" class="btn btn-outline-primary">Сохранить черновик</button></form>
 <form method="post" action="/broadcast/send" style="margin-top:16px" onsubmit="return confirm('Отправить сообщение выбранным получателям?')">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="preview_token" value="{{ preview.token }}">
-<button type="submit" class="btn btn-primary">Отправить {{ preview.count|ru_number }} получателям</button>
+<button type="submit" class="btn btn-primary">{{ 'Запланировать' if preview.delayed else 'Отправить' }} · {{ preview.count|ru_number }} получателей</button>
 <a class="btn btn-secondary" href="/broadcast">Отмена</a>
 </form></div></div>
 {% endif %}
 <div class="card"><div class="card-header">История · последние 50 рассылок</div>
 <div class="card-body">
-<p class="text-muted">«Доставлено» означает успешный ответ Telegram API, а не прочтение сообщения. Прерванные рассылки не повторяются автоматически.</p>
+<p class="text-muted">«Доставлено» означает успешный ответ Telegram API, а не прочтение сообщения. При сбое продолжаются только не начатые доставки; неопределённые не повторяются. Старые рассылки без журнала не запускаются заново.</p>
 {% if broadcasts %}
 <div class="table-wrapper"><table class="table mobile-records broadcast-history">
-<thead><tr><th>ID</th><th>Сообщение</th><th>Получатели</th><th>Статус</th><th>Доставлено</th><th>Не подтверждено</th><th>Дата</th></tr></thead>
+<thead><tr><th>ID</th><th>Сообщение</th><th>Получатели</th><th>Статус</th><th>Доставлено</th><th>Не подтверждено</th><th>Дата</th><th>Отправка / журнал</th></tr></thead>
 <tbody>{% for b in broadcasts %}
 <tr><td data-label="ID">#{{ b[0] }}</td>
 <td data-label="Сообщение">{{ b[1][:100] }}{% if b[1]|length>100 %}…{% endif %}</td>
 <td data-label="Получатели">{{ audiences.get(b[2],b[2]) }}{% if b[6] is not none %} · {{ b[6]|ru_number }}{% endif %}</td>
-<td data-label="Статус"><span class="badge {{ 'badge-success' if b[3]=='sent' else 'badge-warning' }}">{{ {'sent':'Отправлено','pending':'Ожидает / прервана','sending':'В процессе / прервана','partial':'Частично','failed':'Не доставлено'}.get(b[3],b[3]) }}</span></td>
+<td data-label="Статус"><span class="badge {{ 'badge-success' if b[3]=='sent' else 'badge-warning' }}">{{ {'sent':'Отправлено','pending':'Ожидает / прервана','sending':'В процессе / прервана','partial':'Частично','failed':'Не доставлено','cancelled':'Отменено'}.get(b[3],b[3]) }}</span></td>
 <td data-label="Доставлено">{{ (b[4] or 0)|ru_number }}</td>
 <td data-label="Не подтверждено">{{ b[7]|ru_number if b[7] is not none else 'Нет данных' }}</td>
-<td data-label="Дата">{{ b[5]|display_date(with_time=true) }}</td></tr>
+<td data-label="Дата">{{ b[5]|display_date(with_time=true) }}</td>
+<td data-label="Отправка / журнал">{% if b|length > 8 and b[8] is not none %}{{ b[8]|schedule_label }}<br><a href="/broadcast/{{ b[0] }}/delivery">Подробнее</a>{% else %}Нет подробного журнала{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p>Нет рассылок</p>{% endif %}
 </div></div>

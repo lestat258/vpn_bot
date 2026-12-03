@@ -166,6 +166,9 @@ dp.callback_query.outer_middleware(CurrentCallbackNavigation())
 dp.callback_query.outer_middleware(UserFormNavigation())
 dp.message.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
+from admin_broadcast_flow import BroadcastNavigation
+dp.message.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
+dp.callback_query.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
 
 # ============================================================
 # КОМАНДЫ БОТА
@@ -174,18 +177,18 @@ dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 async def set_commands():
     """Устанавливает команды для меню бота"""
     commands = [
-        BotCommand(command="start", description="🚀 Запустить бота"),
-        BotCommand(command="menu", description="📋 Показать меню"),
-        BotCommand(command="profile", description="👤 Мой профиль"),
-        BotCommand(command="buy", description="💳 Купить ключ"),
-        BotCommand(command="install", description="📥 Установить VPN"),
-        BotCommand(command="faq", description="❓ Вопросы"),
-        BotCommand(command="referral", description="🎁 Пригласить друга"),
-        BotCommand(command="help", description="🆘 Помощь"),
+        BotCommand(command="start", description="Запустить бота"),
+        BotCommand(command="menu", description="Показать меню"),
+        BotCommand(command="profile", description="Мой профиль"),
+        BotCommand(command="buy", description="Купить ключ"),
+        BotCommand(command="install", description="Установить VPN"),
+        BotCommand(command="faq", description="Вопросы"),
+        BotCommand(command="referral", description="Пригласить друга"),
+        BotCommand(command="help", description="Помощь"),
     ]
     
     if ADMIN_ID:
-        commands.append(BotCommand(command="admin", description="⚙️ Админ-панель"))
+        commands.append(BotCommand(command="admin", description="Админ-панель"))
     
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     logger.info("✅ Команды бота установлены")
@@ -277,7 +280,9 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
         try:
             # The worker is tied to this polling attempt; its queue survives restart.
             from screen_navigation import technical_notice_worker
+            from broadcast_delivery import broadcast_worker
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
+            broadcast_task=asyncio.create_task(broadcast_worker(bot))
             try:
                 await dp.start_polling(
                     bot,
@@ -288,7 +293,8 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
                 )
             finally:
                 cleanup_task.cancel()
-                await asyncio.gather(cleanup_task,return_exceptions=True)
+                broadcast_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:

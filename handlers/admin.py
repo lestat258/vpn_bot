@@ -1223,136 +1223,91 @@ async def admin_delete_key_execute(callback: types.CallbackQuery):
 @router.callback_query(F.data == "admin_servers_menu")
 async def admin_servers_menu(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+        await callback.answer("Доступ запрещён")
         return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, url, api_token, is_active, status, online_count FROM servers')
-    servers = c.fetchall()
-    conn.close()
-
+    from server_telemetry import snapshot
+    servers=await asyncio.to_thread(snapshot,DB_PATH)
+    lines=["<b>Серверы и VPN-ноды</b>"]
+    buttons=[]
+    for panel in servers:
+        lines.append(f"\n<b>{escape(panel['name'])}</b>")
+        for card in panel["cards"]:
+            name=escape(card["name"])
+            lines.append(f"{name}: {card['state']}")
+        buttons.append([types.InlineKeyboardButton(text=panel["name"][:64],callback_data=f"server_detail_{panel['id']}")])
     if not servers:
-        text = "📭 <b>Серверы не добавлены</b>"
-        kb = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")],
-            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_keys")]
-        ])
-        await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
-        await callback.answer()
-        return
-
-    text = "🖥 <b>Список серверов:</b>\n\n"
-    buttons = []
-
-    for server in servers:
-        server_id, name, url, api_token, is_active, status, online_count = server
-
-        if is_active == 0:
-            status_emoji = "⛔"
-            status_text = "❌ Отключён"
-        elif status == 'online':
-            status_emoji = "🟢"
-            status_text = f"✅ Работает ({online_count or 0} клиентов)"
-        elif status == 'timeout':
-            status_emoji = "🟡"
-            status_text = "⏱️ Не отвечает"
-        else:
-            status_emoji = "🔴"
-            status_text = "❌ Недоступен"
-
-        text += f"{status_emoji} <b>{escape(name)}</b>\n"
-        text += f"   Статус: {status_text}\n"
-        text += f"   ID: {server_id}\n\n"
-
-        buttons.append([types.InlineKeyboardButton(
-            text=f"{status_emoji} {name}",
-            callback_data=f"server_detail_{server_id}"
-        )])
-
-    buttons.append([types.InlineKeyboardButton(text="🔄 Обновить", callback_data="servers_refresh")])
-    buttons.append([types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")])
-    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_keys")])
-
-    await render_screen(callback.message,
-        text,
-        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        parse_mode="HTML"
-    )
+        lines.append("Серверы не добавлены")
+    buttons.extend([[types.InlineKeyboardButton(text="Обновить",callback_data="servers_refresh")],
+                    [types.InlineKeyboardButton(text="Добавить сервер",callback_data="admin_add_server")],
+                    [types.InlineKeyboardButton(text="Назад",callback_data="admin_section_keys")]])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
+
 
 @router.callback_query(F.data == "servers_refresh")
 async def servers_refresh(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+        await callback.answer("Доступ запрещён")
         return
+    from server_telemetry import refresh
+    await callback.answer("Обновляю данные")
+    try:
+        await refresh(DB_PATH)
+    except Exception as exc:
+        logging.warning("Telemetry refresh unavailable: %s",type(exc).__name__)
     await admin_servers_menu(callback)
+
+
+async def render_server_metrics(callback,server_id):
+    from server_telemetry import snapshot,time_label,metric_label,traffic_label
+    rows=await asyncio.to_thread(snapshot,DB_PATH,server_id)
+    if not rows:
+        await callback.answer("Сервер не найден",show_alert=True)
+        return
+    panel=rows[0]
+    lines=[f"<b>{escape(panel['name'])}</b>"]
+    for card in panel["cards"]:
+        lines.extend([f"\n<b>{escape(card['name'])}</b> · {card['role']}",card["state"],
+            f"CPU: {metric_label(card['cpu'],'%')} · RAM: {metric_label(card['memory'],'%')}",
+            f"Диск: {metric_label(card['disk'],'%')}",
+            f"Клиенты онлайн: {metric_label(card['online'])}",
+            f"Зарегистрировано: {metric_label(card['registered'])}",
+            f"Счётчики inbound ↑ {traffic_label(card['up'])} / ↓ {traffic_label(card['down'])}"])
+    if not panel["nodes_known"]:
+        lines.append("\nСписок подключённых нод не подтверждён.")
+    lines.append("\nЗамер: "+time_label(panel["checked_at"]))
+    lines.append("Трафик: накопленные счётчики inbound, не сумма за месяц. Онлайн — оценка 3X-UI.")
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="Проверить",callback_data=f"server_check_{server_id}")],
+        [types.InlineKeyboardButton(text="Удалить сервер",callback_data=f"server_delete_{server_id}")],
+        [types.InlineKeyboardButton(text="Назад к списку",callback_data="admin_servers_menu")]])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=kb,parse_mode="HTML")
+
 
 @router.callback_query(F.data.startswith("server_detail_"))
 async def server_detail(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+        await callback.answer("Доступ запрещён")
         return
-
-    server_id = int(callback.data.replace("server_detail_", ""))
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, url, api_token, is_active, status, online_count, load_cpu, load_memory, total_traffic_gb, last_check FROM servers WHERE id = ?', (server_id,))
-    server = c.fetchone()
-    conn.close()
-
-    if not server:
-        await callback.answer("❌ Сервер не найден",show_alert=True)
-        return
-
-    server_id, name, url, api_token, is_active, status, online_count, load_cpu, load_memory, total_traffic_gb, last_check = server
-
-    status_emoji = "🟢" if is_active and status == 'online' else "🔴"
-    status_text = "✅ Активен" if is_active else "⛔ Отключён"
-
-    text = f"🖥 <b>{name}</b>\n\n"
-    text += f"🆔 ID: {server_id}\n"
-    text += f"📡 URL: <code>{url}</code>\n"
-    text += f"📊 Статус: {status_emoji} {status_text}\n"
-    text += f"👥 Онлайн: {online_count or 0} клиентов\n"
-    text += f"💻 CPU: {load_cpu or 0}%\n"
-    text += f"🧠 Память: {load_memory or 0}%\n"
-    text += f"📊 Трафик: {total_traffic_gb or 0} GB\n"
-    text += f"🕐 Последняя проверка: {last_check[:16] if last_check else 'никогда'}\n"
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔄 Проверить", callback_data=f"server_check_{server_id}")],
-        [types.InlineKeyboardButton(text="🗑️ Удалить сервер", callback_data=f"server_delete_{server_id}")],
-        [types.InlineKeyboardButton(text="⬅️ Назад к списку", callback_data="admin_servers_menu")]
-    ])
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
+    server_id=int(callback.data.removeprefix("server_detail_"))
+    await render_server_metrics(callback,server_id)
     await callback.answer()
+
 
 @router.callback_query(F.data.startswith("server_check_"))
 async def server_check(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+        await callback.answer("Доступ запрещён")
         return
-
-    server_id = int(callback.data.replace("server_check_", ""))
-
+    from server_telemetry import refresh
+    server_id=int(callback.data.removeprefix("server_check_"))
     await callback.answer("Проверяю сервер")
     try:
-        result = await asyncio.to_thread(server_manager.check_server_health,server_id)
-
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute('UPDATE servers SET status = ? WHERE id = ?', (result['status'], server_id))
-        conn.commit()
-        conn.close()
-
-        text=f"✅ Сервер проверен\n\nСтатус: {result['status']}"
+        await refresh(DB_PATH,server_id)
     except Exception as exc:
-        logging.warning("Server check failed: %s",type(exc).__name__)
-        text="❌ Проверка сервера не выполнена."
-    await render_screen(callback.message,text,reply_markup=back_keyboard("admin_servers_menu"))
+        logging.warning("Server check unavailable: %s",type(exc).__name__)
+    await render_server_metrics(callback,server_id)
+
 
 @router.callback_query(F.data.startswith("server_delete_"))
 async def server_delete_handler(callback: types.CallbackQuery):
@@ -2019,10 +1974,13 @@ def release_buttons(status):
 
 def release_status_text(discovery, status):
     import release_control_client as control
-    channel = discovery["channel"] if discovery else "test"
+    channel = discovery["channel"] if discovery else "stable"
     lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
     if status.get("state") == "ready":
-        lines.append(control.describe(status).removeprefix("📦 Обновления VPN4US\n\n"))
+        description=control.describe(status).removeprefix("📦 Обновления VPN4US\n\n")
+        if discovery and discovery["candidate"] and discovery["candidate"]!=status["installed"]:
+            description=description.replace("✅ Установлена актуальная одобренная версия.","Установлена последняя одобренная версия; новая версия в GitHub ещё не допущена.")
+        lines.append(description)
     else:
         if discovery:
             lines.append("Установленная версия: " + discovery["installed"][:12])
@@ -2054,7 +2012,22 @@ async def admin_check_updates(callback: types.CallbackQuery):
         status = await control.query()
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         status = {}
-    text = release_status_text(discovery, status)
+    refresh_notice=""
+    if status.get("state")=="ready" and not status["recovery_required"]:
+        if not status["installable"] or (discovery and discovery["candidate"] not in (None,status["installed"],status["candidate"])):
+            try:
+                outcome=await control.query("refresh")
+            except (OSError,ValueError,TimeoutError,RuntimeError,TypeError):
+                refresh_notice="\n\nЗапрос загрузки не подтверждён. Повторите проверку позже."
+            else:
+                state=outcome["state"]
+                if state=="refresh_requested":
+                    refresh_notice="\n\nЗагрузка подписанного пакета запрошена. Проверьте обновления после её завершения."
+                elif state=="busy":
+                    refresh_notice="\n\nЗагрузчик занят или действует интервал между проверками."
+                else:
+                    refresh_notice="\n\nРучной запрос загрузки не принят установщиком. Действует штатная проверка по расписанию."
+    text = release_status_text(discovery, status)+refresh_notice
     if status.get("state")=="ready" and status["installable"] and not status["recovery_required"]:
         from release_notes import describe
         text += "\n\n" + await describe(status["installed"],status["candidate"])
@@ -2349,6 +2322,13 @@ async def admin_sync_batch_recover(callback:types.CallbackQuery):
 
 
 async def _sync_confirm_screen(callback,plan,summary):
+    if plan["action"]=="orphan":
+        from orphan_key_removal import activated
+        if not activated():
+            await render_screen(callback.message,
+                summary+"\n\nРучное удаление не разрешено на сервере. Ключ не удалён.",
+                reply_markup=get_back_keyboard("admin_sync_orphans_0"))
+            return
     token=_sync_previews.create(str(ADMIN_ID),plan,None,None,None)
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="Удалить ключ" if plan["action"]=="orphan" else "Подтвердить",callback_data=f"admin_sync_apply_{token}")],
@@ -2442,6 +2422,9 @@ async def admin_sync_journal(callback:types.CallbackQuery):
     await render_screen(callback.message,"\n".join(lines),reply_markup=get_back_keyboard("admin_sync_menu"))
     await callback.answer()
 
+
+from admin_broadcast_flow import register as register_broadcast_flow
+register_broadcast_flow(router, ADMIN_ID)
 
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
 @router.callback_query()

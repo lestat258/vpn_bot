@@ -5,6 +5,13 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
+import asyncio
+from contextlib import closing
+from fastapi.responses import JSONResponse, PlainTextResponse
+from urllib.parse import urlencode
+from admin_broadcast import Previews
+import tariff_schedule as prices
+price_csrf=Previews()
 
 from .auth import check_auth, log_admin_action
 
@@ -23,9 +30,13 @@ async def tariffs_page(request: Request):
     c = conn.cursor()
     c.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs')
     tariffs = c.fetchall()
+    monthly,selected,scheduled=prices.overview(conn)
     conn.close()
 
-    return templates.TemplateResponse("tariffs.html", {"request": request, "tariffs": tariffs})
+    return templates.TemplateResponse("tariffs.html", {"request": request, "tariffs": tariffs,
+        "monthly":monthly,"website_tariff":selected,"price_jobs":scheduled,
+        "price_csrf":price_csrf.csrf(request.cookies["session_id"]),"error":request.query_params.get("error")},
+        headers={"Cache-Control":"no-store"})
 
 @tariffs_router.get("/tariffs/add", response_class=HTMLResponse)
 async def add_tariff_page(request: Request):
@@ -114,3 +125,73 @@ async def delete_tariff(request: Request, tariff_id: int):
 
     log_admin_action(None, 'delete_tariff', f'Удалён тариф ID: {tariff_id}')
     return RedirectResponse("/tariffs?deleted=1", status_code=302)
+
+
+@tariffs_router.post("/tariffs/price-schedule")
+async def schedule_price(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from .broadcast import bounded_form_request
+    bounded=await bounded_form_request(request,limit=8192)
+    async with bounded.form(max_files=0,max_fields=4) as form:
+        if not price_csrf.check(request.cookies["session_id"],form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+        try:
+            tid,old=str(form.get("tariff","")).split(":",1)
+            jid=await asyncio.to_thread(prices.schedule,DB_PATH,int(tid),old,
+                str(form.get("price","")),str(form.get("due","")))
+        except (ValueError,TypeError) as exc:
+            return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"schedule_price",f"Изменение цены #{jid}")
+    return RedirectResponse("/tariffs",status_code=303)
+
+
+@tariffs_router.post("/tariffs/price-schedule/{jid}/cancel")
+async def cancel_price(request:Request,jid:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from .broadcast import bounded_form_request
+    bounded=await bounded_form_request(request,limit=8192)
+    async with bounded.form(max_files=0,max_fields=1) as form:
+        if not price_csrf.check(request.cookies["session_id"],form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+    try:
+        await asyncio.to_thread(prices.cancel,DB_PATH,jid)
+    except ValueError as exc:
+        return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"cancel_price",f"Отмена изменения цены #{jid}")
+    return RedirectResponse("/tariffs",status_code=303)
+
+
+@tariffs_router.post("/tariffs/website-price")
+async def choose_website_price(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from .broadcast import bounded_form_request
+    bounded=await bounded_form_request(request,limit=8192)
+    async with bounded.form(max_files=0,max_fields=2) as form:
+        if not price_csrf.check(request.cookies["session_id"],form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+        try:
+            await asyncio.to_thread(prices.select_public,DB_PATH,int(str(form.get("tariff_id","0"))))
+        except (ValueError,TypeError) as exc:
+            return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"website_price","Выбран публичный месячный тариф")
+    return RedirectResponse("/tariffs",status_code=303)
+
+
+@tariffs_router.get("/public/price")
+async def public_monthly_price(request:Request):
+    # Publish only this exact read-only route via a separately configured
+    # reverse proxy. Never expose the admin service as a whole.
+    try:
+        payload=await asyncio.to_thread(prices.public_price,DB_PATH)
+    except (sqlite3.Error,ValueError,OSError):
+        payload=None
+    headers={"Cache-Control":"no-store" if payload is None else "public, max-age=30","Vary":"Origin"}
+    origin=request.headers.get("origin")
+    if origin in ("https://vpn4us.ru","https://www.vpn4us.ru"):
+        headers["Access-Control-Allow-Origin"]=origin
+    if payload is None:
+        return JSONResponse({"status":"unavailable"},status_code=503,headers=headers)
+    return JSONResponse(payload,headers=headers)

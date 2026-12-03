@@ -182,6 +182,8 @@ def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, ur
     with transaction(path) as db:
         ensure_schema(db)
         ensure_review_schema(db)
+        from tariff_schedule import check_checkout
+        check_checkout(db,c.tariff_id,c.price)
         if (not enabled(db) or not due(c.end_date,now) or pending(db,c.subscription_id)
                 or attempted_cycle(db,c.subscription_id,c.end_date)
                 or open_payment(db,c.owner) or type(c.days) is not int or not 0<c.days<=3660):

@@ -101,6 +101,8 @@ class PaymentLedger:
                 "UPDATE payments SET status='paid' WHERE payment_id=?",
                 (payment_id,)
             )
+            from purchase_admin_notifications import enqueue
+            enqueue(db,payment_id,subscription_id,action,duration_days)
             if refundable_purchase:
                 from refund_access import remember_purchase
                 remember_purchase(db, payment_id, subscription_id)

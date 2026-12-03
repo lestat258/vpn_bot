@@ -357,6 +357,8 @@ def init_db():
             ensure_missing_restore(conn)
             from historical_key_attestation import ensure_schema as ensure_historical_attestation
             ensure_historical_attestation(conn)
+            from v23_defaults import apply as apply_v23_defaults
+            apply_v23_defaults(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

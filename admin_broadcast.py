@@ -13,6 +13,7 @@ AUDIENCES = {
     "expired": "Истёкшая подписка, нет действующей",
     "lost": "Ранее платили, сейчас без подписки",
     "never": "Нет оплаченных заказов",
+    "inactive": "Без действующей подписки",
     "ending": "Ключ истекает в ближайшие 3 дня",
     "referral": "Приглашённые пользователи",
     "individual": "По Telegram ID",
@@ -28,6 +29,7 @@ def select_audience(db, kind, ids=""):
         "expired": "NOT active AND expired",
         "lost": "NOT active AND paid",
         "never": "NOT paid",
+        "inactive": "NOT active",
         "ending": "ending",
         "referral": "referrer_id>0 AND referrer_id<>telegram_id",
         "individual": "1",
@@ -69,11 +71,14 @@ class PlainText(HTMLParser):
     def handle_data(self,value):
         self.parts.append(value)
 
-def validate_message(message):
+def validate_message(message, *, photo=False):
+    if photo and isinstance(message,str) and not message.strip():
+        return ""
     if not isinstance(message,str) or not message.strip() or len(message)>12000:
         raise ValueError("Введите текст сообщения")
-    if not 1<=html_length(message)<=4096:
-        raise ValueError("Сообщение должно содержать от 1 до 4096 символов")
+    limit=1024 if photo else 4096
+    if not 1<=html_length(message)<=limit:
+        raise ValueError(f"Сообщение должно содержать от 1 до {limit} символов")
     p=PlainText()
     p.feed(message)
     p.close()
@@ -81,8 +86,9 @@ def validate_message(message):
 
 class Previews:
     """One outstanding preview per session; not reusable after confirmation."""
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, max_entries=100):
         self.clock=clock
+        self.max_entries=max_entries
         self.entries={}
         self.secret=secrets.token_bytes(32)
     def csrf(self,session):
@@ -92,14 +98,17 @@ class Previews:
     def create(self,session,message,kind,ids,recipients):
         now=self.clock()
         self.entries={s:v for s,v in self.entries.items() if v[0]>now}
-        if len(self.entries)>=100 and session not in self.entries:
+        if len(self.entries)>=self.max_entries and session not in self.entries:
             raise ValueError("Слишком много предпросмотров")
         token=secrets.token_urlsafe(32)
         self.entries[session]=(now+300,token,message,kind,ids,recipients)
         return token
-    def take(self,session,token):
+    def peek(self,session,token):
         v=self.entries.get(session)
         if not v or v[0]<=self.clock() or not hmac.compare_digest(v[1],str(token)):
             raise ValueError("Предпросмотр устарел. Создайте новый.")
-        del self.entries[session]
         return v[2:]
+    def take(self,session,token):
+        value=self.peek(session,token)
+        del self.entries[session]
+        return value

@@ -365,6 +365,9 @@ async def tax_worker_context(app):
     from refund_fulfillment import drain_refunds
     from refund_access import drain as drain_access_refunds
     from payment_admin_alerts import alert_worker
+    from purchase_admin_notifications import worker as purchase_notice_worker
+    from tariff_schedule import worker as tariff_price_worker
+    from server_telemetry import worker as telemetry_worker
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
     from lifecycle_sync import worker as lifecycle_worker
@@ -395,6 +398,9 @@ async def tax_worker_context(app):
     task = asyncio.create_task(worker())
     access = asyncio.create_task(access_worker())
     alerts = asyncio.create_task(alert_worker(DB_PATH))
+    purchase_notices = asyncio.create_task(purchase_notice_worker(DB_PATH))
+    tariff_prices = asyncio.create_task(tariff_price_worker(DB_PATH))
+    telemetry = asyncio.create_task(telemetry_worker(DB_PATH))
     monitoring = asyncio.create_task(monitor_worker(DB_PATH))
     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
@@ -408,6 +414,9 @@ async def tax_worker_context(app):
         task.cancel()
         access.cancel()
         alerts.cancel()
+        purchase_notices.cancel()
+        tariff_prices.cancel()
+        telemetry.cancel()
         monitoring.cancel()
         monitor_delivery.cancel()
         renewal.cancel()
@@ -415,7 +424,7 @@ async def tax_worker_context(app):
         expiry_archive.cancel()
         referral_delivery.cancel()
         referral_application.cancel()
-        for pending in (task, access, alerts, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
+        for pending in (task, access, alerts, purchase_notices, tariff_prices, telemetry, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
             with suppress(asyncio.CancelledError):
                 await pending
 

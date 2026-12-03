@@ -227,6 +227,7 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         return False
 
     # Notification is a separate, best-effort effect (never repeat VPN).
+    card_confirmed=False
     try:
         if not link:
             link = await vpn_api.get_subscription_link(sub_id)
@@ -259,6 +260,13 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
             await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
         else:
             await notifier(telegram_id, text)
+        card_confirmed=True
     except Exception:
         LOG.warning('VPN delivered but user notification failed; requires follow-up')
+    finally:
+        try:
+            from purchase_admin_notifications import customer_result
+            await asyncio.to_thread(customer_result,db_path,payment_id,card_confirmed)
+        except Exception as exc:
+            LOG.warning("Purchase notice card status not recorded: %s",type(exc).__name__)
     return True

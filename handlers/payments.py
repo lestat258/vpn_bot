@@ -108,7 +108,7 @@ async def process_tariff(callback: types.CallbackQuery):
         if has_used_trial(callback.from_user.id):
             await render_screen(callback.message, 
                 render(DB_PATH,"text_trial_unavailable"),
-                reply_markup=get_tariffs_keyboard(),
+                reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
                 parse_mode="HTML"
             )
             await callback.answer()
@@ -171,7 +171,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
     if not active_subs:
         await render_screen(callback.message, 
             render(DB_PATH,"text_renew_none"),
-            reply_markup=get_tariffs_keyboard(),
+            reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
             parse_mode="HTML"
         )
         await callback.answer()
@@ -340,6 +340,7 @@ async def send_trial_card(message,result):
 
 async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
     """Обрабатывает создание платежа"""
+    from tariff_schedule import PriceChanged
     target_text = ""
     if action == "renew":
         rows = renewable_subscriptions(DB_PATH, callback.from_user.id, subscription_id) if subscription_id is not None else []
@@ -395,6 +396,9 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         buttons.append([types.InlineKeyboardButton(text="🔄 Проверить ожидающий счёт",callback_data="promo_pending")])
         buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)])
         await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+    except PriceChanged:
+        await callback.answer("Цена тарифа изменилась. Откройте список тарифов заново.",show_alert=True)
+        return
     except ZeroPayable:
         await callback.answer("Нулевая сумма не поддерживается. Обратитесь в поддержку.",show_alert=True)
         return
@@ -516,7 +520,7 @@ async def back_to_tariffs(callback: types.CallbackQuery):
     from customer_texts import render
     await render_screen(callback.message,
         render(DB_PATH,"text_choose_tariff"),
-        reply_markup=get_tariffs_keyboard(),
+        reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -536,7 +540,7 @@ async def back_to_renew_select(callback: types.CallbackQuery):
     """Возврат к выбору ключа для продления"""
     await render_screen(callback.message, 
         "Выберите тариф, затем подписку для продления:",
-        reply_markup=get_tariffs_keyboard(),
+        reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()

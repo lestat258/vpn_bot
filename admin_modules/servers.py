@@ -11,11 +11,16 @@ from datetime import datetime
 from .auth import check_auth, log_admin_action
 from encryption import encrypt
 from server_manager import server_manager
+import asyncio
+from server_telemetry import snapshot,refresh,time_label,metric_label,traffic_label
 
 servers_router = APIRouter(tags=["servers"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 from admin_number_format import register_number_filters
 register_number_filters(templates.env)
+templates.env.filters["telemetry_time"]=time_label
+templates.env.filters["telemetry_metric"]=metric_label
+templates.env.filters["telemetry_traffic"]=traffic_label
 
 def generate_short_email(telegram_id, username=None):
     """Генерация email для клиента"""
@@ -42,7 +47,8 @@ async def servers_page(request: Request):
     servers = c.fetchall()
     conn.close()
 
-    return templates.TemplateResponse("servers.html", {"request": request, "servers": servers})
+    telemetry=await asyncio.to_thread(snapshot,DB_PATH)
+    return templates.TemplateResponse("servers.html", {"request": request, "servers": servers,"telemetry":telemetry},headers={"Cache-Control":"no-store"})
 
 @servers_router.get("/servers/add", response_class=HTMLResponse)
 async def add_server_page(request: Request):
@@ -77,9 +83,13 @@ async def check_server(request: Request, server_id: int):
     """Проверка сервера"""
     if not check_auth(request):
         return RedirectResponse("/")
-    result = server_manager.check_server_health(server_id)
-    log_admin_action(None, 'check_server', f'Проверка сервера ID: {server_id}, статус: {result["status"]}')
-    return RedirectResponse(f"/servers?checked={server_id}&status={result['status']}", status_code=302)
+    try:
+        await refresh(DB_PATH,server_id)
+        status="completed"
+    except Exception:
+        status="unavailable"
+    log_admin_action(None,'check_server',f'Проверка телеметрии #{server_id}: {status}')
+    return RedirectResponse(f"/servers?checked={server_id}&status={status}",status_code=303)
 
 @servers_router.post("/servers/delete/{server_id}")
 async def delete_server(request: Request, server_id: int):

@@ -39,6 +39,13 @@ def payment_link(payment):
 
 
 def create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,*,action="new_key",subscription_id=None,full_price_token=None):
+    from promo_first_purchase import owner_checkout_lock
+    with owner_checkout_lock(path,owner):
+        return _locked_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,
+            action=action,subscription_id=subscription_id,full_price_token=full_price_token)
+
+
+def _locked_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,*,action,subscription_id,full_price_token):
     if action == "renew":
         from subscription_renewal import renewal_lock
         from auto_renewal import pending, manual_attempt_pending
@@ -56,6 +63,8 @@ def create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,usernam
 
 
 def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,*,action,subscription_id,full_price_token):
+    from tariff_schedule import apply_due
+    apply_due(path)
     row,fresh=reserve(path,checkout_id,owner,tariff_id,price,action=action,subscription_id=subscription_id,full_price_token=full_price_token)
     if row and not fresh:
         raise ReservationBusy("Already attempted")
@@ -77,6 +86,9 @@ def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
     if action == "renew":
         from auto_renewal import begin_manual_attempt, finish_manual_attempt
         begin_manual_attempt(path,checkout_id,owner,subscription_id)
+    if not row:
+        from promo_first_purchase import begin_ordinary
+        begin_ordinary(path,checkout_id,owner,tariff_id)
     payment=provider.create(payload,checkout_id)
     pid=provider_fields(payment,metadata,amount)
     if row:
@@ -90,6 +102,8 @@ def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
                     (pid,owner,tariff_id,str(rubles(amount))))
             elif existing[:2]!=(owner,tariff_id) or kopecks(existing[2])!=amount or existing[3]!="pending":
                 raise ReservationConflict("Existing payment differs")
+            from promo_first_purchase import finish_ordinary
+            finish_ordinary(db,checkout_id,pid)
     if action == "renew":
         finish_manual_attempt(path,checkout_id)
     return amount,discount,payment_link(payment)
