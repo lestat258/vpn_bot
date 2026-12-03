@@ -9,6 +9,7 @@ from contextlib import closing
 from runtime_config import DB_PATH
 from broadcast_content import deliver_content
 import broadcast_queue as queue
+import broadcast_guard as guard
 
 LOG=logging.getLogger(__name__)
 
@@ -48,11 +49,19 @@ async def db_call(fn,*args):
 
 async def deliver_job(bot,job,path):
     from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest, TelegramForbiddenError
-    bid,message,photo,button=job
+    bid,message,photo,button,generation,job_key=job
     while True:
         uid=await db_call(queue.claim_recipient,path,bid,int(time.time()))
         if uid is None:
             break
+        try:
+            permitted=await db_call(guard.claim,path,generation,job_key,uid)
+        except Exception as exc:
+            LOG.warning("Broadcast attempt journal unavailable: %s",type(exc).__name__)
+            permitted=False
+        if not permitted:
+            await db_call(queue.record,path,bid,uid,"unknown","attempt_guard",int(time.time()))
+            continue
         state,reason="unknown","unconfirmed"
         try:
             try:

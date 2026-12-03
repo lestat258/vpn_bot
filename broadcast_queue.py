@@ -5,6 +5,7 @@ is UNKNOWN, never automatically retried; untouched recipients can continue.
 Legacy broadcast rows without a queue record are deliberately ignored.
 """
 import json
+import secrets
 import sqlite3
 import time
 from contextlib import contextmanager, closing
@@ -12,6 +13,7 @@ from admin_broadcast import select_audience, validate_message
 from broadcast_content import validate_button
 from broadcast_media import MAX_PHOTO_BYTES
 from broadcast_schedule import MAX_DELAY
+import broadcast_guard as guard
 
 MAX_PENDING_JOBS = 20
 MAX_LATENESS = 86400
@@ -33,7 +35,11 @@ def ensure_schema(db):
         broadcast_id INTEGER PRIMARY KEY,due_at INTEGER NOT NULL,
         audience_ids TEXT NOT NULL,photo BLOB,button_json TEXT,
         message TEXT NOT NULL,kind TEXT NOT NULL,created_at INTEGER NOT NULL,
-        completed_at INTEGER)""")
+        completed_at INTEGER,guard_generation TEXT,job_key TEXT)""")
+    columns={r[1] for r in db.execute("PRAGMA table_info(broadcast_queue_v23)")}
+    for name in ("guard_generation","job_key"):
+        if name not in columns:
+            db.execute("ALTER TABLE broadcast_queue_v23 ADD COLUMN "+name+" TEXT")
     db.execute("""CREATE TABLE IF NOT EXISTS broadcast_recipients_v23(
         broadcast_id INTEGER NOT NULL,telegram_id INTEGER NOT NULL,
         state TEXT NOT NULL CHECK(state IN ('pending','sending','sent','failed','unknown','skipped')),
@@ -58,6 +64,10 @@ def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,n
     targets=tuple(targets)
     if not targets or len(set(targets))!=len(targets) or any(type(u) is not int or u<=0 for u in targets):
         raise ValueError("Некорректная аудитория")
+    generation=guard.generation(path,create=True)
+    if not generation:
+        raise ValueError("Журнал доставки недоступен")
+    job_key=secrets.token_hex(32)
     with tx(path) as db:
         ensure_schema(db)
         if targets!=select_audience(db,kind,ids):
@@ -69,9 +79,9 @@ def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,n
                        (history,kind)).lastrowid
         db.execute("INSERT INTO broadcast_delivery_stats(broadcast_id,total) VALUES(?,?)",(bid,len(targets)))
         db.execute("""INSERT INTO broadcast_queue_v23
-            (broadcast_id,due_at,audience_ids,photo,button_json,message,kind,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",
-            (bid,due,ids,photo,json.dumps(button,ensure_ascii=False) if button else None,message,kind,now))
+            (broadcast_id,due_at,audience_ids,photo,button_json,message,kind,created_at,guard_generation,job_key)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (bid,due,ids,photo,json.dumps(button,ensure_ascii=False) if button else None,message,kind,now,generation,job_key))
         db.executemany("""INSERT INTO broadcast_recipients_v23
             (broadcast_id,telegram_id,state,updated_at) VALUES(?,?,'pending',?)""",
             ((bid,u,now) for u in targets))
@@ -87,17 +97,21 @@ def recover_interrupted(path,now):
 
 
 def next_job(path,now):
+    current_generation=guard.generation(path)
     with tx(path) as db:
         ensure_schema(db)
-        row=db.execute("""SELECT broadcast_id,due_at,audience_ids,photo,button_json,message,kind
+        row=db.execute("""SELECT broadcast_id,due_at,audience_ids,photo,button_json,message,kind,guard_generation,job_key
             FROM broadcast_queue_v23 WHERE completed_at IS NULL AND due_at<=?
             ORDER BY due_at,broadcast_id LIMIT 1""",(now,)).fetchone()
         if row is None:
             return None
-        bid,due,ids,photo,button,message,kind=row
+        bid,due,ids,photo,button,message,kind,generation,job_key=row
         db.execute("UPDATE broadcasts SET status='sending' WHERE id=?",(bid,))
         update_counts(db,bid)
-        if now-due>MAX_LATENESS:
+        if not current_generation or current_generation!=generation or not job_key:
+            db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='restore_guard_mismatch',
+                updated_at=? WHERE broadcast_id=? AND state='pending'""",(now,bid))
+        elif now-due>MAX_LATENESS:
             db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='expired_schedule',
                 updated_at=? WHERE broadcast_id=? AND state='pending'""",(now,bid))
         else:
@@ -107,7 +121,7 @@ def next_job(path,now):
             db.executemany("""UPDATE broadcast_recipients_v23 SET state='skipped',
                 reason='audience_changed',updated_at=? WHERE broadcast_id=? AND telegram_id=? AND state='pending'""",
                 ((now,bid,u) for (u,) in pending if u not in current))
-        return bid,message,photo,json.loads(button) if button else None
+        return bid,message,photo,json.loads(button) if button else None,generation,job_key
 
 
 def claim_recipient(path,bid,now):

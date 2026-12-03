@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import broadcast_queue as q
+import broadcast_guard as guard
 
 
 class BroadcastQueueTests(unittest.TestCase):
@@ -85,6 +86,33 @@ class BroadcastQueueTests(unittest.TestCase):
             db.execute("INSERT INTO users VALUES(4,0,0)")
         q.next_job(self.path,100)
         self.assertEqual(self.states(bid),{1:"pending",2:"pending"})
+
+    def test_database_restore_cannot_repeat_an_attempt(self):
+        bid=self.enqueue()
+        snapshot=self.path.with_name("snapshot.db")
+        with sqlite3.connect(self.path) as source, sqlite3.connect(snapshot) as destination:
+            source.backup(destination)
+        job=q.next_job(self.path,100)
+        uid=q.claim_recipient(self.path,bid,101)
+        self.assertTrue(guard.claim(self.path,job[4],job[5],uid))
+        q.record(self.path,bid,uid,"sent",None,102)
+        with sqlite3.connect(snapshot) as source, sqlite3.connect(self.path) as destination:
+            source.backup(destination)
+        restored=q.next_job(self.path,103)
+        uid=q.claim_recipient(self.path,bid,104)
+        self.assertEqual(uid,1)
+        self.assertFalse(guard.claim(self.path,restored[4],restored[5],uid))
+        q.record(self.path,bid,uid,"unknown","attempt_guard",105)
+        uid=q.claim_recipient(self.path,bid,106)
+        self.assertEqual(uid,2)
+        self.assertTrue(guard.claim(self.path,restored[4],restored[5],uid))
+
+    def test_guard_lost_after_migration_invalidates_old_queue(self):
+        bid=self.enqueue()
+        guard.guard_path(self.path).unlink()
+        q.next_job(self.path,100)
+        self.assertIsNone(q.claim_recipient(self.path,bid,101))
+        self.assertEqual(self.states(bid),{1:"skipped",2:"skipped"})
 
     def test_journal_pages_and_counts(self):
         bid=self.enqueue()
