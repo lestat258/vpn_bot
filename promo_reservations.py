@@ -119,7 +119,7 @@ def expire_manual_grant(db,owner):
     return True
 
 
-def _select(db,owner,price):
+def _select(db,owner,price,tariff_id=None):
     """Retain prior policy: first valid reward versus manual, larger wins.
     Equal discounts prefer the reward. Never combine discounts."""
     manual=db.execute("SELECT value FROM settings WHERE key=?",
@@ -134,6 +134,10 @@ def _select(db,owner,price):
             candidate=(discount,"reward",None,row["id"],row["promocode_id"])
             break
     if manual and manual[0]:
+        from promo_first_purchase import restricted_grant, first_paid_eligible
+        restricted=restricted_grant(db,owner,manual[0])
+        if restricted is not None and (restricted[1]!=tariff_id or not first_paid_eligible(db,owner)):
+            return candidate
         parts=manual[0].split("|")
         if len(parts)!=2:
             raise ValueError("Invalid manual discount")
@@ -164,12 +168,15 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
                 raise ReservationConflict("Checkout identity mismatch")
             return dict(existing),False
         if full_price_token is not None:
+            from promo_first_purchase import open_restricted
+            if open_restricted(db,owner):
+                raise ReservationBusy("First-purchase checkout must be reconciled before another payment")
             claim_full_price(db,full_price_token,owner,tariff_id,original,action,subscription_id)
             return None,False
         if has_open(db,owner):
             raise ReservationBusy("Previous discounted checkout is unresolved")
         expire_manual_grant(db,owner)
-        candidate=_select(db,owner,original)
+        candidate=_select(db,owner,original,tariff_id)
         if candidate is None:
             return None,False
         discount,kind,manual,reward,promo=candidate
@@ -180,6 +187,11 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
              discount_kopecks,kind,manual_value,reward_id,promocode_id,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')""",
             (checkout_id,owner,tariff_id,action,subscription_id,original,discount,kind,manual,reward,promo))
+        if kind=="manual":
+            from promo_first_purchase import restricted_grant,bind_restricted
+            restricted=restricted_grant(db,owner,manual)
+            if restricted is not None:
+                bind_restricted(db,checkout_id,owner,restricted[0])
         return dict(db.execute("SELECT * FROM promo_reservations WHERE checkout_id=?",(checkout_id,)).fetchone()),True
 
 

@@ -542,6 +542,7 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
     with closing(sqlite3.connect(DB_PATH)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         from promo_reservations import has_open, expire_manual_grant, save_manual_grant, _unexpired
+        from promo_first_purchase import policy_for, first_paid_eligible
         expire_manual_grant(conn,owner)
         c = conn.cursor()
         if has_open(conn,owner):
@@ -561,6 +562,8 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
             pid, percent, amount, valid_until, max_uses, used_count = promo
             if valid_until and not _unexpired(valid_until):
                 error = "❌ Срок действия промокода истёк"
+            elif policy_for(conn,pid) is not None and not first_paid_eligible(conn,owner):
+                error = "Промокод только для первой платной покупки. Завершите или проверьте прежние счета."
             elif used_count >= max_uses:
                 error = "❌ Промокод уже использован максимальное количество раз"
             elif c.execute("SELECT id FROM promocode_uses WHERE promocode_id=? AND user_id=?", (pid, owner)).fetchone():
