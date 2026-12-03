@@ -167,6 +167,8 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
             if tuple(existing[k] for k in ("telegram_id","tariff_id","original_kopecks","action","subscription_id"))!=(owner,tariff_id,original,action,subscription_id):
                 raise ReservationConflict("Checkout identity mismatch")
             return dict(existing),False
+        from tariff_schedule import check_checkout
+        check_checkout(db,tariff_id,original)
         if full_price_token is not None:
             from promo_first_purchase import open_restricted
             if open_restricted(db,owner):

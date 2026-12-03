@@ -63,6 +63,8 @@ def _locked_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
 
 
 def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,*,action,subscription_id,full_price_token):
+    from tariff_schedule import apply_due
+    apply_due(path)
     row,fresh=reserve(path,checkout_id,owner,tariff_id,price,action=action,subscription_id=subscription_id,full_price_token=full_price_token)
     if row and not fresh:
         raise ReservationBusy("Already attempted")

@@ -340,6 +340,7 @@ async def send_trial_card(message,result):
 
 async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
     """Обрабатывает создание платежа"""
+    from tariff_schedule import PriceChanged
     target_text = ""
     if action == "renew":
         rows = renewable_subscriptions(DB_PATH, callback.from_user.id, subscription_id) if subscription_id is not None else []
@@ -395,6 +396,9 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         buttons.append([types.InlineKeyboardButton(text="🔄 Проверить ожидающий счёт",callback_data="promo_pending")])
         buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)])
         await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+    except PriceChanged:
+        await callback.answer("Цена тарифа изменилась. Откройте список тарифов заново.",show_alert=True)
+        return
     except ZeroPayable:
         await callback.answer("Нулевая сумма не поддерживается. Обратитесь в поддержку.",show_alert=True)
         return
