@@ -100,9 +100,9 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.cb.answer.assert_awaited_once()
 
     def test_buttons_hidden_during_recovery(self):
-        buttons=self.env["release_buttons"](ready(installable=False,recovery_required=True))
+        buttons=self.env["release_buttons"](ready(installable=False,rollbackable=True,recovery_required=True))
         self.assertEqual([r[0].callback_data for r in buttons.inline_keyboard],
-                         ["upd_history_0","admin_check_updates","admin_back_to_menu"])
+                         ["upd_history_0","admin_check_updates","admin_section_service"])
 
     def test_one_installed_revision_and_no_false_candidate_claim(self):
         discovery={"channel":"test","installed":BASE,"candidate":"c"*40}
