@@ -2349,6 +2349,13 @@ async def admin_sync_batch_recover(callback:types.CallbackQuery):
 
 
 async def _sync_confirm_screen(callback,plan,summary):
+    if plan["action"]=="orphan":
+        from orphan_key_removal import activated
+        if not activated():
+            await render_screen(callback.message,
+                summary+"\n\nРучное удаление не разрешено на сервере. Ключ не удалён.",
+                reply_markup=get_back_keyboard("admin_sync_orphans_0"))
+            return
     token=_sync_previews.create(str(ADMIN_ID),plan,None,None,None)
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="Удалить ключ" if plan["action"]=="orphan" else "Подтвердить",callback_data=f"admin_sync_apply_{token}")],
