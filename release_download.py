@@ -5,6 +5,7 @@ target must match the source release branch. A separate local public key
 pins the signer. No shell, checkout, service restart or database writes.
 """
 import os
+import logging
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 from release_bundle import MAX_BUNDLE, unpack
 from release_control import Controller, trusted_file
 from release_engine import locked
-from release_manifest import SHA40, require, verify
+from release_manifest import SHA40, require, verify, verify_signature
 import release_transaction as tx
 
 ORIGIN="https://github.com/lestat258/vpn_bot"
@@ -59,14 +60,21 @@ def fetch_bundle(repo,channel):
 def verify_staged(controller,package,target,installed):
     engine=controller.engine
     trusted_file(engine.public_key)
-    manifest, changes=verify(package,engine.public_key,engine.app,
-                            channel=engine.channel,installed=installed,candidate=target)
+    manifest=verify_signature(package,engine.public_key)
+    require(manifest["channel"]==engine.channel and manifest["base"]==installed
+            and manifest["target"]==target,"Release identity differs")
+    plan={}
     for entry in manifest["files"]:
-        require(tx.current(engine.app,entry["path"])[0]==entry["before"],"Source drift")
+        legacy=tx.inspect_legacy_source(engine.app,entry)
+        if legacy is not None:
+            plan[entry["path"]]=legacy
+    checked,changes=verify(package,engine.public_key,engine.app,
+                           channel=engine.channel,installed=installed,candidate=target)
+    require(checked==manifest,"Manifest changed")
     for path,_,new in changes:
         if path.endswith(".py"):
             compile(new,path,"exec")
-    return manifest
+    return manifest,changes,plan
 
 
 def sync_tree(directory):
@@ -94,13 +102,16 @@ def stage(controller,target,bundle):
         with tempfile.TemporaryDirectory(prefix=".download-",dir=packages) as tmp:
             package=Path(tmp)/"bundle"
             unpack(bundle,package)
-            manifest=verify_staged(controller,package,target,installed)
+            manifest,changes,plan=verify_staged(controller,package,target,installed)
             destination=packages/target
             if destination.exists() or destination.is_symlink():
                 existing=controller.package(target)
-                existing_manifest=verify_staged(controller,existing,target,installed)
+                existing_manifest,_,_=verify_staged(controller,existing,target,installed)
                 require(existing_manifest==manifest,"Conflicting package for revision")
-            else:
+            repaired=tx.normalize_verified_sources(engine.app,manifest,changes,plan)
+            if repaired:
+                logging.info("Normalized %d verified legacy source files",repaired)
+            if not destination.exists():
                 sync_tree(package)
                 os.rename(package,destination)
                 tx.sync_directory(packages)

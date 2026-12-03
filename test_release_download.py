@@ -31,16 +31,76 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(stage(c,TARGET,raw),"staged")
         self.assertEqual(len(list((self.state/"packages").iterdir())),1)
 
+    def test_verified_legacy_mode_repaired_without_install(self):
+        import os
+        import stat
+        c=self.controller()
+        raw=pack(self.package)
+        for old,new in ((0o664,0o644),(0o775,0o755)):
+            self.source.chmod(old)
+            fd=os.open(self.source,os.O_WRONLY)
+            try:
+                self.assertEqual(stage(c,TARGET,raw),"staged")
+                self.assertEqual(stat.S_IMODE(self.source.stat().st_mode),new)
+                # A previously opened writable handle no longer points at
+                # the active application source.
+                os.write(fd,b"untrusted")
+                self.assertEqual(self.source.read_bytes(),b"VERSION = 1\n")
+            finally:
+                os.close(fd)
+        self.assertEqual(self.engine.revision(),BASE)
+        self.assertEqual(self.services.events,[])
+        self.assertTrue(c.status()["installable"])
+
+    def test_drift_or_unsafe_metadata_never_repaired(self):
+        import os
+        import stat
+        c=self.controller()
+        raw=pack(self.package)
+        self.source.chmod(0o664)
+        self.source.write_bytes(b"VERSION = 99\n")
+        with self.assertRaises(ValueError):
+            stage(c,TARGET,raw)
+        self.assertEqual(stat.S_IMODE(self.source.stat().st_mode),0o664)
+        self.source.write_bytes(b"VERSION = 1\n")
+        for mode in (0o666,0o4664):
+            self.source.chmod(mode)
+            with self.assertRaises(ValueError):
+                stage(c,TARGET,raw)
+            self.assertEqual(stat.S_IMODE(self.source.stat().st_mode),mode)
+        self.source.chmod(0o664)
+        os.link(self.source,self.source.with_name("another.py"))
+        with self.assertRaises(ValueError):
+            stage(c,TARGET,raw)
+        self.assertIsNone(c.candidate())
+
+    def test_untrusted_directory_and_symlink_refused(self):
+        c=self.controller()
+        raw=pack(self.package)
+        self.app.chmod(0o775)
+        try:
+            with self.assertRaisesRegex(ValueError,"Untrusted directory"):
+                stage(c,TARGET,raw)
+        finally:
+            self.app.chmod(0o700)
+        self.source.rename(self.app/"original.py")
+        self.source.symlink_to(self.app/"original.py")
+        with self.assertRaises(ValueError):
+            stage(c,TARGET,raw)
+        self.assertIsNone(c.candidate())
+
     def test_tampered_signature_leaves_previous_approval(self):
         c=self.controller()
         previous="c"*40
         c.approved.write_text(previous+"\n")
         bundle=json.loads(pack(self.package))
         bundle["signature"]=base64.b64encode(b"x"*64).decode()
+        self.source.chmod(0o664)
         with self.assertRaises(ValueError):
             stage(c,TARGET,json.dumps(bundle).encode())
         self.assertEqual(c.candidate(),previous)
         self.assertFalse((self.state/"packages"/TARGET).exists())
+        self.assertEqual(self.source.stat().st_mode & 0o777,0o664)
         self.assertEqual(self.services.events,[])
 
     def test_wrong_remote_revision_and_source_drift(self):

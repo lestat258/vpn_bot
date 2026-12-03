@@ -45,7 +45,7 @@ def trusted_directory(path):
     path = Path(path)
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-            and not info.st_mode & 0o022, "Untrusted directory")
+            and not info.st_mode & 0o022, "Untrusted directory: " + str(path))
     return path
 
 
@@ -63,8 +63,61 @@ def metadata(path):
     info = path.lstat()
     mode = stat.S_IMODE(info.st_mode)
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
-            and not mode & 0o7022 and info.st_nlink == 1, "Untrusted source file")
+            and not mode & 0o7022 and info.st_nlink == 1, "Untrusted source file: " + str(path))
     return [mode, info.st_uid, info.st_gid]
+
+
+def inspect_legacy_source(app, entry):
+    """Only for a verified manifest, under both updater locks.
+
+    Permit the two known historical group-writable modes on existing files.
+    All parent directories must already be trusted. No chmod on an inode
+    that another process might still have open for writing.
+    """
+    path=destination(app,entry["path"])
+    if entry["before"] is None:
+        require(not path.exists(), "New file already exists: " + entry["path"])
+        return None
+    info=path.lstat()
+    mode=stat.S_IMODE(info.st_mode)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid()
+            and info.st_nlink==1, "Untrusted source file: "+entry["path"])
+    if mode in (0o664,0o775):
+        return (mode,info.st_uid,info.st_gid,info.st_dev,info.st_ino)
+    metadata(path)
+    return None
+
+
+def normalize_verified_sources(app, manifest, changes, plan):
+    """Replace only verified historical files with identical bytes and safe modes.
+
+    All package entries and syntax must have passed validation before this
+    function. This is a monotonic permissions repair, not a release install.
+    An interrupted repair can be resumed; no unsafe mode is restored.
+    """
+    prepared=[]
+    for entry,(name,old,new) in zip(manifest["files"],changes):
+        require(name==entry["path"],"Unexpected repair entry")
+        legacy=plan.get(name)
+        if legacy is None:
+            require(current(app,name)[0]==entry["before"],"Source drift: "+name)
+            continue
+        require(old is not None and digest(old)==entry["before"],"Unverified repair bytes: "+name)
+        require(inspect_legacy_source(app,entry)==legacy,"Source metadata changed: "+name)
+        require(digest(read_regular(app,name))==entry["before"],"Source drift: "+name)
+        prepared.append((entry,old,legacy))
+    for entry,old,legacy in prepared:
+        name=entry["path"]
+        require(inspect_legacy_source(app,entry)==legacy,"Source metadata changed: "+name)
+        require(digest(read_regular(app,name))==entry["before"],"Source drift: "+name)
+        path=destination(app,name)
+        mode=legacy[0]&~0o020
+        # The trusted parent prevents an unprivileged rename of the target.
+        # Atomic replacement also detaches any pre-existing writable fd.
+        atomic_write(path,old,mode,tuple(legacy[1:3]))
+        require(current(app,name)==(entry["before"],[mode,*legacy[1:3]]),
+                "Metadata repair verification failed: "+name)
+    return len(prepared)
 
 
 def current(app, path):
