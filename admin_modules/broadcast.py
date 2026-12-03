@@ -96,7 +96,12 @@ async def preview_broadcast(request: Request):
     if preview_lock.locked():
         return page(request,error="Другая загрузка обрабатывается. Повторите попытку.",status=429)
     async with preview_lock:
-        bounded=await bounded_form_request(request)
+        try:
+            bounded=await bounded_form_request(request)
+        except HTTPException as exc:
+            if exc.status_code!=413:
+                raise
+            return page(request,error="Изображение превышает допустимый размер 5 МБ. Выберите файл меньшего размера.",status=413)
         session=request.cookies["session_id"]
         message,kind,ids="","active",""
         try:

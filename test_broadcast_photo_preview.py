@@ -55,6 +55,15 @@ class UploadLimitTests(unittest.IsolatedAsyncioTestCase):
             await self.bounded(request)
         self.assertEqual(ctx.exception.status_code,413)
 
+    async def test_preview_oversize_returns_friendly_page(self):
+        env=load_functions("admin_modules/broadcast.py",{"preview_broadcast"},dict(
+            Request=Request,HTTPException=HTTPException,check_auth=lambda request:True,
+            preview_lock=asyncio.Lock(),bounded_form_request=AsyncMock(side_effect=HTTPException(413,"too large")),
+            page=lambda request,**kwargs:kwargs))
+        result=await env["preview_broadcast"](SimpleNamespace())
+        self.assertEqual(result["status"],413)
+        self.assertIn("5 МБ",result["error"])
+
     async def test_small_urlencoded_form_preserved(self):
         async def chunks():
             yield b"message=hello&filter=active"

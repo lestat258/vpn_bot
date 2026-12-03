@@ -15,10 +15,11 @@
 <div class="card-header">Создать рассылку</div>
 <div class="card-body pb-0"><a class="btn btn-outline-primary" href="/broadcast/draft">Открыть сохранённый черновик</a></div>
 <div class="card-body">
-<form method="post" action="/broadcast/preview" enctype="multipart/form-data">
+<form id="broadcast-create-form" method="post" action="/broadcast/preview" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="form-group"><label for="broadcast-photo">Изображение (необязательно)</label>
-<input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png">
+<input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png" aria-describedby="broadcast-photo-error">
+<p id="broadcast-photo-error" class="text-danger" role="alert" hidden></p>
 <p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При новом предпросмотре выберите файл заново.</p></div>
 <div class="form-group"><label for="broadcast-message">Текст сообщения или подпись (HTML)</label>
 <textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea></div>
@@ -83,5 +84,23 @@
 const filter=document.getElementById('broadcast-filter'), idField=document.getElementById('broadcast-id-field');
 function updateBroadcastIds(){idField.hidden=filter.value!=='individual';document.getElementById('broadcast-ids').required=filter.value==='individual';}
 filter.addEventListener('change',updateBroadcastIds);updateBroadcastIds();
+const photoInput=document.getElementById('broadcast-photo');
+const photoError=document.getElementById('broadcast-photo-error');
+function validateBroadcastPhoto(){
+    const file=photoInput.files && photoInput.files[0];
+    const message=file && file.size>5*1024*1024
+        ? 'Изображение превышает 5 МБ. Выберите файл меньшего размера.' : '';
+    photoInput.setCustomValidity(message);
+    photoError.textContent=message;
+    photoError.hidden=!message;
+    return !message;
+}
+photoInput.addEventListener('change',validateBroadcastPhoto);
+document.getElementById('broadcast-create-form').addEventListener('submit',event=>{
+    if(!validateBroadcastPhoto()){
+        event.preventDefault();
+        photoInput.reportValidity();
+    }
+});
 </script>
 {% endblock %}
