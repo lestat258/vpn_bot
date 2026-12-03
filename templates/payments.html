@@ -123,7 +123,7 @@
             </select>
             <label for="payment-period">Период заказа</label>
             <select id="payment-period" name="period" class="form-control">
-                {% for key,label in periods.items() %}<option value="{{ key }}"{% if period==key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                {% for key,label in periods.items() %}<option value="{{ key }}"{% if period==key %} selected{% endif %}>{{ "За всё время" if key=="all" else label }}</option>{% endfor %}
             </select>
             <label for="payment-month" data-month>Месяц заказа</label>
             <select id="payment-month" data-month name="month" class="form-control">
