@@ -18,7 +18,7 @@ ICONS={
     "next":"5895383238473421210", "sync":"6030657343744644592",
     "edit":"6039779802741739617", "search":"6032850693348399258",
     "tag":"5890727932011223292", "link":"6028171274939797252",
-    "plus":"6032924188828767321", "info":"6028435952299413210",
+    "plus":"5882207227997066107", "info":"6028435952299413210",
     "help":"6030848053177486888", "warning":"6030563507299160824",
     "cancel":"5774077015388852135", "check":"5774022692642492953",
     "lock":"6037249452824072506", "unlock":"6037496202990194718",
@@ -40,6 +40,9 @@ ICONS={
     "copy":"6034969813032374911", "block":"6035084557378654059",
     "star":"6034923938486684992", "computer":"6044356915029348425",
     "speed":"6030537810509828330", "cloud":"6028115612163641653",
+    "award":"5805553606635559688", "hand":"5891184096192763888",
+    "tap":"5884106131822875141", "clean":"5771847914477326786",
+    "update":"6037397706505195857",
 }
 # Semantic labels override generic fallback emoji.
 MAIN={
@@ -55,12 +58,15 @@ LABELS={
     "Резервные копии":"archive","Статистика":"stats","Тексты":"file",
     "Лишние ключи":"search","Восстановить отсутствующий ключ":"sync",
     "Отмена":"cancel","Назад":"back","На главную":"home",
+    "Проверить очистку":"clean","БД → панель: исправление срока":"edit",
+    "Архивировать ключ":"archive","Журнал":"list","Настройки":"settings",
+    "Проверить обновления":"download","Все уровни и условия":"award",
     "Android":"device","Windows":"computer","iOS":"apple","macOS":"apple",
 }
 PREFIX={
     "👤":"profile","👥":"users","🔑":"shield","🛡":"shield","💳":"money",
     "💰":"wallet","💸":"money","🎁":"gift","🎫":"tag","🏷":"tag",
-    "📦":"archive","🗄":"archive","📁":"folder","📂":"folder",
+    "📦":"tag","🗄":"archive","📁":"folder","📂":"folder",
     "⚙":"settings","🔧":"settings","🔄":"sync","🔁":"sync","🔃":"sync",
     "⬅":"back","➡":"next","↩":"back","🏠":"home","✏":"edit",
     "✅":"check","❌":"cancel","⚠":"warning","❗":"warning","🚨":"warning",
@@ -72,9 +78,13 @@ PREFIX={
     "📋":"list","📝":"edit","📄":"file","🧾":"file","🔗":"link",
     "🔒":"lock","🔓":"unlock","🎉":"party","⭐":"star","☁":"cloud",
     "🌐":"globe","🚀":"bolt","🆘":"help","🛑":"cancel","🚫":"lock",
+    "🏆":"award","✋":"hand","👆":"tap","☝":"tap","🧹":"clean",
 }
 LEADING=re.compile(r"^("+"|".join(map(re.escape,sorted(PREFIX,key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$)")
 TOKENS=re.compile(r"(<[^>]*>)")
+# Only known standalone UI glyphs inside prose, never arbitrary user text,
+# URLs or code. Preserve their original Unicode fallback for notice routing.
+INLINE=re.compile(r"(?<=[\s«(—])("+ "|".join(map(re.escape,sorted(("💳","✅","❌","🏆","👆","✋","🧹","🔄","📥","🎁","👤","❓","⚙"),key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$|[»),.])")
 PROTECTED={"code","pre","tg-emoji","a"}
 
 
@@ -108,6 +118,11 @@ def decorate_button(button,reply=False):
             return button
     else:
         kind=LABELS.get(label,kind)
+        callback=getattr(button,"callback_data",None) or ""
+        if callback.startswith(("tariff_","extend_tariff_")) and kind!="gift":
+            kind="tag"
+        if label.startswith("Создать бэкап"):
+            kind="archive"
         if not kind:
             for start,symbol in (("Удалить ","trash"),("Подтвердить удаление","trash"),("Да, удалить","trash"),
                 ("Восстановить ","sync"),("Установить ","download"),("Оплатить ","money"),
@@ -168,12 +183,13 @@ def decorate_html(text):
             continue
         lines=part.split("\n")
         for j,line in enumerate(lines):
+            def wrap(match):
+                return f'<tg-emoji emoji-id="{ICONS[PREFIX[match.group(1)]]}">{match.group(0)}</tg-emoji>'
+            # Inline glyphs are handled before adding any HTML tags.
+            line=INLINE.sub(wrap,line)
             if beginning or j:
-                match=LEADING.match(line)
-                if match:
-                    raw=match.group(0)
-                    eid=ICONS[PREFIX[match.group(1)]]
-                    lines[j]=f'<tg-emoji emoji-id="{eid}">{raw}</tg-emoji>'+line[match.end():]
+                line=LEADING.sub(wrap,line,count=1)
+            lines[j]=line
         parts[i]="\n".join(lines)
         beginning=part.endswith("\n")
     return "".join(parts)
@@ -192,6 +208,14 @@ def decorate_method(method):
                 updated=decorate_html(original)
                 if original!=updated:
                     changes[field]=updated
+    # editMessageMedia carries parse mode and caption on the media object.
+    media=getattr(method,"media",None)
+    if getattr(media,"parse_mode",None)=="HTML" and not getattr(media,"caption_entities",None):
+        caption=getattr(media,"caption",None)
+        if isinstance(caption,str):
+            updated=decorate_html(caption)
+            if updated!=caption:
+                changes["media"]=media.model_copy(update={"caption":updated})
     return method.model_copy(update=changes) if changes else method
 
 

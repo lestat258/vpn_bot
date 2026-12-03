@@ -111,7 +111,7 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
         SELECT s.id, t.name, s.end_date, s.auto_renew, t.price_rub
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+        WHERE s.telegram_id = ? AND s.is_active = 1
         ORDER BY s.end_date ASC
     ''', (telegram_id,))
     subscriptions = c.fetchall()
@@ -119,14 +119,21 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
 
     from customer_texts import render, Fragment
     rows=[]
-    if not subscriptions:
+    for sub in subscriptions:
+        sub_id, tariff_name, end_date, auto_renew, price = sub
+        try:
+            current, date, remaining = expiry_presentation(end_date)
+        except (ValueError,TypeError):
+            continue
+        if not current:
+            continue
+        if not end_date:
+            rows.append(f"\n📦 {escape(tariff_name)} — бессрочно")
+            continue
+        status = "✅" if auto_renew else "❌"
+        rows.append(f"\n📦 {escape(tariff_name)} (до {date}, {remaining}) — {status} автопродление")
+    if not rows:
         rows.append("\n❌ У вас нет активных подписок")
-    else:
-        for sub in subscriptions:
-            sub_id, tariff_name, end_date, auto_renew, price = sub
-            days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
-            status = "✅" if auto_renew else "❌"
-            rows.append(f"\n📦 {escape(tariff_name)} (до {display_date(end_date)}, {days_left} дн.) — {status} автопродление")
     text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",subscriptions=Fragment("".join(rows)))
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[

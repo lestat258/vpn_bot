@@ -37,6 +37,27 @@ class IconTests(unittest.TestCase):
         self.assertIn('href="https://example.invalid/">🔗 URL',out)
         self.assertEqual(decorate_html(out),out)
 
+    def test_missing_icons_and_middle_status(self):
+        for label,kind in (("🏆 Все уровни и условия","award"),("✋ Ручные (0)","hand"),
+                           ("🧹 Проверить очистку","clean"),("Архивировать ключ","archive"),
+                           ("БД → панель: исправление срока","edit")):
+            b=decorate_button(InlineKeyboardButton(text=label,callback_data="x"))
+            self.assertEqual(b.icon_custom_emoji_id,ICONS[kind])
+        text="Раздел «💳 Купить ключ». — ✅ автопродление"
+        out=decorate_html(text)
+        self.assertIn(ICONS["money"],out)
+        self.assertIn(ICONS["check"],out)
+        self.assertEqual(decorate_html(out),out)
+
+    def test_media_caption(self):
+        from aiogram.methods import EditMessageMedia
+        from aiogram.types import InputMediaPhoto
+        m=EditMessageMedia(chat_id=1,message_id=2,media=InputMediaPhoto(media="file_id",caption="✅ Ключ",parse_mode="HTML"))
+        updated=decorate_method(m)
+        self.assertIn(ICONS["check"],updated.media.caption)
+        self.assertEqual(updated.media.media,m.media.media)
+        self.assertEqual(m.media.caption,"✅ Ключ")
+
     def test_plain_parse_mode_untouched(self):
         m=SendMessage(chat_id=1,text="✅ Текст")
         self.assertIs(decorate_method(m),m)
