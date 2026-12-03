@@ -65,9 +65,41 @@ class IconTests(unittest.TestCase):
         self.assertEqual(decorate_html("1️⃣ <b>Вопрос</b>\n2️⃣ Ответ"),"1. <b>Вопрос</b>\n2. Ответ")
         self.assertEqual(decorate_html("<code>1️⃣ x</code>"),"<code>1️⃣ x</code>")
 
-    def test_plain_parse_mode_untouched(self):
-        m=SendMessage(chat_id=1,text="✅ Текст")
-        self.assertIs(decorate_method(m),m)
+    def test_plain_parse_mode_safe(self):
+        m=SendMessage(chat_id=1,text="✅ Текст <x> & ссылка")
+        result=decorate_method(m)
+        self.assertEqual(result.parse_mode,"HTML")
+        self.assertIn(ICONS["check"],result.text)
+        self.assertIn("&lt;x&gt; &amp;",result.text)
+        plain=SendMessage(chat_id=1,text="Текст")
+        self.assertIs(decorate_method(plain),plain)
+
+    def test_nested_and_trailing_icons_removed_from_buttons(self):
+        from bot_icons import EMOJI
+        for label in ("✏️ 🎉 Приветственное: 🎉 Добро пожаловать",
+                      "Далее ➡️","✏️ 🍎 iOS инструкция","🚫 Заблокировать"):
+            original=InlineKeyboardButton(text=label,callback_data="unchanged")
+            result=decorate_button(original)
+            self.assertFalse(EMOJI.search(result.text),result.text)
+            self.assertEqual(result.callback_data,"unchanged")
+            self.assertIn(result.icon_custom_emoji_id,ICONS.values())
+
+    def test_profile_and_stored_templates(self):
+        from bot_icons import template_preview
+        self.assertIn(ICONS["profile"],decorate_html("📛 Имя: Тест"))
+        self.assertEqual(template_preview("🎉 <b>Добро пожаловать</b>"),"Добро пожаловать")
+        self.assertEqual(template_preview(""),"(пусто)")
+        self.assertEqual(decorate_html("<b>1️⃣ Вопрос</b>"),"<b>1. Вопрос</b>")
+        self.assertEqual(decorate_html("🇩🇪 Германия"),"DE Германия")
+        self.assertIn(ICONS["next"],decorate_html("Далее ➡️"))
+        self.assertNotIn("🦄",decorate_html("🦄 Тест"))
+        self.assertIn(ICONS["profile"],decorate_html("&#128219; Имя"))
+    
+    def test_callback_alert_uses_plain_text(self):
+        from aiogram.methods import AnswerCallbackQuery
+        result=decorate_method(AnswerCallbackQuery(callback_query_id="x",text="⛔ Доступ запрещён",show_alert=True))
+        self.assertEqual(result.text,"Доступ запрещён")
+        self.assertTrue(result.show_alert)
 
 class IconMiddlewareTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_rejection_falls_back_once(self):

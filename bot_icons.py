@@ -6,6 +6,9 @@ except for an explicit Bot API rejection of the new presentation fields.
 import os
 import re
 import logging
+from html import escape, unescape
+from html.parser import HTMLParser
+from aiogram.client.default import Default
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 
@@ -84,20 +87,67 @@ PREFIX={
     "🏆":"award","✋":"hand","👆":"tap","☝":"tap","🧹":"clean","📌":"tag",
     "📭":"archive","📬":"archive","📫":"archive","📪":"archive",
     "💡":"info","🟢":"check","🔴":"cancel","⛔":"lock",
+    "📛":"profile","🆔":"profile","📧":"chat","📨":"announce",
+    "🟡":"warning","⏱":"time","📡":"globe","🧠":"settings",
+    "🔹":"info","🔸":"info","🔙":"back","📲":"download",
+    "🛒":"shop","🏅":"award","🎂":"party","🎈":"party","💎":"star",
+    "🆕":"info","📍":"globe","🔘":"check","🔵":"info","🟠":"warning",
+    "🟣":"info","🟤":"info","🟩":"check","🟥":"cancel","🟨":"warning",
+    "🖱":"tap","🖊":"edit","✉":"chat","✋":"hand",
 }
-LEADING=re.compile(r"^("+"|".join(map(re.escape,sorted(PREFIX,key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$)")
+# Keycaps, flags, joined pictographs and presentation selectors form one unit.
+# Deliberately keep ordinary text symbols (arrows, checkmarks, mathematics).
+BASE=r"[\U0001F000-\U0001FAFF\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff]"
+UNIT=BASE+r"[\ufe0e\ufe0f]?[\U0001F3FB-\U0001F3FF]?"
+EMOJI=re.compile(r"[0-9#*]\ufe0f?\u20e3|[\U0001F1E6-\U0001F1FF]{2}|(?:"+UNIT+r")(?:\u200d"+UNIT+r")*[\U000E0020-\U000E007F]*")
 TOKENS=re.compile(r"(<[^>]*>)")
-# Only known standalone UI glyphs inside prose, never arbitrary user text,
-# URLs or code. Preserve their original Unicode fallback for notice routing.
-INLINE=re.compile(r"(?<=[\s«(—])("+ "|".join(map(re.escape,sorted(("💳","✅","❌","🏆","👆","✋","🧹","🔄","📥","🎁","👤","❓","⚙"),key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$|[»),.])")
+URL=re.compile(r"(https?://[^\s<>]+|tg://[^\s<>]+)")
 PROTECTED={"code","pre","tg-emoji","a"}
+# These text characters must not be interpreted as decorative emoji.
+TEXT_SYMBOLS=set("✓✔✗✕✖→←↑↓↔↕↗↘↙↖⏎⌘⌫⌦⌥⌃⎋⏏⏚⌂⚬⌀⏐⏑⏒⏓⏔⏕⏖")
 
+def icon_kind(raw):
+    return PREFIX.get(raw.replace("\ufe0e","").replace("\ufe0f",""))
+
+def display_token(raw,custom=True):
+    if re.fullmatch(r"[0-9#*]\ufe0f?\u20e3",raw):
+        return raw[0]+("." if raw[0].isdigit() else "")
+    if re.fullmatch(r"[\U0001F1E6-\U0001F1FF]{2}",raw):
+        return "".join(chr(ord(c)-0x1F1E6+65) for c in raw)
+    kind=icon_kind(raw)
+    if kind:
+        if custom:
+            return f'<tg-emoji emoji-id="{ICONS[kind]}">{raw}</tg-emoji>'
+        return ""
+    if raw in TEXT_SYMBOLS or (len(raw)==1 and 0x2300<=ord(raw)<=0x23ff):
+        return raw
+    # Unmapped decorative pictographs use no color, not an invented icon.
+    return ""
+
+def clean_label(text):
+    return EMOJI.sub(lambda m:display_token(m.group(),False),text).strip()
 
 def split_label(text):
-    match=LEADING.match(text)
-    if not match:
-        return text,None
-    return text[match.end():].lstrip(),PREFIX[match.group(1)]
+    # Pick the first known icon even if it is at the end of the label.
+    kind=next((icon_kind(m.group()) for m in EMOJI.finditer(text) if icon_kind(m.group())),None)
+    return clean_label(text),kind
+
+class PreviewText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts=[]
+    def handle_data(self,data):
+        self.parts.append(data)
+    def handle_starttag(self,tag,attrs):
+        if tag in ("br","p","blockquote"):
+            self.parts.append(" ")
+
+def template_preview(value,limit=35):
+    parser=PreviewText()
+    parser.feed(value)
+    parser.close()
+    plain=" ".join(clean_label(" ".join(parser.parts)).split())
+    return plain[:limit]+("…" if len(plain)>limit else "") if plain else "(пусто)"
 
 
 def button_style(label):
@@ -112,8 +162,6 @@ def button_style(label):
 
 
 def decorate_button(button,reply=False):
-    if getattr(button,"icon_custom_emoji_id",None):
-        return button
     if getattr(button,"pay",False) or getattr(button,"callback_game",None) is not None:
         return button
     label,kind=split_label(button.text)
@@ -137,9 +185,21 @@ def decorate_button(button,reply=False):
                     break
         if label.startswith(("Удалить ","Подтвердить удаление","Да, удалить")):
             kind="trash"
-    if not kind or not label or "icon_custom_emoji_id" not in type(button).model_fields:
+    if not label:
+        label="·"
+    existing=getattr(button,"icon_custom_emoji_id",None)
+    changes={}
+    if label!=button.text:
+        changes["text"]=label
+    if "icon_custom_emoji_id" in type(button).model_fields:
+        if existing in ICONS.values():
+            pass
+        elif kind:
+            changes["icon_custom_emoji_id"]=ICONS[kind]
+        elif existing:
+            changes["icon_custom_emoji_id"]=None
+    if not changes:
         return button
-    changes={"text":label,"icon_custom_emoji_id":ICONS[kind]}
     style=button_style(label) if not reply else None
     if style and not getattr(button,"style",None) and "style" in type(button).model_fields:
         changes["style"]=style
@@ -163,15 +223,10 @@ def decorate_markup(markup):
 
 
 def decorate_html(text):
-    """Replace only leading decorative emoji; preserve rendered plain text,
-    entities, URLs, custom emoji, code and all business notification markers.
-    """
+    """Style all visible prose, keeping URLs, code, HTML and receipt markers intact."""
     parts=TOKENS.split(text)
     protected=[]
-    beginning=True
     for i,part in enumerate(parts):
-        if not part:
-            continue
         if part.startswith("<") and part.endswith(">"):
             match=re.match(r"</?([a-zA-Z0-9-]+)",part)
             if match:
@@ -184,23 +239,31 @@ def decorate_html(text):
                         protected.append(tag)
             continue
         if protected:
-            beginning=part.endswith("\n")
             continue
-        lines=part.split("\n")
-        for j,line in enumerate(lines):
-            def wrap(match):
-                return f'<tg-emoji emoji-id="{ICONS[PREFIX[match.group(1)]]}">{match.group(0)}</tg-emoji>'
-            # Inline glyphs are handled before adding any HTML tags.
-            line=INLINE.sub(wrap,line)
-            if beginning or j:
-                # Plain numbering replaces colored keycap glyphs in FAQ and
-                # instructions; do not touch digits inside code or links.
-                line=re.sub(r"^([0-9])\ufe0f?\u20e3(?=\s)",r"\1.",line)
-                line=LEADING.sub(wrap,line,count=1)
-            lines[j]=line
-        parts[i]="\n".join(lines)
-        beginning=part.endswith("\n")
+        chunks=URL.split(part)
+        for k in range(0,len(chunks),2):
+            # Decode numeric emoji entities only, never HTML syntax entities.
+            chunk=re.sub(r"&#(?:x[0-9a-fA-F]+|[0-9]+);",
+                lambda m:unescape(m.group()) if EMOJI.fullmatch(unescape(m.group())) else m.group(),chunks[k])
+            chunks[k]=EMOJI.sub(lambda m:display_token(m.group()),chunk)
+        parts[i]="".join(chunks)
     return "".join(parts)
+
+
+def styled_text(value,mode,entities):
+    if not isinstance(value,str) or entities:
+        return value,mode
+    if mode=="HTML":
+        return decorate_html(value),mode
+    if mode is None or isinstance(mode,Default):
+        if not EMOJI.search(value):
+            return value,mode
+        updated=decorate_html(escape(value,quote=False))
+        if "<tg-emoji " in updated:
+            return updated,"HTML"
+        # Preserve ordinary plain text semantics when no custom entity is needed.
+        return unescape(updated),mode
+    return value,mode
 
 
 def decorate_method(method):
@@ -209,21 +272,32 @@ def decorate_method(method):
     styled=decorate_markup(markup)
     if styled is not markup:
         changes["reply_markup"]=styled
-    if getattr(method,"parse_mode",None)=="HTML":
+    if "parse_mode" in type(method).model_fields:
         for field,entities in (("text","entities"),("caption","caption_entities")):
             original=getattr(method,field,None)
-            if isinstance(original,str) and not getattr(method,entities,None):
-                updated=decorate_html(original)
-                if original!=updated:
-                    changes[field]=updated
-    # editMessageMedia carries parse mode and caption on the media object.
+            mode=getattr(method,"parse_mode",None)
+            updated,new_mode=styled_text(original,mode,getattr(method,entities,None))
+            if updated!=original:
+                changes[field]=updated
+                changes["parse_mode"]=new_mode
+    elif type(method).__name__=="AnswerCallbackQuery" and isinstance(getattr(method,"text",None),str):
+        updated=clean_label(method.text)
+        if updated!=method.text:
+            changes["text"]=updated or None
     media=getattr(method,"media",None)
-    if getattr(media,"parse_mode",None)=="HTML" and not getattr(media,"caption_entities",None):
-        caption=getattr(media,"caption",None)
-        if isinstance(caption,str):
-            updated=decorate_html(caption)
-            if updated!=caption:
-                changes["media"]=media.model_copy(update={"caption":updated})
+    def style_media(item):
+        caption=getattr(item,"caption",None)
+        mode=getattr(item,"parse_mode",None)
+        updated,new_mode=styled_text(caption,mode,getattr(item,"caption_entities",None))
+        return item.model_copy(update={"caption":updated,"parse_mode":new_mode}) if updated!=caption else item
+    if isinstance(media,list):
+        styled_media=[style_media(item) for item in media]
+        if any(a is not b for a,b in zip(media,styled_media)):
+            changes["media"]=styled_media
+    elif media is not None and hasattr(media,"caption"):
+        styled_media=style_media(media)
+        if styled_media is not media:
+            changes["media"]=styled_media
     return method.model_copy(update=changes) if changes else method
 
 

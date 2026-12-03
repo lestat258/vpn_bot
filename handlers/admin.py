@@ -1525,11 +1525,11 @@ async def admin_texts(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
+    from bot_icons import template_preview,clean_label
     buttons=[]
     for key,label in ADMIN_TEXT_FIELDS.items():
-        val=get_setting(key) or '(пусто)'
-        short=val[:35].replace('\n',' ')+('...' if len(val)>35 else '')
-        buttons.append([types.InlineKeyboardButton(text=f"✏️ {label}: {short}",callback_data=f"edittext_{key}")])
+        short=template_preview(get_setting(key) or "")
+        buttons.append([types.InlineKeyboardButton(text=f"✏️ {clean_label(label)}: {short}",callback_data=f"edittext_{key}")])
     buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_settings_menu")])
     await render_screen(callback.message,"💬 <b>Редактирование текстов</b>\nВыберите поле:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
