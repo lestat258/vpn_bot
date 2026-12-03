@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 app=/opt/vpn4us-test
 data=/var/lib/vpn4us-test/data
-rev=e91da0424a37036f3a872cea2fec5197ff056320
+rev=55fe73009acef5d3a665e61e1d8d534dbb91feb4
 units=(vpn4us-test-admin.service vpn4us-test-webhook.service vpn4us-test-bot.service)
 [[ $EUID == 0 && $(hostname -s) == node1 ]]
 exec 9>/run/vpn4us-test-release.lock
@@ -155,7 +155,7 @@ echo "=== OFFLINE TESTS ==="
 (
   cd "$B/stage"
   unshare --net -- env -i PATH=/usr/bin:/bin HOME="$B" VPN4US_DATA_DIR="$B/test-data" VPN4US_PAYMENT_MODE=test PYTHONDONTWRITEBYTECODE=1 \
-   "$app/venv/bin/python" -m unittest test_key_inventory test_manual_key_terms test_admin_form_navigation test_web_key_issue test_admin_key_edit test_admin_key_removal test_subscription_renewal test_expired_key_restore test_payment_fulfillment test_lifecycle_sync test_expired_key_archive test_orphan_key_removal test_missing_key_restore test_refund_recovery_guard test_bot_icons test_sync_admin test_ui_wiring test_navigation_route_order test_persistent_navigation test_callback_navigation test_promo_form_navigation test_deposit_form_navigation test_admin_balance_navigation test_renewal_checkout >"$B/tests.log" 2>&1 || { tail -n 25 "$B/tests.log"; exit 1; }
+   "$app/venv/bin/python" -m unittest test_key_inventory test_manual_key_terms test_admin_form_navigation test_web_key_issue test_admin_key_edit test_admin_key_removal test_subscription_renewal test_expired_key_restore test_payment_fulfillment test_lifecycle_sync test_expired_key_archive test_orphan_key_removal test_missing_key_restore test_refund_recovery_guard test_bot_icons test_balance_screen test_sync_admin test_ui_wiring test_navigation_route_order test_persistent_navigation test_callback_navigation test_promo_form_navigation test_deposit_form_navigation test_admin_balance_navigation test_renewal_checkout >"$B/tests.log" 2>&1 || { tail -n 25 "$B/tests.log"; exit 1; }
   tail -n 5 "$B/tests.log"
 )
 cat > "$B/check_db.py" <<'PY'
