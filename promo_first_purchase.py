@@ -38,20 +38,29 @@ def policy_for(db,promo_id):
     return row[0] if row else None
 
 
-def first_paid_eligible(db,owner):
+def first_purchase_reason(db,owner):
     if db.execute("""SELECT 1 FROM payments WHERE telegram_id=? AND tariff_id>0
-        AND amount_rub>0 AND status IN ('paid','pending') LIMIT 1""",(owner,)).fetchone():
-        return False
+        AND amount_rub>0 AND status='paid' LIMIT 1""",(owner,)).fetchone():
+        return "paid"
+    if db.execute("""SELECT 1 FROM payments WHERE telegram_id=? AND tariff_id>0
+        AND amount_rub>0 AND status='pending' LIMIT 1""",(owner,)).fetchone():
+        return "pending"
     if exists(db,"ordinary_checkout_attempts_v23") and db.execute("""SELECT 1
         FROM ordinary_checkout_attempts_v23 WHERE telegram_id=? AND state='started' LIMIT 1""",(owner,)).fetchone():
-        return False
+        return "pending"
     # Any previously consumed restricted discount is a permanent marker even
     # if an administrator later archives or removes its payment history.
     if exists(db,"promo_first_purchase_checkouts") and exists(db,"promo_reservations"):
         if db.execute("""SELECT 1 FROM promo_first_purchase_checkouts c JOIN promo_reservations r
-             USING(checkout_id) WHERE c.telegram_id=? AND r.state IN ('reserved','attached','consumed') LIMIT 1""",(owner,)).fetchone():
-            return False
-    return True
+             USING(checkout_id) WHERE c.telegram_id=? AND r.state='consumed' LIMIT 1""",(owner,)).fetchone():
+            return "paid"
+        if db.execute("""SELECT 1 FROM promo_first_purchase_checkouts c JOIN promo_reservations r
+             USING(checkout_id) WHERE c.telegram_id=? AND r.state IN ('reserved','attached') LIMIT 1""",(owner,)).fetchone():
+            return "pending"
+    return None
+
+def first_paid_eligible(db,owner):
+    return first_purchase_reason(db,owner) is None
 
 
 def restricted_grant(db,owner,value):
@@ -187,5 +196,17 @@ def overview(db):
                 FROM promo_first_purchase_checkouts c JOIN promo_reservations r USING(checkout_id)
                 JOIN payments p ON p.payment_id=r.payment_id
                 WHERE c.promocode_id=? AND r.state='consumed' AND p.status='paid'""",(pid,)).fetchone()[0]
-        stats[pid]={"tariff_id":tid,"paid":paid}
+        price=None
+        tariff=next((v for v in tariffs if v[0]==tid),None)
+        promo=db.execute("SELECT discount_percent,discount_amount FROM promocodes WHERE id=?",(pid,)).fetchone()
+        if tariff and promo:
+            from promo_reservations import _discount
+            try:
+                original=kopecks(tariff[2],positive=True)
+                discount=_discount(original,*promo)
+                if 0<discount<original:
+                    price=(original-discount)/100
+            except ValueError:
+                pass
+        stats[pid]={"tariff_id":tid,"paid":paid,"price":price}
     return tariffs,stats

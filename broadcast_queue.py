@@ -196,7 +196,7 @@ def cancel(path,bid,now):
             WHERE broadcast_id=?""",(now,bid))
 
 
-def delivery_page(path,bid,page=1,page_size=100):
+def delivery_page(path,bid,page=1,page_size=100,state="all"):
     """Read-only journal with bounded pagination; no credentials or message bytes."""
     if type(bid) is not int or bid<=0 or type(page) is not int or not 1<=page<=100:
         raise ValueError("Некорректный номер страницы")
@@ -212,9 +212,18 @@ def delivery_page(path,bid,page=1,page_size=100):
         counts=dict(db.execute("""SELECT state,COUNT(*) FROM broadcast_recipients_v23
             WHERE broadcast_id=? GROUP BY state""",(bid,)))
         total=sum(counts.values())
-        rows=db.execute("""SELECT telegram_id,state,reason,updated_at FROM broadcast_recipients_v23
-            WHERE broadcast_id=? ORDER BY telegram_id LIMIT ? OFFSET ?""",
-            (bid,page_size,(page-1)*page_size)).fetchall()
+        if state not in ("all","pending","sending","sent","failed","unknown","skipped"):
+            raise ValueError("Некорректный фильтр доставки")
+        cols={r[1] for r in db.execute("PRAGMA table_info(users)")}
+        names="u.first_name,u.username" if {"first_name","username"}<=cols else "NULL,NULL"
+        join="LEFT JOIN users u ON u.telegram_id=r.telegram_id" if {"first_name","username"}<=cols else ""
+        condition="" if state=="all" else " AND r.state=?"
+        args=(bid,) if state=="all" else (bid,state)
+        rows=db.execute(f"""SELECT r.telegram_id,r.state,r.reason,r.updated_at,{names}
+            FROM broadcast_recipients_v23 r {join}
+            WHERE r.broadcast_id=?{condition} ORDER BY r.telegram_id LIMIT ? OFFSET ?""",
+            (*args,page_size,(page-1)*page_size)).fetchall()
+        filtered=total if state=="all" else counts.get(state,0)
         return {"id":row[0],"status":row[1],"due":row[2],"completed":row[3],
-                "counts":counts,"total":total,"rows":rows,"page":page,
-                "pages":max(1,(total+page_size-1)//page_size)}
+                "counts":counts,"total":total,"rows":rows,"page":page,"state":state,
+                "pages":max(1,(filtered+page_size-1)//page_size)}

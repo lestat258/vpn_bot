@@ -19,12 +19,13 @@ from runtime_config import DB_PATH, TEMPLATE_DIR
 from .auth import check_auth, log_admin_action
 from admin_broadcast import AUDIENCES, Previews, select_audience, validate_message
 from admin_number_format import register_number_filters
-from date_display import display_date
+from date_display import display_date,display_utc_msk
 
 broadcast_router = APIRouter(tags=["broadcast"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 register_number_filters(templates.env)
 templates.env.filters["display_date"] = display_date
+templates.env.filters["display_utc_msk"] = display_utc_msk
 templates.env.filters["schedule_label"] = schedule_label
 previews = Previews(max_entries=8)
 preview_lock = asyncio.Lock()
@@ -217,11 +218,11 @@ async def send_broadcast(request: Request):
 
 
 @broadcast_router.get("/broadcast/{bid}/delivery",response_class=HTMLResponse)
-async def broadcast_detail(request:Request,bid:int,p:int=1):
+async def broadcast_detail(request:Request,bid:int,p:int=1,state:str="all"):
     if not check_auth(request):
         return RedirectResponse("/",status_code=303)
     try:
-        data=await asyncio.to_thread(delivery_page,DB_PATH,bid,p)
+        data=await asyncio.to_thread(delivery_page,DB_PATH,bid,p,100,state)
     except ValueError as exc:
         return PlainTextResponse(str(exc),status_code=400)
     if data is None:

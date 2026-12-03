@@ -124,6 +124,17 @@ class BroadcastQueueTests(unittest.TestCase):
         self.assertEqual(data["pages"],2)
         self.assertEqual(data["rows"][0][0],1)
         self.assertIsNone(q.delivery_page(self.path,1))
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            db.execute("ALTER TABLE users ADD COLUMN first_name TEXT")
+            db.execute("UPDATE users SET username='test',first_name='Test' WHERE telegram_id=1")
+        filtered=q.delivery_page(self.path,bid,state="sent")
+        self.assertEqual(filtered["total"],2)
+        self.assertEqual(filtered["counts"],{"pending":1,"sent":1})
+        self.assertEqual(len(filtered["rows"]),1)
+        self.assertEqual(filtered["rows"][0][4:],("Test","test"))
+        with self.assertRaises(ValueError):
+            q.delivery_page(self.path,bid,state="bad")
 
     def test_past_schedule_rejected(self):
         with self.assertRaises(ValueError):

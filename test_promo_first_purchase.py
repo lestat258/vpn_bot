@@ -33,6 +33,15 @@ class FirstPurchaseTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             return first_paid_eligible(db,42)
 
+    def test_rejection_reason_distinguishes_paid_and_pending(self):
+        from promo_first_purchase import first_purchase_reason
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(first_purchase_reason(db,42))
+            db.execute("INSERT INTO payments VALUES('pending-fixture',42,1,100,'pending')")
+            self.assertEqual(first_purchase_reason(db,42),"pending")
+            db.execute("UPDATE payments SET status='paid' WHERE payment_id='pending-fixture'")
+            self.assertEqual(first_purchase_reason(db,42),"paid")
+
     def test_trial_and_deposit_do_not_count(self):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO payments VALUES('trial',42,1,0,'paid')")

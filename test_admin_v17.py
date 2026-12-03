@@ -11,7 +11,7 @@ from admin_broadcast import select_audience, Previews, validate_message
 from test_renewal_checkout import load_functions
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from admin_number_format import register_number_filters
-from date_display import display_date
+from date_display import display_date,display_utc_msk
 
 class AdminV17(unittest.TestCase):
     def setUp(self):
@@ -107,6 +107,7 @@ class AdminV17(unittest.TestCase):
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
         register_number_filters(env)
         env.filters["display_date"]=display_date
+        env.filters["display_utc_msk"]=display_utc_msk
         from broadcast_schedule import schedule_label
         env.filters["schedule_label"]=schedule_label
         req=SimpleNamespace(url=SimpleNamespace(path="/broadcast"),query_params={})
