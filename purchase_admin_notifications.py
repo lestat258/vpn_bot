@@ -80,12 +80,21 @@ def message(db,row):
         v=db.execute("SELECT name FROM tariffs WHERE id=?",(tariff,)).fetchone()
         if v:
             tariff_name=str(v[0])[:150]
+    # Use the actual fulfilled subscription, not another active key or
+    # a synthesized name. No panel request is needed to send this notice.
+    key_name="не найдено в записи подписки"
+    if exists(db,"subscriptions"):
+        cols={r[1] for r in db.execute("PRAGMA table_info(subscriptions)")}
+        if {"id","telegram_id","xui_email"}<=cols:
+            v=db.execute("SELECT xui_email FROM subscriptions WHERE id=? AND telegram_id=?",(sub,owner)).fetchone()
+            if v and isinstance(v[0],str) and v[0].strip() and len(v[0])<=512 and not any(ord(c)<32 or ord(c)==127 for c in v[0]):
+                key_name="<code>"+escape(v[0])+"</code>"
     money=f"{rubles(amount):.2f}".replace(".",",")
     status="Ключ выдан" if action=="new_key" else "Ключ продлён"
     delivered="Карточка отправлена клиенту" if card=="sent" else "Отправка карточки клиенту не подтверждена"
     return (f"<b>{title}</b>\n\nПользователь: {escape(name)}\n"
             f"Оплата: <b>{money} ₽</b>\nТариф: {escape(tariff_name)} · {days} дн.\n"
-            f"Заказ: №{escape(str(order)[:100])}\nКлюч: №{sub}\n\n"
+            f"Заказ: №{escape(str(order)[:100])}\nКлюч: {key_name}\n\n"
             f"{status}. {delivered}.")
 
 

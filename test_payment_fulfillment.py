@@ -133,8 +133,33 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("120,00 ₽",notices[0][1])
         self.assertIn("&lt;Test&gt;",notices[0][1])
         self.assertIn("Ключ выдан",notices[0][1])
+        self.assertIn("Ключ: <code>key&lt;&amp;&gt;7</code>",notices[0][1])
+        self.assertNotIn("Ключ: №7",notices[0][1])
         self.assertIn("Карточка отправлена",notices[0][1])
         self.assertNotIn("https://example.invalid",notices[0][1])
+
+    async def test_admin_renewal_notice_uses_exact_owned_panel_email(self):
+        from purchase_admin_notifications import drain,message
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2099-12-31','other-key')")
+        self.assertTrue(await self.run_payment('renew1',self.payload('renew1','renew',7),FakeVpn()))
+        notices=[]
+        async def send(owner,text):
+            notices.append(text)
+        await drain(self.path,sender=send)
+        self.assertEqual(len(notices),1)
+        self.assertIn("Продление подписки",notices[0])
+        self.assertIn("Ключ: <code>key&lt;&amp;&gt;7</code>",notices[0])
+        self.assertNotIn("other-key",notices[0])
+        with sqlite3.connect(self.path) as db:
+            row=('renew1',1001,5,12000,7,'renew',30,'sent')
+            db.execute("UPDATE subscriptions SET telegram_id=2002 WHERE id=7")
+            self.assertIn("Ключ: не найдено в записи подписки",message(db,row))
+            self.assertNotIn("other-key",message(db,row))
+            db.execute("DELETE FROM subscriptions WHERE id=7")
+            self.assertIn("Ключ: не найдено в записи подписки",message(db,row))
 
     async def test_failed_card_reported_but_failed_vpn_never_queued(self):
         from purchase_admin_notifications import drain
