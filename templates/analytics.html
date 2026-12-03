@@ -14,6 +14,7 @@
 </style>
 <div class="page-header">
     <h1><i class="fas fa-chart-line"></i> Аналитика</h1>
+    <a class="btn btn-secondary" href="/export/all">Выгрузить Excel</a>
 </div>
 
 <form method="get" action="/analytics" class="card" style="padding:14px"><label for="analytics-period">Период оплаченных заказов (МСК)</label><select id="analytics-period" name="period" class="form-control">{% for p,label in [('month','Текущий месяц'),('7','7 дней'),('30','30 дней'),('90','90 дней')] %}<option value="{{ p }}"{% if period==p %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="btn btn-primary" type="submit" style="margin-top:8px">Применить</button></form>

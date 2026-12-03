@@ -169,14 +169,17 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
             return dict(existing),False
         from tariff_schedule import check_checkout
         check_checkout(db,tariff_id,original)
+        from order_terms import capture
         if full_price_token is not None:
             from promo_first_purchase import open_restricted
             if open_restricted(db,owner):
                 raise ReservationBusy("First-purchase checkout must be reconciled before another payment")
             claim_full_price(db,full_price_token,owner,tariff_id,original,action,subscription_id)
+            capture(db,checkout_id,owner,tariff_id,original)
             return None,False
         if has_open(db,owner):
             raise ReservationBusy("Previous discounted checkout is unresolved")
+        capture(db,checkout_id,owner,tariff_id,original)
         expire_manual_grant(db,owner)
         candidate=_select(db,owner,original,tariff_id)
         if candidate is None:
@@ -244,6 +247,8 @@ def attach(path,checkout_id,payment_id,metadata,amount):
             raise ReservationConflict("Checkout already bound")
         db.execute("INSERT INTO payments(payment_id,telegram_id,tariff_id,amount_rub,status) VALUES(?,?,?,?,'pending')",
                    (payment_id,row["telegram_id"],row["tariff_id"],str(rubles(payable(row)))))
+        from order_terms import bind
+        bind(db,checkout_id,payment_id)
         db.execute("UPDATE promo_reservations SET payment_id=?,state='attached',updated_at=CURRENT_TIMESTAMP WHERE checkout_id=?",
                    (payment_id,checkout_id))
         return True

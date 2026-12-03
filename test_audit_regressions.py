@@ -1,0 +1,70 @@
+"""Release smoke using the application schema and real ASGI routes in an isolated process."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class AuditRegressions(unittest.TestCase):
+    def test_catalog_payment_and_login(self):
+        with tempfile.TemporaryDirectory() as data:
+            subprocess.run([sys.executable,__file__,"smoke"], cwd=Path(__file__).parent,
+                           env={**os.environ,"VPN4US_DATA_DIR":data},check=True,timeout=45)
+
+
+def run_smoke():
+    import sqlite3
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from database import init_db,set_setting,get_setting
+    from runtime_config import DB_PATH
+    from admin_password import verify
+    from payment_fulfillment import _load_payment
+    from promo_checkout import create_checkout
+
+    init_db()
+    set_setting("admin_password","previous-admin-password")
+    init_db()
+    encoded = get_setting("admin_password")
+    assert encoded.startswith("$argon2id$") and verify(encoded,"previous-admin-password")
+    init_db()
+    assert get_setting("admin_password") == encoded
+    set_setting("first_login","false")
+    from admin import app
+    client = TestClient(app,base_url="https://localhost",follow_redirects=False)
+    assert client.post("/login",data={"username":"admin","password":"incorrect"}).status_code == 401
+    assert client.post("/login",data={"username":"admin","password":"previous-admin-password"}).status_code == 303
+    assert client.get("/dashboard").status_code == 200
+    with sqlite3.connect(DB_PATH) as db:
+        tid = db.execute("INSERT INTO tariffs(name,price_rub,duration_days,traffic_gb,ip_limit) VALUES('Month',120,30,8,2)").lastrowid
+        db.execute("INSERT INTO users(telegram_id) VALUES(42)")
+        sid = db.execute("INSERT INTO servers(name,url,api_token) VALUES('Local','https://example.invalid','local')").lastrowid
+        db.execute("""INSERT INTO subscriptions(telegram_id,tariff_id,server_id,xui_client_uid,xui_email,end_date)
+                      VALUES(42,?,?,'local','example','2099-01-01')""",(tid,sid))
+
+    def provider_create(payload,checkout_id):
+        # The catalog can change before the provider replies to checkout.
+        changed = client.post(f"/tariffs/edit/{tid}",data=dict(name="Week",price_rub=120,
+                              duration_days=7,traffic_gb=1,ip_limit=1,is_active="true"))
+        assert changed.status_code == 302
+        return SimpleNamespace(id="audit-order",metadata=payload["metadata"],
+                               amount=SimpleNamespace(**payload["amount"]),confirmation=None)
+
+    create_checkout(DB_PATH,SimpleNamespace(create=provider_create),"local-checkout",42,tid,"Month",120,"test")
+    assert client.post(f"/tariffs/delete/{tid}").status_code == 303
+    order = _load_payment(DB_PATH,"audit-order")
+    assert (order["name"],order["duration_days"],order["traffic_gb"],order["ip_limit"]) == ("Month",30,8,2)
+    result = client.post(f"/servers/delete/{sid}")
+    assert "error=" in result.headers["location"]
+    with sqlite3.connect(DB_PATH) as db:
+        assert db.execute("SELECT is_active FROM tariffs WHERE id=?", (tid,)).fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM servers WHERE id=?", (sid,)).fetchone() == (1,)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["smoke"]:
+        run_smoke()
+    else:
+        unittest.main()

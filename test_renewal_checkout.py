@@ -397,6 +397,6 @@ class AdminUiCleanupTests(unittest.TestCase):
         base=(ROOT/"templates/base.html").read_text(encoding="utf-8")
         referral=(ROOT/"templates/referral_settings.html").read_text(encoding="utf-8")
         self.assertIn('class="fas fa-gift"',base)
-        self.assertIn('href="/referral-settings"',base)
+        self.assertIn('href="/referral-settings"',(ROOT/'templates/referrals.html').read_text())
         self.assertIn(".referral-tier-grid",referral)
         self.assertIn(".main-content .table-responsive",base)

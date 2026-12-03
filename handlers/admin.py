@@ -51,7 +51,6 @@ from utils import (
     generate_short_email,
     get_user_by_telegram_id,
     get_tariff_by_id,
-    create_vpn_client,
     get_active_subscriptions
 )
 from xui_client import XUIClient
@@ -658,7 +657,7 @@ async def admin_tariffs(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="➕ Добавить тариф", callback_data="admin_add_tariff")],
         [types.InlineKeyboardButton(text="✏️ Редактировать тариф", callback_data="admin_edit_tariff")],
-        [types.InlineKeyboardButton(text="🗑️ Удалить тариф", callback_data="admin_delete_tariff")],
+        [types.InlineKeyboardButton(text="Снять тариф с продажи", callback_data="admin_delete_tariff")],
         [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_settings_menu")]
     ])
     await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
@@ -852,12 +851,12 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days, is_active FROM tariffs')
+    c.execute("SELECT id,name,price_rub,duration_days,is_active FROM tariffs WHERE is_active=1 AND lower(trim(name))!='admin tariff'")
     tariffs = c.fetchall()
     conn.close()
 
     if not tariffs:
-        await callback.answer("📭 Нет тарифов для удаления",show_alert=True)
+        await callback.answer("📭 Нет тарифов в продаже",show_alert=True)
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -868,7 +867,7 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
     ] + [[types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_tariffs")]])
 
     await render_screen(callback.message,
-        "🗑 <b>Выберите тариф для удаления:</b>",
+        "🗑 <b>Выберите тариф для снятия с продажи:</b>",
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -893,14 +892,14 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="✅ Да, удалить", callback_data=f"admin_delete_tariff_execute_{tariff_id}")],
+        [types.InlineKeyboardButton(text="Да, снять с продажи", callback_data=f"admin_delete_tariff_execute_{tariff_id}")],
         [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_tariffs")]
     ])
 
     await render_screen(callback.message,
-        f"⚠️ <b>Удаление тарифа</b>\n\n"
+        f"⚠️ <b>Снятие тарифа с продажи</b>\n\n"
         f"📦 Тариф: {tariff[1]}\n\n"
-        f"<b>ВНИМАНИЕ!</b> Удаление тарифа не удалит существующие подписки.\n\n"
+        f"<b>ВНИМАНИЕ!</b> После снятия с продажи оформленные заказы и подписки сохранятся.\n\n"
         f"Вы уверены?",
         reply_markup=kb,
         parse_mode="HTML"
@@ -915,13 +914,13 @@ async def admin_delete_tariff_execute(callback: types.CallbackQuery):
 
     tariff_id = int(callback.data.replace("admin_delete_tariff_execute_", ""))
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('DELETE FROM tariffs WHERE id = ?', (tariff_id,))
-    conn.commit()
-    conn.close()
-
-    await callback.answer("✅ Тариф удалён", show_alert=True)
+    from catalog_admin import archive_tariff
+    try:
+        archive_tariff(DB_PATH,tariff_id)
+    except ValueError as exc:
+        await callback.answer(str(exc),show_alert=True)
+        return
+    await callback.answer("Тариф снят с продажи",show_alert=True)
     await admin_tariffs(callback)
 
 # ============================================================
@@ -1331,17 +1330,13 @@ async def server_delete_handler(callback: types.CallbackQuery):
     if data.startswith("server_delete_execute_"):
         server_id = int(data.replace("server_delete_execute_", ""))
 
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute('SELECT name FROM servers WHERE id = ?', (server_id,))
-        server = c.fetchone()
-        server_name = server[0] if server else "Сервер"
-
-        c.execute('DELETE FROM servers WHERE id = ?', (server_id,))
-        conn.commit()
-        conn.close()
-
-        await callback.answer(f"✅ Сервер «{server_name}» удалён", show_alert=True)
+        from catalog_admin import remove_server
+        try:
+            remove_server(DB_PATH,server_id)
+        except ValueError as exc:
+            await callback.answer(str(exc),show_alert=True)
+            return
+        await callback.answer("Сервер удалён",show_alert=True)
         await admin_servers_menu(callback)
         return
 

@@ -129,20 +129,21 @@ def next_job(path,now):
 
 def claim_recipient(path,bid,now):
     with tx(path) as db:
-        # A user blocked after the audience check must not receive the message.
-        db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='user_unavailable',
-            updated_at=? WHERE broadcast_id=? AND state='pending'
-            AND NOT EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=broadcast_recipients_v23.telegram_id
-                AND u.is_blocked=0)""",(now,bid))
-        row=db.execute("""SELECT telegram_id FROM broadcast_recipients_v23
-            WHERE broadcast_id=? AND state='pending' ORDER BY telegram_id LIMIT 1""",(bid,)).fetchone()
-        if row is None:
-            return None
-        uid=row[0]
-        if db.execute("""UPDATE broadcast_recipients_v23 SET state='sending',updated_at=?
-            WHERE broadcast_id=? AND telegram_id=? AND state='pending'""",(now,bid,uid)).rowcount!=1:
-            raise RuntimeError("Recipient claim failed")
-        return uid
+        while True:
+            row = db.execute("""SELECT r.telegram_id,u.is_blocked FROM broadcast_recipients_v23 r
+                LEFT JOIN users u ON u.telegram_id=r.telegram_id
+                WHERE r.broadcast_id=? AND r.state='pending' ORDER BY r.telegram_id LIMIT 1""",
+                (bid,)).fetchone()
+            if row is None:
+                return None
+            uid, blocked = row
+            if blocked == 0:
+                db.execute("""UPDATE broadcast_recipients_v23 SET state='sending',updated_at=?
+                    WHERE broadcast_id=? AND telegram_id=?""", (now,bid,uid))
+                return uid
+            db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='user_unavailable',
+                updated_at=? WHERE broadcast_id=? AND telegram_id=?""", (now,bid,uid))
+            db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?", (bid,))
 
 
 def record(path,bid,uid,state,reason,now):
@@ -153,7 +154,10 @@ def record(path,bid,uid,state,reason,now):
             WHERE broadcast_id=? AND telegram_id=? AND state='sending'""",
             (state,reason,now,bid,uid)).rowcount!=1:
             raise RuntimeError("Recipient result not committed")
-        update_counts(db,bid)
+        if state == "sent":
+            db.execute("UPDATE broadcasts SET total_sent=COALESCE(total_sent,0)+1 WHERE id=?", (bid,))
+        else:
+            db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?", (bid,))
 
 
 def update_counts(db,bid):

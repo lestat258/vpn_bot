@@ -6,8 +6,8 @@
     <a href="/tariffs/add" class="btn btn-primary">➕ Добавить тариф</a>
 </div>
 
-{% if deleted %}
-<div class="alert alert-success">✅ Тариф успешно удалён!</div>
+{% if request.query_params.get("archived") %}
+<div class="alert alert-success">✅ Тариф снят с продажи.</div>
 {% endif %}
 
 {% if error %}
@@ -41,10 +41,12 @@
                         <td data-label="Статус">{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
                         <td data-label="Действия">
                             <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning">✏️</a>
+                            {% if t[6] and t[1]|trim|lower != "admin tariff" %}
                             <form method="POST" action="/tariffs/delete/{{ t[0] }}" style="display:inline;"
-                                  onsubmit="return confirm('Удалить тариф «{{ t[1] }}»? Это действие необратимо.');">
-                                <button type="submit" class="btn btn-sm btn-danger">🗑</button>
+                                  onsubmit="return confirm('Снять тариф с продажи?');">
+                                <button type="submit" class="btn btn-sm btn-secondary">Снять с продажи</button>
                             </form>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}

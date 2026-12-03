@@ -27,7 +27,8 @@ def _load_payment(db_path, payment_id):
         row = db.execute('''
             SELECT p.telegram_id, p.tariff_id, t.name, t.duration_days,
                    t.traffic_gb, t.ip_limit
-              FROM payments p JOIN tariffs t ON t.id=p.tariff_id
+              FROM payments p LEFT JOIN checkout_terms t ON t.payment_id=p.payment_id
+                AND t.telegram_id=p.telegram_id AND t.tariff_id=p.tariff_id
              WHERE p.payment_id=? AND p.tariff_id>0
         ''', (payment_id,)).fetchone()
         return dict(row) if row else None
@@ -114,6 +115,53 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subsc
         await bot.session.close()
 
 
+async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, vpn_api, notifier,
+                                     result, link, renewed, metadata, details):
+    # Notification is a separate, best-effort effect (never repeat VPN).
+    card_confirmed=False
+    try:
+        if not link:
+            link = await vpn_api.get_subscription_link(sub_id)
+        from customer_texts import render, Fragment
+        end_date = result['new_end_date'] if renewed else result['end_date']
+        if isinstance(end_date, str):
+            end_date = datetime.fromisoformat(end_date)
+        try:
+            key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
+        except sqlite3.Error:
+            LOG.warning('Could not load the key name for the Telegram card')
+            key_name = None
+        def card(*,use_default=False):
+            def part(key,**values):
+                return render(db_path,key,use_default=use_default,**values)
+            values = {
+                'key_name_line': Fragment('\n'+part('text_paid_key_name',key_name=key_name) if key_name else ''),
+                'connection_block': Fragment('\n\n'+part('text_paid_connection',subscription_url=link) if link else ''),
+                'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
+            }
+            if renewed:
+                values['added_days_line'] = Fragment('\n'+part('text_paid_added_days',duration_days=details['duration_days']) if metadata.get('subscription_id') not in (None, '') else '')
+            return part('text_paid_renew' if renewed else 'text_paid_key',**values)
+        try:
+            text = card()
+        except (ValueError,TypeError):
+            LOG.warning('Custom key card cannot be rendered; use all standard parts')
+            text = card(use_default=True)
+        if notifier is None:
+            await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
+        else:
+            await notifier(telegram_id, text)
+        card_confirmed=True
+    except Exception:
+        LOG.warning('VPN delivered but user notification failed; requires follow-up')
+    finally:
+        try:
+            from purchase_admin_notifications import customer_result
+            await asyncio.to_thread(customer_result,db_path,payment_id,card_confirmed)
+        except Exception as exc:
+            LOG.warning("Purchase notice card status not recorded: %s",type(exc).__name__)
+
+
 async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT_DB,
                                    vpn_api=None, notifier=None):
     """Return True only for completed/already-completed VPN fulfillment.
@@ -153,6 +201,8 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         return False
 
     try:
+        if details['duration_days'] is None:
+            raise ValueError('Order created without verified tariff terms; review required')
         duration = int(details['duration_days'])
         traffic = float(details['traffic_gb'] or 0)
         ip_limit = int(details['ip_limit'] or 3)
@@ -226,47 +276,6 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
             LOG.exception('Unable to mark payment for manual review')
         return False
 
-    # Notification is a separate, best-effort effect (never repeat VPN).
-    card_confirmed=False
-    try:
-        if not link:
-            link = await vpn_api.get_subscription_link(sub_id)
-        from customer_texts import render, Fragment
-        end_date = result['new_end_date'] if renewed else result['end_date']
-        if isinstance(end_date, str):
-            end_date = datetime.fromisoformat(end_date)
-        try:
-            key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
-        except sqlite3.Error:
-            LOG.warning('Could not load the key name for the Telegram card')
-            key_name = None
-        def card(*,use_default=False):
-            def part(key,**values):
-                return render(db_path,key,use_default=use_default,**values)
-            values = {
-                'key_name_line': Fragment('\n'+part('text_paid_key_name',key_name=key_name) if key_name else ''),
-                'connection_block': Fragment('\n\n'+part('text_paid_connection',subscription_url=link) if link else ''),
-                'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
-            }
-            if renewed:
-                values['added_days_line'] = Fragment('\n'+part('text_paid_added_days',duration_days=duration) if explicit_id not in (None, '') else '')
-            return part('text_paid_renew' if renewed else 'text_paid_key',**values)
-        try:
-            text = card()
-        except (ValueError,TypeError):
-            LOG.warning('Custom key card cannot be rendered; use all standard parts')
-            text = card(use_default=True)
-        if notifier is None:
-            await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
-        else:
-            await notifier(telegram_id, text)
-        card_confirmed=True
-    except Exception:
-        LOG.warning('VPN delivered but user notification failed; requires follow-up')
-    finally:
-        try:
-            from purchase_admin_notifications import customer_result
-            await asyncio.to_thread(customer_result,db_path,payment_id,card_confirmed)
-        except Exception as exc:
-            LOG.warning("Purchase notice card status not recorded: %s",type(exc).__name__)
+    await _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, vpn_api, notifier,
+                                     result, link, renewed, metadata, details)
     return True

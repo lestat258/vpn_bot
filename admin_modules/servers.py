@@ -5,8 +5,6 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
-import hashlib
-from datetime import datetime
 
 from .auth import check_auth, log_admin_action
 from encryption import encrypt
@@ -21,19 +19,6 @@ register_number_filters(templates.env)
 templates.env.filters["telemetry_time"]=time_label
 templates.env.filters["telemetry_metric"]=metric_label
 templates.env.filters["telemetry_traffic"]=traffic_label
-
-def generate_short_email(telegram_id, username=None):
-    """Генерация email для клиента"""
-    if username:
-        name_part = username[:15]
-        name_part = ''.join(c for c in name_part if c.isalnum() or c == '_')
-    else:
-        name_part = str(telegram_id)
-    if not name_part:
-        name_part = str(telegram_id)
-    hash_input = f"{telegram_id}_{datetime.now().timestamp()}"
-    hash_short = hashlib.md5(hash_input.encode()).hexdigest()[:5]
-    return f"user_{name_part}_{hash_short}"
 
 @servers_router.get("/servers", response_class=HTMLResponse)
 async def servers_page(request: Request):
@@ -97,16 +82,14 @@ async def delete_server(request: Request, server_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT name FROM servers WHERE id = ?', (server_id,))
-    server = c.fetchone()
-    if server:
-        c.execute('DELETE FROM servers WHERE id = ?', (server_id,))
-        conn.commit()
-        log_admin_action(None, 'delete_server', f'Удалён сервер: {server[0]} (ID: {server_id})')
-    conn.close()
-    return RedirectResponse("/servers?deleted=1", status_code=302)
+    from catalog_admin import remove_server
+    from urllib.parse import urlencode
+    try:
+        remove_server(DB_PATH,server_id)
+    except ValueError as exc:
+        return RedirectResponse("/servers?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"delete_server",f"Удалён сервер {server_id}")
+    return RedirectResponse("/servers?deleted=1",status_code=303)
 
 
 # vpn4us stage3: editor routes and protected token handling

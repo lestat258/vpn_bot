@@ -22,8 +22,8 @@ class FirstPurchaseTests(unittest.TestCase):
                 CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
                 CREATE TABLE promocodes(id INTEGER PRIMARY KEY,used_count INTEGER,trigger_type TEXT,code TEXT UNIQUE,discount_percent INTEGER,discount_amount REAL,valid_until TEXT,max_uses INTEGER,is_active INTEGER,trigger_params TEXT);
                 INSERT INTO promocodes(id,used_count,trigger_type,code) VALUES(1,0,'manual','FIRST');
-                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,is_active INTEGER);
-                INSERT INTO tariffs VALUES(1,'Месяц',150,30,1);
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,is_active INTEGER,traffic_gb REAL,ip_limit INTEGER);
+                INSERT INTO tariffs VALUES(1,'Месяц',150,30,1,0,3),(2,'Второй',150,30,1,0,3);
                 INSERT INTO settings VALUES('promocode_user_42','0|30');
             """)
             configure_unused(db,1,1)

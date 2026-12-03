@@ -6,7 +6,8 @@
     <a href="/servers/add" class="btn btn-primary">➕ Добавить сервер</a>
 </div>
 
-{% if deleted %}
+{% if request.query_params.get("error") %}<div class="alert alert-danger">{{ request.query_params.get("error") }}</div>{% endif %}
+{% if request.query_params.get("deleted") %}
 <div class="alert alert-success">✅ Сервер удалён</div>
 {% endif %}
 

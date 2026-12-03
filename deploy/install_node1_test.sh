@@ -72,6 +72,7 @@ cd "$app"
 password=$(runuser -u "$account" -- env VPN4US_DATA_DIR="$data" VPN4US_PAYMENT_MODE=test \
     "$app/venv/bin/python" - <<'PY'
 import secrets
+import admin_password
 
 from database import get_db, init_db
 
@@ -79,7 +80,7 @@ password = secrets.token_urlsafe(24)
 init_db()
 with get_db() as conn:
     conn.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)", [
-        ("admin_username", "admin"), ("admin_password", password), ("first_login", "true"),
+        ("admin_username", "admin"), ("admin_password", admin_password.encode(password)), ("first_login", "true"),
     ])
 print(password)
 PY

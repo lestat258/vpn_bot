@@ -28,6 +28,9 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.path=Path(tmp.name)/"db.sqlite"
         with closing(sqlite3.connect(self.path)) as db,db:
             db.executescript("""
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,
+                    traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                INSERT INTO tariffs VALUES(1,'Test',100,30,0,3,1);
                 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE user_promocodes(id INTEGER PRIMARY KEY,user_id INTEGER,promocode_id INTEGER,
                     code TEXT,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,

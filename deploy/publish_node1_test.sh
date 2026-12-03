@@ -41,7 +41,9 @@ fi
 read -r -p 'Email для сертификата Let’s Encrypt: ' email </dev/tty
 [[ $email =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || fail 'Укажи корректный email.'
 
+cd /opt/vpn4us-test
 runuser -u vpn4us-test -- /opt/vpn4us-test/venv/bin/python - <<'PY'
+import admin_password
 import getpass
 import sqlite3
 
@@ -53,10 +55,10 @@ with sqlite3.connect(path, uri=True, timeout=10) as db:
     if current.get("first_login") == "true":
         password = getpass.getpass("Новый пароль тестовой админки (от 12 символов): ")
         again = getpass.getpass("Повтори новый пароль: ")
-        if len(password) < 12 or password != again or password == current["admin_password"]:
+        if len(password) < 12 or password != again or admin_password.verify(current["admin_password"],password):
             raise SystemExit("Пароли не совпадают или не подходят.")
         db.executemany("UPDATE settings SET value=? WHERE key=?",
-                       ((password, "admin_password"), ("false", "first_login")))
+                       ((admin_password.encode(password), "admin_password"), ("false", "first_login")))
 print("Пароль для публичной админки готов.")
 PY
 systemctl restart vpn4us-test-admin.service

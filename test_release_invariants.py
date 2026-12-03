@@ -52,8 +52,13 @@ class ReleaseSafety(unittest.TestCase):
         assigns = [n for n in ast.walk(method) if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == 'subscription_id' for t in n.targets)]
         self.assertEqual(len(assigns), 1)
-        self.assertIsInstance(assigns[0].value, ast.Name)
-        self.assertEqual(assigns[0].value.id, '_vpn4us_sub_pk')
+        call = assigns[0].value.value
+        self.assertEqual(call.args[0].id, '_save_verified_subscription')
+        save = next(n for n in tree.body if getattr(n, 'name', '') == '_save_verified_subscription')
+        returned = next(n.value.id for n in ast.walk(save) if isinstance(n, ast.Return))
+        pk = next(n.value for n in ast.walk(save) if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == returned for t in n.targets))
+        self.assertEqual(pk.attr, 'lastrowid')
 
     def test_no_duplicate_or_service_inbound(self):
         selected = [inbound(92), inbound(100), inbound(95, present=False)]

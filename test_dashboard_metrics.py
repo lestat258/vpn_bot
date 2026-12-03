@@ -27,8 +27,8 @@ class DashboardTests(unittest.TestCase):
                     (8,'new','paid',2,'2026-11-26 13:00:00'),
                     (9,'free','paid',0,'2026-11-26 13:00:00'),
                     (10,'pending','pending',3,'2026-11-26 13:00:00');
-                CREATE TABLE payment_processing(payment_id TEXT,is_legacy INT,refund_state TEXT);
-                INSERT INTO payment_processing VALUES('old',1,'full_done'),('new',0,'full_done');
+                CREATE TABLE payment_processing(payment_id TEXT,is_legacy INT,refund_state TEXT,created_at TEXT);
+                INSERT INTO payment_processing(payment_id,is_legacy,refund_state) VALUES('old',1,'full_done'),('new',0,'full_done');
                 """)
             now=datetime(2026,11,26,15,tzinfo=timezone.utc)
             out=dashboard_data(path,now)

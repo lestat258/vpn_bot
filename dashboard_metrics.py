@@ -118,7 +118,7 @@ def dashboard_data(path, now=None):
         counts = dict(db.execute("""
             SELECT date(p.created_at,'+3 hours'), COUNT(*) FROM payments p LEFT JOIN payment_processing j USING(payment_id)
             WHERE p.status='paid' AND p.amount_rub>0 AND COALESCE(j.refund_state,'none')='none' AND date(p.created_at,'+3 hours') BETWEEN ? AND ?
-            GROUP BY date(created_at,'+3 hours')
+            GROUP BY date(p.created_at,'+3 hours')
         """,(date_ago(6),today.isoformat())).fetchall())
         daily = [{"date":date_ago(i),"count":counts.get(date_ago(i),0)} for i in range(6,-1,-1)]
         peak = max(1,max(i["count"] for i in daily))

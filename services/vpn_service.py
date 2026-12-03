@@ -12,13 +12,55 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Tuple
 import uuid
-import re
 
 from xui_client import XUIClient
 from server_manager import server_manager
 from utils import generate_short_email, find_subid_by_email
 
 logger = logging.getLogger(__name__)
+
+def _automatic_subscription_base(xui, panel_url):
+    from urllib.parse import urlsplit, urlunsplit
+    result = xui._request('POST', '/panel/api/setting/all')
+    settings = (result.get('obj') or {}) if result and result.get('success') else {}
+    parsed = urlsplit(panel_url)
+    host = parsed.hostname
+    if not host or parsed.scheme not in ('http', 'https'):
+        raise ValueError("Некорректный адрес панели")
+    if ':' in host:
+        host = f'[{host}]'
+    port = int(settings.get('subPort', 2096))
+    if not 1 <= port <= 65535:
+        raise ValueError("Некорректный порт подписки")
+    # Panels configured without an explicit port can sit behind a reverse proxy.
+    authority = f'{host}:{port}' if parsed.port is not None else host
+    path = '/' + str(settings.get('subPath', '/pod/')).strip('/')
+    return urlunsplit((parsed.scheme, authority, path.rstrip('/') + '/', '', ''))
+
+
+def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, link,
+                                end, expiry_ms, inbound_ids, issue_id, issued_terms):
+    from vpn_issue_journal import finalize_issue
+    from subscription_expiry_evidence import record
+    from manual_key_terms import record_terms
+    end_text = end.isoformat() if end is not None else ""
+    memberships = sorted(set(map(int, inbound_ids)))
+    if not memberships or memberships[0] <= 0:
+        raise ValueError("Invalid verified inbound IDs")
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        cursor = db.execute("""INSERT INTO subscriptions
+            (telegram_id,tariff_id,server_id,xui_client_uid,xui_subid,xui_email,end_date,
+             is_active,managed_by_vpn4us,sub_url) VALUES(?,?,?,?,?,?,?,1,1,?)""",
+            (owner,tariff_id,server_id,uid,subid,email,end_text,link))
+        sid = cursor.lastrowid
+        db.executemany("""INSERT INTO subscription_inbound_memberships
+            (subscription_id,server_id,inbound_id) VALUES(?,?,?)""",
+            [(sid,server_id,inbound_id) for inbound_id in memberships])
+        record_terms(db,sid,*issued_terms)
+        finalize_issue(cursor,issue_id,server_id,owner,email,sid,uid,subid)
+        record(db,sid,end_text,expiry_ms,"issue")
+        return sid
+
 
 def _renew(subscription_id, days, tariff_id):
     from subscription_renewal import renew_subscription
@@ -38,6 +80,7 @@ class VPNService:
         server_id: Optional[int] = None, *, allow_additional_key: bool = False, manual_issue: bool = False
     ) -> Dict[str, Any]:
         """Создает новую VPN подписку на ВСЕХ активных инбаундах сервера"""
+        xui = None
         try:
             if manual_issue:
                 from manual_key_terms import validate_terms, require_schema, admin_tariff
@@ -92,7 +135,7 @@ class VPNService:
 
             end_date = None if manual_issue and days == 0 else datetime.now() + timedelta(days=days)
             expiry_timestamp = 0 if end_date is None else int(end_date.timestamp() * 1000)
-            from subscription_expiry_evidence import compatible,record
+            from subscription_expiry_evidence import compatible
             if not compatible(end_date.isoformat() if end_date is not None else "",expiry_timestamp):
                 raise ValueError("Unsupported expiry timezone")
 
@@ -107,18 +150,8 @@ class VPNService:
             logger.info(f"📋 Найдено активных инбаундов: {len(inbound_ids)}")
             logger.info(f"📋 ID инбаундов: {inbound_ids}")
 
-            # ============ ПОЛУЧАЕМ НАСТРОЙКИ ПОДПИСКИ ИЗ ПАНЕЛИ ============
-            settings = await asyncio.to_thread(xui._request, 'POST', '/panel/api/setting/all')
-            sub_path = '/pod/'
-            sub_port = 2096
-            
-            if settings and settings.get('success'):
-                obj = settings.get('obj', {})
-                sub_path = obj.get('subPath', '/pod/')
-                sub_port = obj.get('subPort', 2096)
-                logger.info(f"📌 Настройки подписки из панели:")
-                logger.info(f"   subPath: {sub_path}")
-                logger.info(f"   subPort: {sub_port}")
+            if not _stage5_base:
+                automatic_base = await asyncio.to_thread(_automatic_subscription_base, xui, best_server['url'])
 
             # ============ СОЗДАЕМ КЛИЕНТА ============
             from vpn_creation_guard import gb_to_bytes, assert_absent_on_all_inbounds
@@ -144,8 +177,8 @@ class VPNService:
             from vpn_issue_journal import start_issue
             _vpn4us_issue_id = start_issue(DB_PATH, telegram_id, int(best_server['id']), email, tariff_id,
                                             allow_additional_key=allow_additional_key)
-            result = await asyncio.to_thread(xui._request, 'POST', '/panel/api/clients/add', client_data,
-                                             **({"retries": 1} if manual_issue else {}))
+            await asyncio.to_thread(xui._request, 'POST', '/panel/api/clients/add', client_data,
+                                             retries=1)
 
             # stage7c: no fallback, no whole-inbound writes, never auto-retry
             from vpn_client_verify import confirm_vless_client
@@ -163,39 +196,13 @@ class VPNService:
 
             if not subid:
                 raise RuntimeError("3x-ui не подтвердила SubID клиента")
-                logger.warning(f"⚠️ subId не найден, генерируем: {subid}")
 
             logger.info(f"✅ Клиент {email} создан на {len(inbound_ids)} инбаундах")
 
-            # ============ ФОРМИРУЕМ ПРАВИЛЬНУЮ ССЫЛКУ ============
-            # Берем базовый домен из URL сервера
-            base_url = best_server['url']
-            
-            # Извлекаем протокол и домен с портом
-            # Пример: https://panel.example.invalid:443/admin-path
-            match = re.match(r'(https?://[^/:]+(?::\d+)?)', base_url)
-            if match:
-                domain_part = match.group(1)
-                # Заменяем порт панели на порт подписки
-                domain_part = re.sub(r':\d+$', f':{sub_port}', domain_part)
-                logger.info(f"📌 Домен с портом подписки: {domain_part}")
-            else:
-                # Если не удалось распарсить, берем как есть
-                domain_part = base_url.split('/panel')[0].split('/api')[0].rstrip('/')
-                domain_part = re.sub(r':\d+$', f':{sub_port}', domain_part)
-                logger.warning(f"⚠️ Не удалось распарсить URL, используем: {domain_part}")
-            
-            # Формируем путь подписки
-            if not sub_path.startswith('/'):
-                sub_path = '/' + sub_path
-            if not sub_path.endswith('/'):
-                sub_path = sub_path + '/'
-            
-            # Собираем полную ссылку
             if _stage5_base:
                 sub_url = build_subscription_link(_stage5_base, subid)
             else:
-                sub_url = f"{domain_part}{sub_path}{subid}"
+                sub_url = automatic_base + subid
             logger.info("📌 Сформирована HTTPS-ссылка подписки")
 
             # Сохраняем подписку в БД
@@ -207,44 +214,10 @@ class VPNService:
                 minimum_expiry_ms=expiry_timestamp, **verification_terms,
             )
             real_uuid, subid = confirmed['uuid'], confirmed['subid']
-            conn = sqlite3.connect(DB_PATH)
-            c = conn.cursor()
-            c.execute('''
-                INSERT INTO subscriptions (telegram_id, tariff_id, xui_client_uid, xui_email, end_date, is_active, sub_url)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
-            ''', (telegram_id, tariff_id, real_uuid or subid, email, end_date.isoformat() if end_date is not None else "", sub_url))
-            # vpn4us stage6a: mark new subscription as product-owned
-            _vpn4us_sub_pk = c.lastrowid
-            if not isinstance(_vpn4us_sub_pk, int) or _vpn4us_sub_pk <= 0:
-                raise RuntimeError('Subscription insert did not return a valid row ID')
-            _vpn4us_sid = int(best_server['id'])
-            if _vpn4us_sid <= 0 or not isinstance(subid, str) or not subid:
-                raise RuntimeError('Subscription ownership metadata unavailable')
-            _vpn4us_initial = sorted(set(int(_iid) for _iid in inbound_ids))
-            if not _vpn4us_initial or any(_iid <= 0 for _iid in _vpn4us_initial):
-                raise RuntimeError('Initial managed inbound list invalid')
-            c.execute(
-                'UPDATE subscriptions SET server_id=?, managed_by_vpn4us=1, xui_subid=? WHERE id=?',
-                (_vpn4us_sid, subid, _vpn4us_sub_pk)
-            )
-            if c.rowcount != 1:
-                raise RuntimeError('Could not persist subscription ownership')
-            c.executemany(
-                'INSERT INTO subscription_inbound_memberships '
-                '(subscription_id, server_id, inbound_id) VALUES (?,?,?)',
-                [(_vpn4us_sub_pk, _vpn4us_sid, _iid) for _iid in _vpn4us_initial]
-            )
-            subscription_id = _vpn4us_sub_pk
-            if manual_issue:
-                from manual_key_terms import record_terms
-                record_terms(conn, subscription_id, days, traffic_gb, ip_limit)
-            # vpn4us stage7d: finalize in same subscription transaction
-            from vpn_issue_journal import finalize_issue
-            finalize_issue(c, _vpn4us_issue_id, int(best_server['id']), telegram_id,
-                           email, _vpn4us_sub_pk, real_uuid, subid)
-            record(conn,subscription_id,end_date.isoformat() if end_date is not None else "",expiry_timestamp,"issue")
-            conn.commit()
-            conn.close()
+            subscription_id = await asyncio.to_thread(
+                _save_verified_subscription, telegram_id, tariff_id, best_server['id'], email,
+                real_uuid, subid, sub_url, end_date, expiry_timestamp, inbound_ids, _vpn4us_issue_id,
+                (days, traffic_gb, client_data['client']['limitIp']))
 
             return {
                 'success': True,
@@ -263,6 +236,9 @@ class VPNService:
             import traceback
             logger.error(traceback.format_exc())
             return {'success': False, 'error': str(e)}
+        finally:
+            if xui is not None:
+                xui.session.close()
 
     @staticmethod
     async def extend_subscription(
