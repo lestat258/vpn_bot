@@ -194,7 +194,7 @@ async def select(event,state,kind,ids=""):
 
 
 def register(router,admin_id):
-    @router.callback_query(F.data.startswith(PREFIX))
+    @router.callback_query(F.data.startswith("bc23_"))
     async def action(callback:types.CallbackQuery,state:FSMContext):
         if not private_admin(callback,admin_id) or not callback_is_current(callback):
             await callback.answer("Откройте актуальный раздел админки.",show_alert=True)
