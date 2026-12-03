@@ -95,6 +95,20 @@ class IconTests(unittest.TestCase):
         self.assertNotIn("🦄",decorate_html("🦄 Тест"))
         self.assertIn(ICONS["profile"],decorate_html("&#128219; Имя"))
     
+    def test_all_default_templates_have_no_unstyled_ui_glyphs(self):
+        import re
+        from bot_text_defaults import DEFAULT_TEXTS
+        from bot_icons import EMOJI,TEXT_SYMBOLS
+        for key,source in DEFAULT_TEXTS.items():
+            with self.subTest(template=key):
+                styled=decorate_html(source)
+                visible=re.sub(r"<(tg-emoji|code|pre|a)\b[^>]*>.*?</\1>", "", styled, flags=re.S)
+                visible=re.sub(r"<[^>]+>","",visible)
+                self.assertFalse(any(m.group() not in TEXT_SYMBOLS and not
+                    (len(m.group())==1 and 0x2300<=ord(m.group())<=0x23ff)
+                    for m in EMOJI.finditer(visible)),key)
+                self.assertEqual(decorate_html(styled),styled)
+
     def test_callback_alert_uses_plain_text(self):
         from aiogram.methods import AnswerCallbackQuery
         result=decorate_method(AnswerCallbackQuery(callback_query_id="x",text="⛔ Доступ запрещён",show_alert=True))
