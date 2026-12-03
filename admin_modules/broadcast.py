@@ -132,9 +132,10 @@ async def broadcast_page(request: Request):
         return RedirectResponse("/")
     return page(request)
 
-async def bounded_form_request(request):
+async def bounded_form_request(request,limit=None):
     """Bound even chunked uploads before handing bytes to the multipart parser."""
-    limit=MAX_PHOTO_BYTES+65536
+    if limit is None:
+        limit=MAX_PHOTO_BYTES+65536
     length=request.headers.get("content-length")
     if length is not None:
         if not length.isascii() or not length.isdigit() or len(length)>10:
@@ -229,7 +230,7 @@ async def test_broadcast(request: Request):
     global last_test_send
     if not check_auth(request):
         return RedirectResponse("/",status_code=303)
-    bounded=await bounded_form_request(request)
+    bounded=await bounded_form_request(request,limit=8192)
     session=request.cookies["session_id"]
     async with bounded.form(max_files=0,max_fields=2) as form:
         if not previews.check(session,form.get("csrf","")):
@@ -258,12 +259,14 @@ async def test_broadcast(request: Request):
 async def send_broadcast(request: Request):
     if not check_auth(request):
         return RedirectResponse("/",status_code=303)
-    form=await request.form()
+    bounded=await bounded_form_request(request,limit=8192)
     session=request.cookies["session_id"]
-    if not previews.check(session,form.get("csrf","")):
-        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    async with bounded.form(max_files=0,max_fields=2) as form:
+        if not previews.check(session,form.get("csrf","")):
+            return PlainTextResponse("Invalid CSRF token",status_code=403)
+        token=str(form.get("preview_token",""))
     try:
-        payload,kind,ids,targets=previews.take(session,form.get("preview_token",""))
+        payload,kind,ids,targets=previews.take(session,token)
         message,photo,button=payload
         if targets!=recipients(kind,ids):
             raise ValueError("Список получателей изменился. Повторите предпросмотр.")

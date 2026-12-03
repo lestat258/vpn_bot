@@ -1,6 +1,12 @@
 """Offline test delivery and button policy."""
+import asyncio
+import logging
 import unittest
-from unittest.mock import AsyncMock
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from test_renewal_checkout import load_functions
 from broadcast_content import validate_button, configured_admin_id, deliver_content
 from admin_broadcast import Previews
 
@@ -47,6 +53,48 @@ class ContentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(bot.send_photo.await_args.kwargs["caption"])
         self.assertEqual(bot.send_photo.await_args.kwargs["chat_id"],123)
         self.assertEqual(bot.send_photo.await_args.kwargs["reply_markup"].inline_keyboard[0][0].text,button[0])
+
+
+class TestRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_only_preview_uses_server_payload_and_keeps_confirm_token(self):
+        p=Previews()
+        payload=("approved",b"jpeg",("Сайт","https://vpn4us.ru"))
+        token=p.create("session",payload,"active","",(123,456))
+        fields={"csrf":p.csrf("session"),"preview_token":token,
+                "telegram_id":"999","message":"tampered"}
+        @asynccontextmanager
+        async def form(**kwargs):
+            yield fields
+        bounded=AsyncMock(return_value=SimpleNamespace(form=form))
+        auth=Mock(return_value=False)
+        send=AsyncMock()
+        preview_page=Mock(return_value="preview")
+        page=Mock(return_value="error")
+        env=load_functions("admin_modules/broadcast.py",{"test_broadcast"},dict(
+            Request=object,check_auth=auth,bounded_form_request=bounded,
+            previews=p,test_send_lock=asyncio.Lock(),last_test_send=None,
+            time=SimpleNamespace(monotonic=lambda:100),asyncio=asyncio,
+            send_admin_preview=send,preview_page=preview_page,page=page,
+            LOG=logging.getLogger(__name__),PlainTextResponse=PlainTextResponse,
+            RedirectResponse=RedirectResponse))
+        route=env["test_broadcast"]
+        request=SimpleNamespace(cookies={"session_id":"session"})
+        self.assertEqual((await route(request)).status_code,303)
+        bounded.assert_not_awaited()
+        auth.return_value=True
+        fields["csrf"]="wrong"
+        self.assertEqual((await route(request)).status_code,403)
+        send.assert_not_awaited()
+        fields["csrf"]=p.csrf("session")
+        self.assertEqual(await route(request),"preview")
+        send.assert_awaited_once_with(*payload)
+        self.assertEqual(p.peek("session",token)[0],payload)
+        self.assertEqual(await route(request),"preview")
+        self.assertEqual(preview_page.call_args.kwargs["status"],429)
+        self.assertEqual(send.await_count,1)
+        p.take("session",token)
+        self.assertEqual(await route(request),"error")
+        self.assertEqual(send.await_count,1)
 
 
 if __name__=="__main__":
