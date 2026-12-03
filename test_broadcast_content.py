@@ -58,7 +58,7 @@ class ContentTests(unittest.IsolatedAsyncioTestCase):
 class TestRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_only_preview_uses_server_payload_and_keeps_confirm_token(self):
         p=Previews()
-        payload=("approved",b"jpeg",("Сайт","https://vpn4us.ru"))
+        payload=("approved",b"jpeg",("Сайт","https://vpn4us.ru"),200)
         token=p.create("session",payload,"active","",(123,456))
         fields={"csrf":p.csrf("session"),"preview_token":token,
                 "telegram_id":"999","message":"tampered"}
@@ -87,7 +87,7 @@ class TestRouteTests(unittest.IsolatedAsyncioTestCase):
         send.assert_not_awaited()
         fields["csrf"]=p.csrf("session")
         self.assertEqual(await route(request),"preview")
-        send.assert_awaited_once_with(*payload)
+        send.assert_awaited_once_with(*payload[:3])
         self.assertEqual(p.peek("session",token)[0],payload)
         self.assertEqual(await route(request),"preview")
         self.assertEqual(preview_page.call_args.kwargs["status"],429)

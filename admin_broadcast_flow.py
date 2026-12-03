@@ -18,6 +18,7 @@ from admin_form_navigation import private_admin, callback_is_current, tracked_id
 from broadcast_content import validate_button, deliver_content
 from broadcast_delivery import enqueue_broadcast
 from broadcast_media import normalize_photo, MAX_PHOTO_BYTES
+from broadcast_schedule import parse_schedule, schedule_label
 from form_navigation import FORM_SCREEN, is_current_screen, menu_navigation
 from screen_navigation import render_screen, render_command, clean_form_input, technical_notice
 from runtime_config import DB_PATH
@@ -53,9 +54,11 @@ def audiences_keyboard():
                     +[[("Отмена",CANCEL)]])
 
 
-def confirmation_keyboard():
+def confirmation_keyboard(due=None):
     return keyboard([[("Отправить тест администратору",PREFIX+"test")],
-                     [("Подтвердить рассылку",PREFIX+"send")],
+                     [("Запланировать рассылку" if due is not None else "Подтвердить рассылку",PREFIX+"send")],
+                     [("Изменить время" if due is not None else "Отложить отправку",PREFIX+"schedule")],
+                     *([ [("Отправить сразу",PREFIX+"now")] ] if due is not None else []),
                      [("Выбрать другую аудиторию",PREFIX+"audiences")],
                      [("Отмена",CANCEL)]])
 
@@ -166,6 +169,7 @@ def summary(data):
     button=data.get("button")
     lines=["<b>Подтверждение рассылки</b>",
            f"Получатели: {escape(AUDIENCES[data['kind']])} · {len(data['targets'])}",
+           "Отправка: "+schedule_label(data.get("due_at")),
            "Изображение: "+("прикреплено" if data["photo"] is not None else "нет"),
            "Текст: "+(escape(plain) if plain else "без подписи")]
     if button:
@@ -186,7 +190,7 @@ async def select(event,state,kind,ids=""):
                    audiences_keyboard(),fields)
         return
     fields.update(kind=kind,ids=ids,targets=targets)
-    await show(event,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(),fields)
+    await show(event,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
 
 
 def register(router,admin_id):
@@ -230,7 +234,22 @@ def register(router,admin_id):
             else:
                 await select(callback,state,kind)
             return
+        if current==AdminBroadcast.schedule.state and value==PREFIX+"back_confirm":
+            await callback.answer()
+            await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
+            return
         if current==AdminBroadcast.confirm.state:
+            if value==PREFIX+"schedule":
+                await callback.answer()
+                await show(callback,state,AdminBroadcast.schedule,
+                           "Введите дату и время по Москве (UTC+3): ДД.ММ.ГГГГ ЧЧ:ММ. Не более 90 дней вперёд.",
+                           keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
+                return
+            if value==PREFIX+"now":
+                await callback.answer()
+                fields["due_at"]=None
+                await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(),fields)
+                return
             if value==PREFIX+"audiences":
                 await callback.answer()
                 await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
@@ -250,7 +269,7 @@ def register(router,admin_id):
                 except Exception as exc:
                     LOG.warning("Telegram broadcast test not confirmed: %s",type(exc).__name__)
                     notice="\n\nТест не подтверждён. Проверьте личный чат."
-                await show(callback,state,AdminBroadcast.confirm,summary(fields)+notice,confirmation_keyboard(),fields)
+                await show(callback,state,AdminBroadcast.confirm,summary(fields)+notice,confirmation_keyboard(fields.get("due_at")),fields)
                 return
             if value==PREFIX+"send":
                 await callback.answer("Проверяю аудиторию")
@@ -264,8 +283,8 @@ def register(router,admin_id):
                 # Consume the draft before starting an irreversible delivery.
                 await state.clear()
                 try:
-                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"])
-                    result=f"Рассылка #{bid} принята к обработке. Результаты — в истории веб-админки."
+                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"],due_at=fields.get("due_at"))
+                    result=f"Рассылка #{bid} принята. Отправка: {schedule_label(fields.get('due_at'))}. Результаты — в истории веб-админки."
                 except Exception as exc:
                     LOG.warning("Telegram broadcast enqueue not confirmed: %s",type(exc).__name__)
                     result="Создание рассылки не подтверждено. Проверьте историю. Не повторяйте отправку вслепую."
@@ -332,6 +351,28 @@ def register(router,admin_id):
             await finish(message,state,"Рассылка отменена.")
             return
         await select(message,state,"individual",message.text or "")
+
+    @router.message(AdminBroadcast.schedule)
+    async def schedule_message(message:types.Message,state:FSMContext):
+        if not private_admin(message,admin_id):
+            return
+        fields=await state.get_data()
+        if not draft_fresh(fields) or not is_current_screen(message,fields.get(FORM_SCREEN),command=True):
+            await state.clear()
+            return
+        if message.text=="/cancel":
+            await finish(message,state,"Рассылка отменена.")
+            return
+        try:
+            due=parse_schedule(message.text or "")
+            if due is None:
+                raise ValueError("Укажите дату и время")
+        except ValueError as exc:
+            await show(message,state,AdminBroadcast.schedule,escape(str(exc)),
+                       keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
+            return
+        fields["due_at"]=due
+        await show(message,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(due),fields)
 
     @router.message(AdminBroadcast.audience)
     @router.message(AdminBroadcast.confirm)

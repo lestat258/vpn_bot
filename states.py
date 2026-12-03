@@ -79,3 +79,4 @@ class AdminBroadcast(StatesGroup):
     audience = State()
     individual = State()
     confirm = State()
+    schedule = State()

@@ -86,6 +86,21 @@ class BroadcastQueueTests(unittest.TestCase):
         q.next_job(self.path,100)
         self.assertEqual(self.states(bid),{1:"pending",2:"pending"})
 
+    def test_journal_pages_and_counts(self):
+        bid=self.enqueue()
+        q.next_job(self.path,100)
+        uid=q.claim_recipient(self.path,bid,101)
+        q.record(self.path,bid,uid,"sent",None,102)
+        data=q.delivery_page(self.path,bid,1,1)
+        self.assertEqual(data["counts"],{"pending":1,"sent":1})
+        self.assertEqual(data["pages"],2)
+        self.assertEqual(data["rows"][0][0],1)
+        self.assertIsNone(q.delivery_page(self.path,1))
+
+    def test_past_schedule_rejected(self):
+        with self.assertRaises(ValueError):
+            self.enqueue(due_at=99)
+
     def test_duplicate_delivery_result_rejected(self):
         bid=self.enqueue()
         q.next_job(self.path,100)

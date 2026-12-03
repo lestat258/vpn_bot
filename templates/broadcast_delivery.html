@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+{% set labels={'pending':'Ожидает','sending':'Отправляется','sent':'Доставлено','failed':'Отклонено Telegram','unknown':'Не подтверждено','skipped':'Пропущено'} %}
+{% set reasons={'interrupted':'Прервано при перезапуске','unconfirmed':'Нет подтверждения Telegram','telegram_rejected':'Отказ Telegram','audience_changed':'Изменились условия аудитории','user_unavailable':'Пользователь недоступен','expired_schedule':'Срок отправки истёк','cancelled':'Рассылка отменена'} %}
+<div class="page-header"><h1>Рассылка #{{ delivery.id }}</h1></div>
+<div class="card"><div class="card-body">
+<p>Отправка: <strong>{{ delivery.due|schedule_label }}</strong></p>
+<p>Всего: {{ delivery.total|ru_number }}</p>
+{% for state,label in labels.items() %}<p>{{ label }}: {{ delivery.counts.get(state,0)|ru_number }}</p>{% endfor %}
+{% if delivery.status=='pending' and delivery.completed is none %}
+<form method="post" action="/broadcast/{{ delivery.id }}/cancel" onsubmit="return confirm('Отменить ожидающую рассылку?')">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-danger" type="submit">Отменить рассылку</button>
+</form>
+{% endif %}
+<p class="text-muted">Доставлено — подтверждение API, не факт прочтения. Неопределённые доставки не повторяются автоматически.</p>
+</div></div>
+<div class="card"><div class="card-body"><div class="table-wrapper"><table class="table mobile-records">
+<thead><tr><th>Telegram ID</th><th>Статус</th><th>Причина</th><th>Время (МСК)</th></tr></thead>
+<tbody>{% for r in delivery.rows %}<tr><td data-label="Telegram ID">{{ r[0] }}</td><td data-label="Статус">{{ labels.get(r[1],r[1]) }}</td><td data-label="Причина">{{ reasons.get(r[2],'—') }}</td><td data-label="Время">{{ r[3]|schedule_label }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<p>Страница {{ delivery.page }} из {{ delivery.pages }}</p>
+{% if delivery.page > 1 %}<a class="btn btn-secondary" href="?p={{ delivery.page-1 }}">Назад</a>{% endif %}
+{% if delivery.page < delivery.pages %}<a class="btn btn-secondary" href="?p={{ delivery.page+1 }}">Далее</a>{% endif %}
+<a class="btn btn-secondary" href="/broadcast">К рассылкам</a>
+</div></div>
+{% endblock %}

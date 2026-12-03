@@ -32,11 +32,25 @@ def enqueue_broadcast(message,kind,targets,photo=None,button=None,*,ids="",due_a
     return queue.enqueue(DB_PATH,message,kind,ids,targets,photo,button,due_at)
 
 
+async def db_call(fn,*args):
+    # A cancelled coroutine must not release the worker lock while a SQLite
+    # mutation is still running in a background thread.
+    task=asyncio.create_task(asyncio.to_thread(fn,*args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            await task
+        except Exception as exc:
+            LOG.warning("Broadcast DB operation interrupted: %s",type(exc).__name__)
+        raise
+
+
 async def deliver_job(bot,job,path):
     from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest, TelegramForbiddenError
     bid,message,photo,button=job
     while True:
-        uid=await asyncio.to_thread(queue.claim_recipient,path,bid,int(time.time()))
+        uid=await db_call(queue.claim_recipient,path,bid,int(time.time()))
         if uid is None:
             break
         state,reason="unknown","unconfirmed"
@@ -56,9 +70,9 @@ async def deliver_job(bot,job,path):
             raise
         except Exception as exc:
             LOG.warning("Broadcast %s delivery unconfirmed: %s",bid,type(exc).__name__)
-        await asyncio.to_thread(queue.record,path,bid,uid,state,reason,int(time.time()))
+        await db_call(queue.record,path,bid,uid,state,reason,int(time.time()))
         await asyncio.sleep(0.1)
-    await asyncio.to_thread(queue.finish,path,bid,int(time.time()))
+    await db_call(queue.finish,path,bid,int(time.time()))
 
 
 async def broadcast_worker(bot,path=DB_PATH):
@@ -72,9 +86,9 @@ async def broadcast_worker(bot,path=DB_PATH):
                 await asyncio.sleep(5)
         while True:
             try:
-                await asyncio.to_thread(queue.recover_interrupted,path,int(time.time()))
+                await db_call(queue.recover_interrupted,path,int(time.time()))
                 while True:
-                    job=await asyncio.to_thread(queue.next_job,path,int(time.time()))
+                    job=await db_call(queue.next_job,path,int(time.time()))
                     if job is None:
                         await asyncio.sleep(5)
                     else:

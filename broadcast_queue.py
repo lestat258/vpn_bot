@@ -11,9 +11,9 @@ from contextlib import contextmanager, closing
 from admin_broadcast import select_audience, validate_message
 from broadcast_content import validate_button
 from broadcast_media import MAX_PHOTO_BYTES
+from broadcast_schedule import MAX_DELAY
 
 MAX_PENDING_JOBS = 20
-MAX_DELAY = 90 * 86400
 MAX_LATENESS = 86400
 FINAL = ("sent", "failed", "unknown", "skipped")
 
@@ -46,7 +46,7 @@ def ensure_schema(db):
 def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,now=None):
     now=int(time.time()) if now is None else int(now)
     due=now if due_at is None else due_at
-    if type(due) is not int or not now-60<=due<=now+MAX_DELAY:
+    if type(due) is not int or not now<=due<=now+MAX_DELAY or (due_at is not None and due<=now):
         raise ValueError("Некорректное время рассылки")
     if photo is not None and (not isinstance(photo,bytes) or not 0<len(photo)<=MAX_PHOTO_BYTES):
         raise ValueError("Некорректное изображение")
@@ -96,6 +96,7 @@ def next_job(path,now):
             return None
         bid,due,ids,photo,button,message,kind=row
         db.execute("UPDATE broadcasts SET status='sending' WHERE id=?",(bid,))
+        update_counts(db,bid)
         if now-due>MAX_LATENESS:
             db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='expired_schedule',
                 updated_at=? WHERE broadcast_id=? AND state='pending'""",(now,bid))
@@ -176,3 +177,27 @@ def cancel(path,bid,now):
         db.execute("UPDATE broadcasts SET status='cancelled' WHERE id=?",(bid,))
         db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?,photo=NULL,button_json=NULL,message=''
             WHERE broadcast_id=?""",(now,bid))
+
+
+def delivery_page(path,bid,page=1,page_size=100):
+    """Read-only journal with bounded pagination; no credentials or message bytes."""
+    if type(bid) is not int or bid<=0 or type(page) is not int or not 1<=page<=100:
+        raise ValueError("Некорректный номер страницы")
+    with closing(sqlite3.connect(path,timeout=10)) as db:
+        db.execute("PRAGMA query_only=ON")
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_queue_v23'").fetchone()
+        if not exists:
+            return None
+        row=db.execute("""SELECT b.id,b.status,q.due_at,q.completed_at
+            FROM broadcasts b JOIN broadcast_queue_v23 q ON q.broadcast_id=b.id WHERE b.id=?""",(bid,)).fetchone()
+        if row is None:
+            return None
+        counts=dict(db.execute("""SELECT state,COUNT(*) FROM broadcast_recipients_v23
+            WHERE broadcast_id=? GROUP BY state""",(bid,)))
+        total=sum(counts.values())
+        rows=db.execute("""SELECT telegram_id,state,reason,updated_at FROM broadcast_recipients_v23
+            WHERE broadcast_id=? ORDER BY telegram_id LIMIT ? OFFSET ?""",
+            (bid,page_size,(page-1)*page_size)).fetchall()
+        return {"id":row[0],"status":row[1],"due":row[2],"completed":row[3],
+                "counts":counts,"total":total,"rows":rows,"page":page,
+                "pages":max(1,(total+page_size-1)//page_size)}
