@@ -1,0 +1,138 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import Mock, patch
+from expired_key_restore import ensure_schema,restore,state_for,blocks_membership_sync
+from subscription_renewal import DAY_MS
+
+NOW=1800000000000
+UID="12345678-1234-4234-8234-123456789abc"
+EMAIL="user_test"
+SUB="old-sub"
+
+class RestoreTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"db"
+        self.old=NOW-8*DAY_MS
+        self.end=datetime.fromtimestamp(self.old/1000,timezone.utc).isoformat()
+        self.saved=dict(email=EMAIL,id=UID,subId=SUB,enable=False,expiryTime=self.old,
+                        totalGB=1000000,limitIp=0,flow="",security="auto",tgId=0,
+                        comment="",group="",reset=0,limitHwid=0)
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+            CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,server_id INTEGER,xui_email TEXT,xui_client_uid TEXT,xui_subid TEXT,end_date TEXT,tariff_id INTEGER,is_active INTEGER,auto_renew INTEGER,managed_by_vpn4us INTEGER,sub_url TEXT);
+            CREATE TABLE users(telegram_id INTEGER,is_blocked INTEGER);
+            INSERT INTO users VALUES(10,0),(11,0);
+            CREATE TABLE servers(id INTEGER PRIMARY KEY,url TEXT,api_token TEXT,is_active INTEGER);
+            INSERT INTO servers VALUES(2,'https://panel.invalid','fake',1);
+            CREATE TABLE vpn4us_issue_journal(subscription_id INTEGER,state TEXT,telegram_id INTEGER,server_id INTEGER,email TEXT,client_uuid TEXT,subid TEXT);
+            CREATE TABLE subscription_inbound_memberships(subscription_id INTEGER,server_id INTEGER,inbound_id INTEGER);
+            INSERT INTO subscription_inbound_memberships VALUES(1,2,3),(1,2,4);
+            CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,status TEXT,amount_rub REAL,origin TEXT);
+            INSERT INTO payments VALUES('pay',10,2,'pending',120,'native');
+            CREATE TABLE payment_processing(payment_id TEXT,vpn_state TEXT,payment_state TEXT,refund_state TEXT,is_legacy INTEGER);
+            INSERT INTO payment_processing VALUES('pay','processing','verified','none',0);
+            CREATE TABLE tariffs(id INTEGER,name TEXT,duration_days INTEGER,price_rub REAL);
+            INSERT INTO tariffs VALUES(2,'Paid',30,120);
+            """)
+            db.execute("INSERT INTO subscriptions VALUES(1,10,2,?,?,?,?,1,1,0,1,'https://sub.invalid/old-sub')",(EMAIL,UID,SUB,self.end))
+            db.execute("INSERT INTO vpn4us_issue_journal VALUES(1,'verified',10,2,?,?,?)",(EMAIL,UID,SUB))
+            ensure_schema(db)
+            db.execute("""INSERT INTO expired_key_archives(subscription_id,telegram_id,server_id,original_end,
+                client_json,inbound_ids_json,used_bytes,state) VALUES(1,10,2,?,?,?,123,'archived')""",
+                (self.end,json.dumps(self.saved),json.dumps([3,4])))
+        self.client=None
+        self.used=123
+        self.fail=False
+        self.version="3.12.0"
+        self.api=Mock()
+        self.api._request.side_effect=self.request
+        self.api.get_inbounds.side_effect=lambda **kw:self.inventory()
+        self.api.get_inbound.side_effect=lambda iid:next(r for r in self.inventory() if r["id"]==iid)
+        self.factory=Mock(return_value=self.api)
+        policy=patch("expired_key_restore.select_for_server",return_value=[3,4])
+        self.policy=policy.start()
+        self.addCleanup(policy.stop)
+
+    def inventory(self):
+        return [dict(id=i,enable=True,protocol="vless",settings={"clients":[dict(self.client)] if self.client else []}) for i in (3,4)]
+
+    def request(self,method,endpoint,data=None,**kw):
+        if endpoint.endswith("/status"):
+            return {"success":True,"obj":{"panelVersion":self.version}}
+        if method=="GET":
+            return {"success":True,"obj":{"client":dict(self.client),"inboundIds":[3,4],"usedTraffic":self.used}} if self.client else {"success":False,"obj":None}
+        self.assertEqual(endpoint,"/panel/api/clients/add")
+        self.assertEqual(kw,{"retries":1})
+        self.assertEqual(state_for(self.path,1),"restoring")
+        self.assertEqual(data["inboundIds"],[3,4])
+        self.client=dict(data["client"])
+        return {"success":not self.fail}
+
+    def run_restore(self):
+        return restore(self.path,1,10,"pay",2,30,self.factory,clock=lambda:NOW)
+
+    def posts(self):
+        return [c for c in self.api._request.call_args_list if c.args[0]=="POST"]
+
+    def test_paid_restore_preserves_identity_link_and_terms(self):
+        end=self.run_restore()
+        self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
+        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,0,1000000))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id,sub_url,tariff_id FROM subscriptions").fetchone(),(1,"https://sub.invalid/old-sub",2))
+            self.assertFalse(blocks_membership_sync(db,1))
+        self.assertEqual(state_for(self.path,1),"restored")
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertEqual(len(self.posts()),1)
+
+    def test_missing_archive_is_not_permission(self):
+        with sqlite3.connect(self.path) as db:db.execute("DELETE FROM expired_key_archives")
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertFalse(self.posts())
+
+    def test_unverified_payment_refused(self):
+        with sqlite3.connect(self.path) as db:db.execute("UPDATE payment_processing SET payment_state='pending'")
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertFalse(self.posts())
+
+    def test_identity_conflict_refused(self):
+        self.client=dict(self.saved)
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertFalse(self.posts())
+
+    def test_ambiguous_write_held(self):
+        self.fail=True
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertEqual(state_for(self.path,1),"review")
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertEqual(len(self.posts()),1)
+
+    def test_traffic_loss_held(self):
+        self.used=0
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertEqual(state_for(self.path,1),"review")
+
+    def test_version_or_policy_mismatch_no_write(self):
+        self.version="3.11.0"
+        with self.assertRaises(ValueError):self.run_restore()
+        self.version="3.12.0"
+        self.policy.return_value=[3]
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertFalse(self.posts())
+
+    def test_admin_removed_refused(self):
+        from admin_key_removal import ensure_removal_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_removal_schema(db)
+            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(1,10,2,'done')")
+        with self.assertRaises(ValueError):self.run_restore()
+        self.assertFalse(self.posts())
+
+if __name__=="__main__":
+    unittest.main()

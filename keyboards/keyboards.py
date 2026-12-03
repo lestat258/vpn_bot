@@ -49,7 +49,7 @@ def get_tariffs_keyboard(subscription_id=None):
     """Клавиатура выбора тарифа"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    query = 'SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1'
+    query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
     if subscription_id is not None:
         query += ' AND price_rub>0 AND duration_days>0'
     if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
@@ -74,11 +74,11 @@ def get_tariffs_keyboard(subscription_id=None):
 def get_admin_keyboard():
     """Админ-клавиатура"""
     buttons = [
-        [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
-        [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [InlineKeyboardButton(text="🗄️ Бэкап", callback_data="admin_backup_menu")],
-        [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="🔑 Ключи и серверы", callback_data="admin_section_keys")],
+        [InlineKeyboardButton(text="🏷️ Промокоды", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="🔧 Обслуживание", callback_data="admin_section_service")],
+        [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)

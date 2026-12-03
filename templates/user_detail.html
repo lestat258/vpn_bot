@@ -40,22 +40,7 @@
     </div>
     <div class="card-body">
         <form method="POST" action="/users/{{ user[1] }}/add-key" class="row g-3">
-            <div class="col-md-4">
-                <label class="form-label">Тариф</label>
-                <select name="tariff_id" class="form-select" required>
-                    <option value="">Выберите тариф</option>
-                    {% for t in tariffs %}
-                    <option value="{{ t[0] }}">{{ t[1] }} — {{ t[2]|ru_money }}₽ / {{ t[3]|ru_number }} дн.</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="col-md-4">
-                <label class="form-label">Дней</label>
-                <input type="number" name="days" class="form-control" value="30" min="1" required>
-            </div>
-            <div class="col-md-4 d-flex align-items-end">
-                <button type="submit" class="btn btn-primary w-100">➕ Добавить ключ</button>
-            </div>
+            {% include "manual_key_fields.html" %}
         </form>
     </div>
 </div>
@@ -75,6 +60,7 @@
                         <th>Имя ключа</th>
                         <th>Действует до</th>
                         <th>Статус</th>
+                        <th>Действия</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -93,10 +79,11 @@
                                 <span class="badge bg-danger">❌ Неактивна</span>
                             {% endif %}
                         </td>
+                        <td data-label="Действия">{% if sub[8] == 'active' %}<a class="btn btn-sm btn-outline-primary" href="/users/{{ user[1] }}/keys/{{ sub[0] }}/edit">Изменить параметры</a>{% else %}—{% endif %}</td>
                     </tr>
                     {% endfor %}
                     {% if not subscriptions %}
-                    <tr><td colspan="5" class="text-center text-muted">📭 Нет ключей</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted">📭 Нет ключей</td></tr>
                     {% endif %}
                 </tbody>
             </table>

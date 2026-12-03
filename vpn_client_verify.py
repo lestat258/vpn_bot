@@ -28,7 +28,7 @@ def _uuid(value):
 
 
 def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
-                         expected_subid=None, minimum_expiry_ms=None):
+                         expected_subid=None, minimum_expiry_ms=None, expected_terms=None):
     """Confirm selected VLESS client on ALL inbounds and absent outside selection.
 
     Validation is deliberately strict and read-only. A mismatch needs manual
@@ -97,6 +97,10 @@ def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
             raise VerificationError('Клиент отключён')
         uuid_values.append(_uuid(c.get('id')))
         subid_values.append(_str(c.get('subId')))
+        if expected_terms is not None:
+            for field in ("expiryTime", "totalGB", "limitIp"):
+                if type(c.get(field)) is not int or c[field] != expected_terms[field]:
+                    raise VerificationError("Manual issuance limits differ from confirmed terms")
         if minimum_expiry_ms is not None:
             try:
                 expiry = int(c.get('expiryTime'))
@@ -122,7 +126,7 @@ def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
 
 def confirm_vless_client(xui, db_path, server_id, inbound_ids, email, *,
                          expected_uuid=None, expected_subid=None,
-                         minimum_expiry_ms=None):
+                         minimum_expiry_ms=None, expected_terms=None):
     """One READ of the panel after writing. No automated retry or modifications."""
     fresh = xui.get_inbounds(use_cache=False)
     if not fresh:
@@ -133,5 +137,5 @@ def confirm_vless_client(xui, db_path, server_id, inbound_ids, email, *,
     return inspect_vless_client(
         fresh, inbound_ids, email,
         expected_uuid=expected_uuid, expected_subid=expected_subid,
-        minimum_expiry_ms=minimum_expiry_ms,
+        minimum_expiry_ms=minimum_expiry_ms, expected_terms=expected_terms,
     )

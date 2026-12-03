@@ -1,31 +1,33 @@
 {% extends "base.html" %}
-
 {% block content %}
 <div class="page-header">
-    <h1><i class="fas fa-key"></i> Добавить ключ</h1>
+    <h1>🔑 Выдача ключа</h1>
     <a href="/users/{{ telegram_id }}" class="btn btn-secondary">← Назад к пользователю</a>
 </div>
-
+{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
 <div class="card">
-    <div class="card-header">📋 Выберите тариф</div>
+    <div class="card-header">{% if plan %}Подтверждение выдачи{% else %}Параметры нового ключа{% endif %}</div>
     <div class="card-body">
-        <form method="POST" action="/users/{{ telegram_id }}/add-key">
-            <div class="form-group">
-                <label>Тариф</label>
-                <select class="form-control" name="tariff_id" required>
-                    {% for tariff in tariffs %}
-                    <option value="{{ tariff[0] }}">
-                        {{ tariff[1] }} — {{ tariff[2]|ru_money }}₽ / {{ tariff[3]|ru_number }} дн.
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="form-group">
-                <label>Количество дней</label>
-                <input type="number" class="form-control" name="days" value="30" min="1" max="365" required>
-            </div>
-            <button type="submit" class="btn btn-success">✅ Добавить ключ</button>
+        {% if plan %}
+        <dl class="row">
+            <dt class="col-6">Получатель</dt><dd class="col-6">{{ telegram_id }}</dd>
+            <dt class="col-6">Тариф</dt><dd class="col-6">{{ plan[1][1] }}</dd>
+            <dt class="col-6">Срок</dt><dd class="col-6">{% if plan[2][0] == 0 %}Бессрочно{% else %}{{ plan[2][0]|ru_number }} дн.{% endif %}</dd>
+            <dt class="col-6">Трафик</dt><dd class="col-6">{% if plan[2][1] == 0 %}Безлимит{% else %}{{ plan[2][1]|ru_number }} ГБ{% endif %}</dd>
+            <dt class="col-6">Лимит IP</dt><dd class="col-6">{% if plan[2][2] == 0 %}Без ограничений{% else %}{{ plan[2][2]|ru_number }}{% endif %}</dd>
+            <dt class="col-6">Оплата</dt><dd class="col-6">0 ₽</dd>
+        </dl>
+        <form method="POST" action="/users/{{ telegram_id }}/add-key/confirm">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="confirm_token" value="{{ confirm_token }}">
+            <button type="submit" class="btn btn-success w-100">✅ Выдать ключ</button>
         </form>
+        <a href="/users/{{ telegram_id }}/add-key" class="btn btn-secondary mt-2 w-100">Изменить параметры</a>
+        {% else %}
+        <form method="POST" action="/users/{{ telegram_id }}/add-key" class="row g-3">
+            {% include "manual_key_fields.html" %}
+        </form>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

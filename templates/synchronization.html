@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Синхронизация</h1></div>
+{% if message %}<div class="alert alert-info">{{ message }}</div>{% endif %}
+{% if confirmation %}
+<div class="card mb-3"><div class="card-header">Подтверждение</div><div class="card-body">
+<p style="white-space:pre-line">{{ confirmation.summary }}</p>
+{% if confirmation.plan %}<dl>{% for k,v in confirmation.plan['values'].items() %}<dt>{{ k }}</dt><dd>{{ confirmation.plan.before[k] }} → {{ v }}</dd>{% endfor %}</dl>{% endif %}
+<form method="post" action="/synchronization/confirm">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ confirmation.token }}">
+<button class="btn btn-warning w-100" type="submit">Подтвердить</button></form>
+<a class="btn btn-secondary w-100 mt-2" href="/synchronization">Отмена</a>
+</div></div>{% endif %}
+<div class="card mb-3"><div class="card-header">Лишние ключи</div><div class="card-body">
+<p>Только индивидуальное подтверждение. Ключи, связанные с любой записью БД, и личные клиенты защищены.</p>
+<form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_orphans"><button class="btn btn-outline-primary w-100">Показать актуальные кандидаты</button></form>
+{% if orphans is defined and orphans is not none %}
+<p class="mt-2">Найдено: {{ orphans|length }} · Удаление {{ 'разрешено' if data.orphan_gate else 'заблокировано на сервере' }}</p>
+{% for r in orphans %}
+<form class="border-top py-2" method="post" action="/synchronization/action"><div>{{ r.email }} · Сервер {{ r.server_id }} · Inbound {{ r.inbounds|join(', ') }}</div><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="orphan"><input type="hidden" name="fingerprint" value="{{ r.fingerprint }}"><button class="btn btn-outline-warning btn-sm" type="submit">Проверить ключ</button></form>
+{% endfor %}{% endif %}
+</div></div>
+<div class="row g-3">
+<div class="col-md-6"><div class="card h-100"><div class="card-header">БД → панель</div><div class="card-body">
+<form method="post" action="/synchronization/action" class="row g-2 mb-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="recover"><div class="col-12"><label class="form-label">Номер отсутствующего ключа</label><input class="form-control" name="sid" type="number" min="1" required></div><div class="col-12"><button class="btn btn-outline-warning w-100">Предпросмотр восстановления</button></div></form>
+<form method="post" action="/synchronization/action" class="mb-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="batch_recover"><button class="btn btn-outline-warning w-100" type="submit">Предпросмотр массового восстановления</button></form>
+<p>Автоисправление срока: <strong>{{ 'Включено' if data.repair_active else 'Выключено' }}</strong></p>
+<p>Серверный допуск: {{ 'Разрешён' if data.repair_gate else 'Заблокирован' }}</p>
+<form method="post" action="/synchronization/action" class="row g-2">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="repair">
+<div class="col-12"><label class="form-label">Номер ключа для исправления срока</label><input class="form-control" name="sid" type="number" min="1" required></div>
+<div class="col-12"><button class="btn btn-primary w-100">Предпросмотр исправления</button></div>
+</form>
+</div></div></div>
+<div class="col-md-6"><div class="card h-100"><div class="card-header">Панель → БД</div><div class="card-body">
+<p>Сверка известных ключей и получение трафика. Не импортирует неизвестные ключи и не перезаписывает сроки.</p>
+<form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_sync"><button class="btn btn-primary w-100">Проверить расхождения</button></form>
+</div></div></div>
+<div class="col-md-6"><div class="card h-100"><div class="card-header">Отложенная очистка</div><div class="card-body">
+<p>Автоочистка: <strong>{{ 'Включена' if data.archive_active else 'Выключена' }}</strong></p>
+<p>Серверный допуск: {{ 'Разрешён' if data.archive_gate else 'Заблокирован' }}</p>
+<form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_archive"><button class="btn btn-outline-primary w-100">Проверить кандидатов на очистку</button></form>
+<form method="post" action="/synchronization/action" class="row g-2 mt-2"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="archive">
+<div class="col-12"><label class="form-label">Номер истёкшего ключа</label><input class="form-control" name="sid" type="number" min="1" required></div>
+<div class="col-12"><button class="btn btn-outline-warning w-100">Предпросмотр архивирования</button></div></form>
+</div></div></div>
+<div class="col-md-6"><div class="card"><div class="card-header">Настройки</div><div class="card-body">
+<form method="post" action="/synchronization/action" class="row g-2">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
+<input type="hidden" name="expected" value='{{ data.config|tojson }}'>
+{% for k,name in [('lifecycle_sync_enabled','Автосверка'),('lifecycle_repair_enabled','Автоисправление'),('expired_archive_enabled','Автоочистка')] %}
+<div class="col-12"><label class="form-label">{{ name }}</label><select class="form-select" name="{{ k }}"><option value="false" {% if data.config[k]=='false' %}selected{% endif %}>Выключено</option><option value="true" {% if data.config[k]=='true' %}selected{% endif %}>Включено</option></select></div>
+{% endfor %}
+{% for k,name,lo,hi in [('sync_interval_minutes','Сверка, мин',5,1440),('repair_interval_minutes','Исправление, мин',30,10080),('archive_interval_hours','Очистка, ч',1,168),('expired_archive_delay_days','Ожидание, дней',1,365)] %}
+<div class="col-6"><label class="form-label">{{ name }}</label><input class="form-control" type="number" name="{{ k }}" min="{{ lo }}" max="{{ hi }}" value="{{ data.config[k] }}" required></div>
+{% endfor %}
+<div class="col-12"><button class="btn btn-primary w-100">Проверить настройки</button></div>
+</form></div></div></div>
+</div>
+{% for kind,report in data.reports.items() %}
+<div class="card mt-3"><div class="card-header">{{ 'Сверка ключей' if kind=='sync' else 'Отчёт очистки' }}</div><div class="card-body">
+{% if report %}
+<p>{{ report.created_at }} UTC · {{ report.status|sync_label }} {% if report.mode %}· {{ report.mode|sync_label }}{% endif %}</p>
+<div class="row g-2">{% for k,v in report.counts.items() %}<div class="col-6 col-lg-3"><strong>{{ v }}</strong><div>{{ k|sync_label }}</div></div>{% endfor %}</div>
+{% if report.unverified_servers %}<p>Не проверены серверы: {{ report.unverified_servers|join(', ') }}</p>{% endif %}
+{% if report.unconfigured_server_ids %}<p>В БД есть ссылки на отсутствующие серверы: {{ report.unconfigured_server_ids|join(', ') }}. Автоисправление заблокировано.</p>{% endif %}
+{% if report.subscriptions %}<details class="mt-3"><summary>Подробности по ключам ({{ report.subscriptions|length }})</summary><div class="table-responsive"><table class="table"><thead><tr><th>Ключ</th><th>Статус</th></tr></thead><tbody>{% for r in report.subscriptions %}<tr><td>#{{ r.subscription_id }}</td><td>{{ r.status|sync_label }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+{% if report.unlinked_panel_clients %}<details class="mt-3"><summary>Неопознанные клиенты ({{ report.unlinked_panel_clients|length }})</summary><p>Личные ключи защищены. Удаление неопознанных user_/site_ возможно только по одному, после повторной сверки и подтверждения. Серверный допуск: {{ 'Разрешён' if data.orphan_gate else 'Заблокирован' }}.</p><div class="table-responsive"><table class="table"><thead><tr><th>Сервер</th><th>Отпечаток</th><th>Inbound</th><th>Статус</th></tr></thead><tbody>{% for r in report.unlinked_panel_clients %}<tr><td>{{ r.server_id }}</td><td>{{ r.fingerprint }}</td><td>{{ r.inbounds|join(', ') }}</td><td>{{ r.status|sync_label }}{% if r.status=='UNLINKED_USER_PREFIX_REVIEW' and r.complete_identity %}<form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="orphan"><input type="hidden" name="fingerprint" value="{{ r.fingerprint }}"><button class="btn btn-outline-warning btn-sm" type="submit">Проверить ключ</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+{% else %}<p>Нет отчёта. Запустите проверку.</p>{% endif %}
+</div></div>{% endfor %}
+<div class="card mt-3"><div class="card-header">Журнал операций (последние 50)</div><div class="card-body table-responsive">
+<table class="table"><thead><tr><th>Ключ</th><th>Операция</th><th>Статус</th><th>Время UTC</th></tr></thead><tbody>{% for r in data.journal %}<tr><td>#{{ r.subscription_id }}</td><td>{{ r.kind }}</td><td>{{ {'done':'Завершено','review':'На сверке','applying':'Выполняется','archived':'В архиве','restored':'Восстановлен','archiving':'Архивируется','restoring':'Восстанавливается'}.get(r.state,r.state) }}</td><td>{{ r.updated_at }}</td></tr>{% else %}<tr><td colspan="4">Нет записей</td></tr>{% endfor %}</tbody></table>
+</div></div>
+{% endblock %}

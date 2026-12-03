@@ -63,7 +63,8 @@ async def send_receipt(path, user_id, url):
     from aiogram import Bot
     from html import escape
     token = await asyncio.to_thread(bot_token, path)
-    bot = Bot(token=token)
+    from bot_icons import attach_icon_skin
+    bot = attach_icon_skin(Bot(token=token))
     try:
         from customer_texts import render, Fragment
         await bot.send_message(chat_id=user_id,

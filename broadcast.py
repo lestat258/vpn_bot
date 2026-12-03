@@ -26,7 +26,8 @@ async def send_broadcast_with_text(text):
         logger.error(f"❌ Ошибка расшифровки токена: {e}")
         return 0
     
-    bot = Bot(token=bot_token)
+    from bot_icons import attach_icon_skin
+    bot = attach_icon_skin(Bot(token=bot_token))
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('SELECT telegram_id FROM users WHERE is_blocked = 0')

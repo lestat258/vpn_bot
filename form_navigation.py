@@ -8,6 +8,11 @@ PROMO_STATE = EnterPromocode.waiting.state
 FORM_SCREEN = "form_screen_id"
 
 
+def cancel_form_keyboard(callback_data):
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена",callback_data=callback_data)]])
+
+
 def is_current_screen(message, screen_id, *, command=False):
     key = _key(message, command=command)
     if key is None or not isinstance(screen_id, int) or screen_id <= 0:
@@ -60,4 +65,12 @@ class UserFormNavigation(BaseMiddleware):
             await state.clear()
             # Aiogram's FSM middleware snapshots raw_state before routing.
             data["raw_state"] = None
+        else:
+            stored=(await state.get_data()).get(FORM_SCREEN)
+            if is_current_screen(event,stored,command=True):
+                result=await handler(event,data)
+                if getattr(event,"text",None)!="/cancel":
+                    from screen_navigation import clean_form_input
+                    await clean_form_input(event)
+                return result
         return await handler(event, data)

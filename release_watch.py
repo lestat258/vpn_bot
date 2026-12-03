@@ -118,10 +118,12 @@ async def main():
     admin=int(get_setting("admin_id"))
     if admin<=0:
         raise RuntimeError("Invalid administrator")
-    bot=Bot(token=decrypt(get_setting("bot_token")))
+    from bot_icons import attach_icon_skin
+    bot=attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
     try:
         async def send(message, revision):
-            await bot.send_message(admin,message,reply_markup=update_keyboard(revision))
+            from html import escape
+            await bot.send_message(admin,escape(message),parse_mode="HTML",reply_markup=update_keyboard(revision))
         from release_notes import describe
         counts=await cycle(DATA_DIR/"updater-watch.db",discovery,status,send,installed_before=previous,notes_loader=describe)
         print("Release watch:",counts)

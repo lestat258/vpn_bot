@@ -155,6 +155,11 @@ def build_plan(db_path, server_id, inbounds):
         failed = 0
         for record in rows:
             sid = int(record['id'])
+            from lifecycle_sync import membership_held
+            from refund_access import blocks_renewal
+            if membership_held(db,sid) or blocks_renewal(db,sid):
+                failed += 1
+                continue
             tracked = {int(r[0]) for r in db.execute('''
                 SELECT inbound_id FROM subscription_inbound_memberships
                 WHERE subscription_id=? AND server_id=?

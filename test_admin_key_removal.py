@@ -62,3 +62,51 @@ class KeyRemoval(unittest.TestCase):
         with self.assertRaises(ValueError):remove(self.path,1,10,expected,self.factory)
         self.assertIsNone(status(self.path,1))
         self.assertFalse(any(c.args[0]=="POST" for c in self.api._request.call_args_list))
+
+    def absent_inventory(self):
+        self.api._request.return_value={"success":False,"obj":None}
+        self.api.get_inbounds.side_effect=None
+        self.api.get_inbounds.return_value=self.inventory(self.other)
+        self.api.get_inbound.return_value=self.inventory(self.other)[0]
+    def test_absent_closes_local_only_and_preserves_history(self):
+        self.absent_inventory()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payments VALUES('history',10,1,'paid')")
+        expected=preview(self.path,1,10)
+        self.assertEqual(remove(self.path,1,10,expected,self.factory),"absent")
+        self.assertEqual(status(self.path,1),"done")
+        self.assertFalse(any(c.args[0]=="POST" for c in self.api._request.call_args_list))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT is_active,auto_renew FROM subscriptions").fetchone(),(0,0))
+            self.assertEqual(db.execute("SELECT method FROM admin_key_removals").fetchone(),("local_absent",))
+            self.assertEqual(db.execute("SELECT status FROM payments WHERE payment_id='history'").fetchone(),("paid",))
+        self.assertEqual(remove(self.path,1,10,expected,self.factory),"held")
+    def test_absent_transport_failure_refuses(self):
+        self.absent_inventory()
+        self.api._request.return_value=None
+        with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
+        self.assertIsNone(status(self.path,1))
+    def test_absent_direct_inbound_has_uuid_alias_refuses(self):
+        self.absent_inventory()
+        self.api.get_inbound.return_value=self.inventory({"email":"renamed","uuid":"uid","subId":"different"})[0]
+        with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
+        self.assertIsNone(status(self.path,1))
+    def test_absent_other_configured_panel_refuses(self):
+        self.absent_inventory()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO servers VALUES(3,'https://other.invalid','fake',0)")
+        other=Mock()
+        other._request.return_value={"success":True,"obj":{"client":self.client}}
+        self.factory.side_effect=[self.api,other]
+        with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
+        self.assertIsNone(status(self.path,1))
+    def test_absent_missing_membership_refuses(self):
+        self.absent_inventory()
+        self.api.get_inbounds.return_value=[{"id":4,"protocol":"vless","settings":{"clients":[]}}]
+        with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
+        self.assertIsNone(status(self.path,1))
+    def test_absent_second_inventory_changed_refuses(self):
+        self.absent_inventory()
+        self.api.get_inbounds.side_effect=[self.inventory(self.other),self.inventory(self.client)]
+        with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
+        self.assertIsNone(status(self.path,1))

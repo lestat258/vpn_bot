@@ -30,6 +30,41 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
             edit_reply_markup=AsyncMock(),edit_media=AsyncMock(return_value=SimpleNamespace(message_id=mid)),
             answer_photo=AsyncMock(return_value=result))
 
+    async def test_technical_notice_deleted_after_delay_not_active_screen(self):
+        user=self.message(command=True,text="unknown",result_id=9)
+        with patch.object(nav.time,"time",return_value=1000):
+            await nav.technical_notice(user,"Help")
+        await nav.prune_technical_notices(self.bot,now=1014)
+        self.bot.delete_message.assert_not_awaited()
+        await nav.prune_technical_notices(self.bot,now=1015)
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=9)
+        await nav.prune_technical_notices(self.bot,now=1020)
+        self.bot.delete_message.assert_awaited_once()
+        user.delete.assert_not_awaited()
+
+    async def test_technical_queue_never_retires_active_or_keyboard(self):
+        user=self.message(command=True,result_id=9)
+        with patch.object(nav.time,"time",return_value=1000):
+            await nav.technical_notice(user,"Help")
+            user.answer.return_value=SimpleNamespace(message_id=10)
+            await nav.technical_notice(user,"Help")
+        nav._save(self.key,9,"text")
+        nav._save_anchor(self.key,10)
+        await nav.prune_technical_notices(self.bot,now=1020)
+        self.bot.delete_message.assert_not_awaited()
+
+    async def test_form_cleanup_is_scoped_to_private_user_input(self):
+        user=self.message(command=True,text="100")
+        await nav.clean_form_input(user)
+        user.delete.assert_awaited_once()
+        bot_message=self.message(text="Payment")
+        await nav.clean_form_input(bot_message)
+        bot_message.delete.assert_not_awaited()
+        user.delete.reset_mock()
+        user.chat.type="group"
+        await nav.clean_form_input(user)
+        user.delete.assert_not_awaited()
+
     async def test_command_creates_then_reuses_screen(self):
         user=self.message(command=True,result_id=9)
         await nav.render_command(user,"Profile")

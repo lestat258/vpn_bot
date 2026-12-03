@@ -145,6 +145,7 @@ async def paid_key_guide(callback: types.CallbackQuery):
 
 
 @router.message(Command("install"))
+@router.message(F.text == "Установить VPN")
 @router.message(F.text == "📥 Установить VPN")
 async def install_vpn(message: types.Message):
     from bot_emoji_style import normalize_template
@@ -152,6 +153,7 @@ async def install_vpn(message: types.Message):
     await render_command(message,text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_device_keyboard(), parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("buy"))
+@router.message(F.text == "Купить ключ")
 @router.message(F.text == "💳 Купить ключ")
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
@@ -160,6 +162,7 @@ async def buy_key(message: types.Message):
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
+@router.message(F.text == "Вопросы")
 @router.message(F.text == "❓ Вопросы")
 async def faq(message: types.Message):
     from bot_emoji_style import normalize_template
@@ -169,6 +172,7 @@ async def faq(message: types.Message):
     await render_command(message,faq_text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("referral"))
+@router.message(F.text == "Пригласить друга")
 @router.message(F.text == "🎁 Пригласить друга")
 async def invite_friend(message: types.Message):
     from referral_screen import screen
@@ -208,11 +212,13 @@ async def referral_primary_set(callback: types.CallbackQuery):
 
 
 @router.message(Command("admin"))
+@router.message(F.text == "Админ-панель")
 @router.message(F.text == "⚙️ Админ-панель")
 @router.message(F.text == "🔧 Админ-панель")
 async def admin_panel_button(message: types.Message):
     if message.from_user.id != ADMIN_ID:
-        await message.answer("⛔ Доступ запрещён", disable_web_page_preview=True)
+        from screen_navigation import technical_notice
+        await technical_notice(message,"⛔ Доступ запрещён",disable_web_page_preview=True)
         return
     await render_command(message,
         "⚙️ <b>Админ-панель</b>\n\nВыберите раздел для управления:",
@@ -505,8 +511,9 @@ async def back_to_main(callback: types.CallbackQuery):
 
 async def promo_input_error(message, state, error):
     from handlers.profile import PROMO_PROMPT
+    from form_navigation import cancel_form_keyboard
     result = await render_command(message, error + "\n\n" + PROMO_PROMPT,
-        reply_markup=get_back_keyboard("promo_achievements"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("promo_achievements"), parse_mode="HTML")
     mid = getattr(result, "message_id", None)
     if mid is not None:
         await state.update_data({FORM_SCREEN: mid})
@@ -516,7 +523,8 @@ async def promo_input_error(message, state, error):
 async def process_promocode_input(message: types.Message, state: FSMContext):
     if not await current_form_input(message, state, PROMO_STATE):
         await state.clear()
-        await message.answer("Ввод завершён. Откройте промокоды заново.")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"Ввод завершён. Откройте промокоды заново.")
         return
     code = (message.text or "").strip().upper()
     if code.startswith("/") or code in ("ОТМЕНА", "CANCEL"):

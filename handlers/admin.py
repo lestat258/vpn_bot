@@ -41,6 +41,7 @@ from states import (
     SendMessageToUser,
     AdminAddKey,
     AdminExtendKey,
+    AdminEditKeyTerms,
     EditTariff,
     AdminDeposit,
     AdminWithdraw
@@ -107,8 +108,7 @@ async def admin_user_card(callback: types.CallbackQuery):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     first_name, username, created_at, is_blocked, balance = user
@@ -148,8 +148,7 @@ async def admin_back_to_user_card(callback: types.CallbackQuery):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     first_name, username, created_at, is_blocked, balance = user
@@ -246,8 +245,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     conn.close()
 
     if not sub:
-        await callback.message.answer("❌ Ключ не найден")
-        await callback.answer()
+        await callback.answer("❌ Ключ не найден",show_alert=True)
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
@@ -270,7 +268,8 @@ async def admin_key_detail(callback: types.CallbackQuery):
         text+="\n"+("🗑️ Ключ удалён" if removed=="done" else "⚠️ Удаление требует сверки")
     extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date and not removed else []
     delete = [] if removed else [[types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")]]
-    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + delete + [
+    edit = [] if removed else [[types.InlineKeyboardButton(text="✏️ Изменить параметры", callback_data=f"admin_edit_key_terms_{sub_id}|{user_id}")]]
+    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + edit + delete + [
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
 
@@ -282,9 +281,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
     await callback.answer()
 
 def admin_issue_tariff(tariff_id):
+    from manual_key_terms import admin_tariff
     with closing(sqlite3.connect(DB_PATH)) as db:
-        return db.execute("""SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit FROM tariffs
-                             WHERE id=? AND is_active=1 AND duration_days>0""",(tariff_id,)).fetchone()
+        return admin_tariff(db, tariff_id)
 
 
 def admin_issue_owner(user_id):
@@ -304,13 +303,14 @@ async def admin_add_key_for_user(callback: types.CallbackQuery, state: FSMContex
     except ValueError:
         await callback.answer("Пользователь недоступен",show_alert=True)
         return
+    from manual_key_terms import admin_tariffs, is_admin_tariff
     with closing(sqlite3.connect(DB_PATH)) as db:
-        tariffs=db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE is_active=1 AND duration_days>0").fetchall()
+        tariffs=admin_tariffs(db)
     if not tariffs:
         await callback.answer("Нет доступных тарифов",show_alert=True)
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text=f"{t[1]} — {t[2]}₽ / {t[3]} дн.",
+        [types.InlineKeyboardButton(text=(f"🛡️ {t[1]} — только администратор" if is_admin_tariff(t[1]) else f"{t[1]} — {t[2]}₽ / {t[3]} дн."),
             callback_data=f"admin_tariff_select_{t[0]}|{user_id}")] for t in tariffs])
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,AdminAddKey.tariff_id,
@@ -336,28 +336,63 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
         await callback.answer("Тариф недоступен",show_alert=True)
         return
     await form_begin(callback,state,AdminAddKey.days,
-        f"📦 Тариф: {tariff[1]}\n📅 Дней: {tariff[3]}\n\nВведите срок в днях или /skip для стандартного:",
+        f"📦 Тариф: {tariff[1]}\n📅 Дней: {tariff[3]}\n\nВведите срок в днях (0 — бессрочно) или /skip для стандартного:",
         fields={"user_id":user_id,"tariff_id":tariff_id,"tariff":tariff})
 
 
 @router.message(AdminAddKey.days)
 async def admin_add_key_days(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term
     data=await state.get_data()
     tariff=admin_issue_tariff(data["tariff_id"])
     if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
         return
     try:
-        days=tariff[3] if message.text=="/skip" else int(message.text)
-        if not 1<=days<=36500:
-            raise ValueError
-    except (ValueError,TypeError,OverflowError):
-        await form_retry(message,state,"❌ Введите целое число от 1 до 36500 или /skip.")
+        days=parse_term(message.text,tariff[3],"days")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите целое число от 0 до 36500 или /skip.")
         return
+    await form_step(message,state,AdminAddKey.traffic,
+        f"Введите лимит трафика в ГБ.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[4]} ГБ).",days=days)
+
+
+@router.message(AdminAddKey.traffic)
+async def admin_add_key_traffic(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term
+    data=await state.get_data()
+    tariff=admin_issue_tariff(data["tariff_id"])
+    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        return
+    try:
+        traffic_gb=parse_term(message.text,tariff[4],"traffic")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите число от 0 до 1000000 или /skip.")
+        return
+    await form_step(message,state,AdminAddKey.ip_limit,
+        f"Введите лимит IP.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[5]}).",traffic_gb=traffic_gb)
+
+
+@router.message(AdminAddKey.ip_limit)
+async def admin_add_key_ip(message: types.Message, state: FSMContext):
+    from manual_key_terms import parse_term, validate_terms, limit_label
+    data=await state.get_data()
+    tariff=admin_issue_tariff(data["tariff_id"])
+    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        return
+    try:
+        ip_limit=parse_term(message.text,tariff[5],"ip")
+        days, traffic_gb, ip_limit=validate_terms(data["days"],data["traffic_gb"],ip_limit)
+    except (ValueError,TypeError):
+        await form_retry(message,state,"❌ Введите целое число от 0 до 100000 или /skip.")
+        return
+    duration="Бессрочно" if days==0 else f"{days} дн."
     await form_step(message,state,AdminAddKey.confirm,
         f"Подтвердите выдачу нового ключа\n\nПользователь: {data['user_id']}\n"
-        f"Тариф: {tariff[1]}\nСрок: {days} дн.\nТрафик: {tariff[4] or '∞'} ГБ\n"
-        f"Лимит IP: {tariff[5]}\n\nОплата не списывается.",days=days)
+        f"Тариф: {tariff[1]}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
+        f"Лимит IP: {limit_label(ip_limit)}\n\nОплата не списывается.",ip_limit=ip_limit)
 
 
 @router.callback_query(F.data.startswith("user_send_message_"))
@@ -437,8 +472,7 @@ async def render_admin_balance(callback, telegram_id, *, canceled=False):
     conn.close()
 
     if not user:
-        await callback.message.answer("❌ Пользователь не найден")
-        await callback.answer()
+        await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
 
     balance = user[0] or 0
@@ -497,7 +531,8 @@ async def admin_withdraw_start(callback: types.CallbackQuery,state: FSMContext):
 async def admin_balance_operation(message,state,*,withdraw):
     if not private_admin(message,ADMIN_ID):
         await state.clear()
-        await message.answer("⛔ Доступ запрещён")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"⛔ Доступ запрещён")
         return
     data=await state.get_data()
     owner=data.get("user_id")
@@ -624,7 +659,7 @@ async def admin_tariffs(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="➕ Добавить тариф", callback_data="admin_add_tariff")],
         [types.InlineKeyboardButton(text="✏️ Редактировать тариф", callback_data="admin_edit_tariff")],
         [types.InlineKeyboardButton(text="🗑️ Удалить тариф", callback_data="admin_delete_tariff")],
-        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_settings_menu")]
     ])
     await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
     await callback.answer()
@@ -822,8 +857,7 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
     conn.close()
 
     if not tariffs:
-        await callback.message.answer("📭 Нет тарифов для удаления")
-        await callback.answer()
+        await callback.answer("📭 Нет тарифов для удаления",show_alert=True)
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -855,8 +889,7 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
     conn.close()
 
     if not tariff:
-        await callback.message.answer("❌ Тариф не найден")
-        await callback.answer()
+        await callback.answer("❌ Тариф не найден",show_alert=True)
         return
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -948,11 +981,80 @@ async def admin_extend_key_process(message: types.Message, state: FSMContext):
         f"Добавить: {days} дн.\n\nОплата не списывается.",days=days)
 
 
+@router.callback_query(F.data.startswith("admin_edit_key_terms_"))
+async def admin_edit_key_terms_start(callback: types.CallbackQuery, state: FSMContext):
+    from admin_key_edit import read
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа",show_alert=True)
+        return
+    try:
+        sid,owner=map(int,callback.data.removeprefix("admin_edit_key_terms_").split("|"))
+        if min(sid,owner)<=0:
+            raise ValueError("Invalid identity")
+        snapshot=await asyncio.to_thread(read,DB_PATH,sid,owner,XUIClient)
+    except Exception as exc:
+        logging.warning("Key edit unavailable: %s",type(exc).__name__)
+        await callback.answer("Редактирование недоступно. Проверьте принадлежность ключа и версию панели.",show_alert=True)
+        return
+    current="Бессрочно" if snapshot["end"]=="" else display_date(snapshot["end"],with_time=True)
+    await form_begin(callback,state,AdminEditKeyTerms.days,
+        f"✏️ Ключ №{sid}\nТекущий срок: {current}\n\nВведите срок в днях с текущего дня.\n"
+        "0 — бессрочно; /skip — сохранить прежнюю дату.",
+        fields={"subscription_id":sid,"snapshot":snapshot})
+
+
+@router.message(AdminEditKeyTerms.days)
+async def admin_edit_key_terms_days(message: types.Message,state: FSMContext):
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        days="/skip" if message.text=="/skip" else parse_term(message.text,None,"days")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Введите целое число от 0 до 36500 или /skip.")
+        return
+    await form_step(message,state,AdminEditKeyTerms.traffic,
+        f"Текущий лимит: {limit_label(data['snapshot']['traffic_gb'],' ГБ')}\n"
+        "Введите трафик в ГБ.\n0 — безлимит; /skip — сохранить.",days=days)
+
+
+@router.message(AdminEditKeyTerms.traffic)
+async def admin_edit_key_terms_traffic(message: types.Message,state: FSMContext):
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        traffic=parse_term(message.text,data["snapshot"]["traffic_gb"],"traffic")
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Введите число от 0 до 1000000 или /skip.")
+        return
+    await form_step(message,state,AdminEditKeyTerms.ip_limit,
+        f"Текущий лимит IP: {limit_label(data['snapshot']['ip_limit'])}\n"
+        "Введите лимит IP.\n0 — без ограничений; /skip — сохранить.",traffic_gb=traffic)
+
+
+@router.message(AdminEditKeyTerms.ip_limit)
+async def admin_edit_key_terms_ip(message: types.Message,state: FSMContext):
+    from admin_key_edit import prepare
+    from manual_key_terms import parse_term,limit_label
+    data=await state.get_data()
+    try:
+        ip=parse_term(message.text,data["snapshot"]["ip_limit"],"ip")
+        plan=prepare(data["snapshot"],data["days"],data["traffic_gb"],ip)
+    except (ValueError,TypeError):
+        await form_retry(message,state,"Проверьте значения. Лимит трафика должен превышать уже использованный. Можно вернуться назад.")
+        return
+    expiry="Бессрочно" if plan["end"]=="" else display_date(plan["end"],with_time=True)
+    await form_step(message,state,AdminEditKeyTerms.confirm,
+        f"Подтвердите параметры ключа №{data['subscription_id']}\n"
+        f"Срок: {expiry}\nТрафик: {limit_label(plan['traffic_gb'],' ГБ')}\n"
+        f"IP: {limit_label(plan['ip_limit'])}\n\nСсылка и идентификаторы сохраняются. Оплата не списывается.",
+        ip_limit=ip,plan=plan)
+
+
 @router.callback_query(F.data.startswith("admin_key_apply_"))
 async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMContext):
     current=await state.get_state()
     data=await state.get_data()
-    if (current not in (AdminAddKey.confirm.state,AdminExtendKey.confirm.state)
+    if (current not in (AdminAddKey.confirm.state,AdminExtendKey.confirm.state,AdminEditKeyTerms.confirm.state)
             or not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
             or data.get(FORM_SCREEN)!=getattr(callback.message,"message_id",None)
             or callback.data!=data.get(CONFIRM_TOKEN)):
@@ -962,6 +1064,19 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     # One confirmation, one service attempt. Clear before any external mutation.
     await state.clear()
     await callback.answer()
+    if current==AdminEditKeyTerms.confirm.state:
+        from admin_key_edit import apply
+        try:
+            outcome=await asyncio.to_thread(apply,DB_PATH,data["plan"],XUIClient)
+        except Exception as exc:
+            logging.warning("Key parameter edit rejected: %s",type(exc).__name__)
+            outcome="blocked"
+        result_text={"done":"✅ Параметры ключа сохранены.",
+                     "unchanged":"Параметры не изменились.",
+                     "review":"⚠️ Результат требует сверки. Повтор и продление заблокированы.",
+                     "blocked":"⚠️ Изменение не выполнено. Проверьте ключ и панель."}[outcome]
+        await render_screen(callback.message,result_text,reply_markup=back_keyboard(parent))
+        return
     days=data["days"]
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]
@@ -970,17 +1085,19 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
             result_text="Пользователь или тариф изменились. Откройте форму заново."
         else:
             try:
+                from manual_key_terms import validate_terms
+                days,traffic_gb,ip_limit=validate_terms(days,data["traffic_gb"],data["ip_limit"])
                 result=await vpn_service.create_subscription(telegram_id=user_id,tariff_id=tariff[0],days=days,
-                    traffic_gb=tariff[4],ip_limit=tariff[5],allow_additional_key=True)
+                    traffic_gb=traffic_gb,ip_limit=ip_limit,allow_additional_key=True,manual_issue=True)
                 if result.get("success"):
-                    date=result["end_date"].strftime("%d.%m.%Y")
+                    date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
                     result_text=f"✅ Ключ создан!\nПользователь: {user_id}\nТариф: {tariff[1]}\nДо: {date}\n\n{result['link']}"
                     try:
                         await callback.bot.send_message(chat_id=user_id,
                             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n📦 Тариф: {escape(tariff[1])}\n"
                                  f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
                             parse_mode="HTML",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
-                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
+                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
                     except Exception:
                         result_text+="\nНе удалось подтвердить доставку уведомления."
                 else:
@@ -1064,7 +1181,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data=f"admin_key_detail_{sid}")]
     ])
     await render_screen(callback.message,
-        f"Удалить ключ №{sid}?\n\nДоступ будет прекращён, клиент удалён из 3x-ui. История платежей сохранится. Возврат денег автоматически не выполняется.",
+        f"Удалить ключ №{sid}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется.",
         reply_markup=kb)
     await callback.answer()
 
@@ -1088,6 +1205,7 @@ async def admin_remove_apply(callback: types.CallbackQuery):
     except Exception:
         outcome="blocked"
     message={"done":"✅ Ключ удалён. История платежей сохранена.",
+             "absent":"✅ Клиент уже отсутствовал в 3x-ui. Подписка закрыта в базе бота. История платежей сохранена.",
              "review":"⚠️ Результат удаления требует сверки. Повторное удаление и продление заблокированы.",
              "held":"⚠️ Операция уже зарегистрирована. Требуется сверка.",
              "blocked":"⚠️ Удаление не подтверждено. Проверьте принадлежность ключа и незавершённые операции."}[outcome]
@@ -1118,7 +1236,7 @@ async def admin_servers_menu(callback: types.CallbackQuery):
         text = "📭 <b>Серверы не добавлены</b>"
         kb = types.InlineKeyboardMarkup(inline_keyboard=[
             [types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")],
-            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
+            [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_keys")]
         ])
         await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
         await callback.answer()
@@ -1154,7 +1272,7 @@ async def admin_servers_menu(callback: types.CallbackQuery):
 
     buttons.append([types.InlineKeyboardButton(text="🔄 Обновить", callback_data="servers_refresh")])
     buttons.append([types.InlineKeyboardButton(text="➕ Добавить сервер", callback_data="admin_add_server")])
-    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_keys")])
 
     await render_screen(callback.message,
         text,
@@ -1185,8 +1303,7 @@ async def server_detail(callback: types.CallbackQuery):
     conn.close()
 
     if not server:
-        await callback.message.answer("❌ Сервер не найден")
-        await callback.answer()
+        await callback.answer("❌ Сервер не найден",show_alert=True)
         return
 
     server_id, name, url, api_token, is_active, status, online_count, load_cpu, load_memory, total_traffic_gb, last_check = server
@@ -1221,10 +1338,9 @@ async def server_check(callback: types.CallbackQuery):
 
     server_id = int(callback.data.replace("server_check_", ""))
 
-    await render_screen(callback.message,"⏳ Проверка сервера...", parse_mode="HTML")
-
+    await callback.answer("Проверяю сервер")
     try:
-        result = server_manager.check_server_health(server_id)
+        result = await asyncio.to_thread(server_manager.check_server_health,server_id)
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -1232,17 +1348,11 @@ async def server_check(callback: types.CallbackQuery):
         conn.commit()
         conn.close()
 
-        await callback.message.answer(
-            f"✅ <b>Сервер проверен</b>\n\n"
-            f"Статус: {result['status']}\n"
-            f"{result.get('message', '')}",
-            parse_mode="HTML"
-        )
-        await admin_servers_menu(callback)
-
-    except Exception as e:
-        await callback.message.answer(f"❌ Ошибка: {str(e)}")
-        await admin_servers_menu(callback)
+        text=f"✅ Сервер проверен\n\nСтатус: {result['status']}"
+    except Exception as exc:
+        logging.warning("Server check failed: %s",type(exc).__name__)
+        text="❌ Проверка сервера не выполнена."
+    await render_screen(callback.message,text,reply_markup=back_keyboard("admin_servers_menu"))
 
 @router.callback_query(F.data.startswith("server_delete_"))
 async def server_delete_handler(callback: types.CallbackQuery):
@@ -1390,7 +1500,7 @@ async def admin_stats(callback: types.CallbackQuery):
     conn.close()
 
     text = f"📊 <b>Статистика:</b>\n\n👤 Пользователей: {users}\n✅ Подписок: {subs}\n💰 Платежей: {paid[0] or 0} на {paid[1] or 0:.0f}₽"
-    kb = get_back_keyboard("admin_back_to_menu")
+    kb = get_back_keyboard("admin_section_service")
 
     await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
     await callback.answer()
@@ -1415,12 +1525,12 @@ async def admin_texts(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
+    from bot_icons import template_preview,clean_label
     buttons=[]
     for key,label in ADMIN_TEXT_FIELDS.items():
-        val=get_setting(key) or '(пусто)'
-        short=val[:35].replace('\n',' ')+('...' if len(val)>35 else '')
-        buttons.append([types.InlineKeyboardButton(text=f"✏️ {label}: {short}",callback_data=f"edittext_{key}")])
-    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_back_to_menu")])
+        short=template_preview(get_setting(key) or "")
+        buttons.append([types.InlineKeyboardButton(text=f"✏️ {clean_label(label)}: {short}",callback_data=f"edittext_{key}")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_settings_menu")])
     await render_screen(callback.message,"💬 <b>Редактирование текстов</b>\nВыберите поле:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
@@ -1480,7 +1590,7 @@ async def admin_automation_menu(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="toggle_auto_renew")],
         [types.InlineKeyboardButton(text="📊 Статус авто-уведомлений", callback_data="auto_notify_status")],
-        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_settings_menu")]
     ])
 
     await render_screen(callback.message,
@@ -1554,7 +1664,7 @@ async def admin_tax_menu(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🔄 Включить/Выключить", callback_data="tax_toggle")],
         [types.InlineKeyboardButton(text="📊 Статус", callback_data="tax_status")],
-        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_settings_menu")]
     ])
 
     await render_screen(callback.message,
@@ -1634,7 +1744,7 @@ async def admin_backup_menu(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="📤 Отправить бэкап в Telegram", callback_data="manual_backup")],
         [types.InlineKeyboardButton(text="📋 Список бэкапов", callback_data="backup_list")],
         [types.InlineKeyboardButton(text="🔄 Восстановление", callback_data="backup_restore")],
-        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_service")]
     ])
     await render_screen(callback.message, "🗄️ <b>Управление бэкапами</b>\n\n"
                         "Резервные копии базы зашифрованы. Выберите действие:",
@@ -1725,137 +1835,31 @@ async def backup_menu_back(callback: types.CallbackQuery):
 # ============================================================
 
 @router.callback_query(F.data == "admin_broadcast_promo")
-async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-
-    c.execute("SELECT COUNT(*) FROM promocodes WHERE trigger_type != 'manual' AND is_active = 1")
-    achievement_count = c.fetchone()[0]
-
-    c.execute("SELECT COUNT(*) FROM promocodes WHERE trigger_type = 'manual' AND is_active = 1")
-    manual_count = c.fetchone()[0]
-    conn.close()
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(
-            text=f"🏆 Достижения ({achievement_count})",
-            callback_data="promo_broadcast_achievements"
-        )],
-        [types.InlineKeyboardButton(
-            text=f"✋ Ручные ({manual_count})",
-            callback_data="promo_manual"
-        )],
-        [types.InlineKeyboardButton(
-            text="⬅️ Назад",
-            callback_data="admin_back_to_menu"
-        )]
-    ])
-
-    text = "📢 <b>Рассылка промокодов</b>\n\nВыберите раздел:"
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
-
 @router.callback_query(F.data == "promo_broadcast_achievements")
-async def promo_broadcast_achievements_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT code, discount_percent, trigger_type
-        FROM promocodes
-        WHERE trigger_type != 'manual' AND is_active = 1
-        ORDER BY trigger_type, code
-    ''')
-    promos = c.fetchall()
-    conn.close()
-
-    if not promos:
-        await render_screen(callback.message,
-            "🏆 <b>Достижения</b>\n\n❌ Нет активных промокодов в этом разделе.",
-            reply_markup=get_back_keyboard("admin_broadcast_promo"),
-            parse_mode="HTML"
-        )
-        await callback.answer()
-        return
-
-    buttons = []
-    for code, discount, trigger_type in promos:
-        icons = {
-            'referrals': '👥',
-            'purchases': '🛒',
-            'subscription_days': '📅',
-            'first_payment': '💳'
-        }
-        icon = icons.get(trigger_type, '🎯')
-        buttons.append([types.InlineKeyboardButton(
-            text=f"{icon} {code} ({discount}%)",
-            callback_data=f"broadcast_promo_{code}"
-        )])
-
-    buttons.append([types.InlineKeyboardButton(
-        text="⬅️ Назад к разделам",
-        callback_data="admin_broadcast_promo"
-    )])
-
-    await render_screen(callback.message,
-        f"🏆 <b>Достижения</b>\n\nВсего: {len(promos)}\n\nВыберите промокод для рассылки:",
-        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        parse_mode="HTML"
-    )
-    await callback.answer()
-
 @router.callback_query(F.data == "promo_manual")
-async def promo_manual_list(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT code, discount_percent
-        FROM promocodes
-        WHERE trigger_type = 'manual' AND is_active = 1
-        ORDER BY created_at DESC
-    ''')
-    promos = c.fetchall()
-    conn.close()
+    from promo_broadcast_menu import available_promos
+    promos = available_promos(DB_PATH)
+    buttons = [
+        [types.InlineKeyboardButton(text=f"🏷️ {code} ({discount}%)",
+                                    callback_data=f"broadcast_promo_{code}")]
+        for code, discount, _ in promos
+    ]
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")])
+    text = "📢 <b>Рассылка промокодов</b>\n\n"
+    if promos:
+        text += f"Доступно промокодов: {len(promos)}\n\nВыберите промокод для рассылки:"
+    else:
+        text += "Нет активных промокодов для рассылки."
 
-    if not promos:
-        await render_screen(callback.message,
-            "✋ <b>Ручные</b>\n\n❌ Нет активных промокодов в этом разделе.",
-            reply_markup=get_back_keyboard("admin_broadcast_promo"),
-            parse_mode="HTML"
-        )
-        await callback.answer()
-        return
-
-    buttons = []
-    for code, discount in promos:
-        buttons.append([types.InlineKeyboardButton(
-            text=f"📌 {code} ({discount}%)",
-            callback_data=f"broadcast_promo_{code}"
-        )])
-
-    buttons.append([types.InlineKeyboardButton(
-        text="⬅️ Назад к разделам",
-        callback_data="admin_broadcast_promo"
-    )])
-
-    await render_screen(callback.message,
-        f"✋ <b>Ручные</b>\n\nВсего: {len(promos)}\n\nВыберите промокод для рассылки:",
-        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        parse_mode="HTML"
-    )
+    await render_screen(callback.message, text,
+        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode="HTML")
     await callback.answer()
+
 
 @router.callback_query(F.data.startswith("broadcast_promo_"))
 async def broadcast_promo_confirm(callback: types.CallbackQuery):
@@ -1869,7 +1873,8 @@ async def broadcast_promo_confirm(callback: types.CallbackQuery):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT code, discount_percent, valid_until FROM promocodes WHERE upper(code) = upper(?) AND is_active = 1", (code,))
+    from promo_broadcast_menu import ELIGIBLE
+    c.execute("SELECT code, discount_percent, valid_until FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
     promo = c.fetchone()
     conn.close()
 
@@ -1905,7 +1910,8 @@ async def confirm_send_handler(callback: types.CallbackQuery):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT code, discount_percent FROM promocodes WHERE upper(code) = upper(?) AND is_active = 1", (code,))
+    from promo_broadcast_menu import ELIGIBLE
+    c.execute("SELECT code, discount_percent FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
     promo = c.fetchone()
     conn.close()
 
@@ -1915,7 +1921,7 @@ async def confirm_send_handler(callback: types.CallbackQuery):
 
     code, discount = promo
 
-    message = f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{code}</b> — скидка {discount}%\n\n💡 Введите код в разделе «🎫 Промокоды и достижения»"
+    message = f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{code}</b> — скидка {discount}%\n\n💡 Введите код в разделе «🎫 Промокоды»"
 
     await render_screen(callback.message,"⏳ Отправка...", parse_mode="HTML")
 
@@ -1946,6 +1952,32 @@ async def admin_back_to_menu(callback: types.CallbackQuery):
     )
     await callback.answer()
 
+@router.callback_query(F.data == "admin_section_keys")
+@router.callback_query(F.data == "admin_section_service")
+async def admin_group_menu(callback: types.CallbackQuery):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню", show_alert=True)
+        return
+    sections = {
+        "admin_section_keys": ("🔑 <b>Ключи и серверы</b>", [
+            ("🔁 Синхронизация", "admin_sync_menu"),
+            ("🖥️ Серверы", "admin_servers_menu"),
+        ]),
+        "admin_section_service": ("🔧 <b>Обслуживание</b>", [
+            ("🔄 Проверить обновления", "admin_check_updates"),
+            ("🗄️ Бэкап", "admin_backup_menu"),
+            ("📊 Статистика", "admin_stats"),
+        ]),
+    }
+    title, rows = sections[callback.data]
+    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text=text, callback_data=data)] for text,data in rows
+    ] + [[types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]])
+    await render_screen(callback.message, title+"\n\nВыберите раздел:",
+                        reply_markup=kb, parse_mode="HTML")
+    await callback.answer()
+
+
 @router.callback_query(F.data == "admin_settings_menu")
 async def admin_settings_menu(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
@@ -1954,9 +1986,7 @@ async def admin_settings_menu(callback: types.CallbackQuery):
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="📦 Тарифы", callback_data="admin_tariffs")],
-        [types.InlineKeyboardButton(text="🖥️ Серверы", callback_data="admin_servers_menu")],
         [types.InlineKeyboardButton(text="💬 Тексты", callback_data="admin_texts")],
-        [types.InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
         [types.InlineKeyboardButton(text="⚡ Автоматизация", callback_data="admin_automation")],
         [types.InlineKeyboardButton(text="🧾 Налоги", callback_data="admin_tax")],
         [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")]
@@ -1982,7 +2012,7 @@ def release_buttons(status):
     buttons.extend([
         [types.InlineKeyboardButton(text="📋 История обновлений", callback_data="upd_history_0")],
         [types.InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_back_to_menu")],
+        [types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_section_service")],
     ])
     return types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -2170,6 +2200,249 @@ async def release_history_screen(callback: types.CallbackQuery):
     await callback.answer()
 
 
+# Synchronization administration: private chat, current screen, one-use previews.
+from admin_broadcast import Previews as SyncPreviews
+_sync_previews=SyncPreviews()
+
+
+async def _sync_show(callback,notice=""):
+    import sync_admin as service
+    data=await asyncio.to_thread(service.overview,DB_PATH)
+    cfg=data["config"]
+    lines=["🔁 Синхронизация",notice,
+        f"Сверка: {cfg['sync_interval_minutes']} мин.",
+        f"Исправление: {cfg['repair_interval_minutes']} мин. — {'вкл' if data['repair_active'] else 'выкл'}",
+        f"Очистка: {cfg['archive_interval_hours']} ч. — {'вкл' if data['archive_active'] else 'выкл'}",
+        f"Ожидание: {cfg['expired_archive_delay_days']} дн."]
+    for kind,report in data["reports"].items():
+        if report:
+            lines.append(("Сверка" if kind=="sync" else "Очистка")+": "+report["created_at"]+" UTC · "+service.label(report["status"]))
+            if kind=="sync" and report.get("unconfigured_server_ids"):
+                lines.append("Есть подписки без настроенного сервера. Автоисправление заблокировано.")
+            lines.extend(f"{service.label(k)}: {v}" for k,v in report["counts"].items())
+            if kind=="sync":
+                lines.extend(f"{service.label(k)}: {v}" for k,v in report.get("unlinked_counts",{}).items())
+    lines.append(f"Резервных копий ключей: {data['snapshot_count']}")
+    lines.append("Восстановление отсутствующих: "+("разрешено" if data["recovery_gate"] else "заблокировано на сервере"))
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🔍 Панель → БД: сверка и трафик",callback_data="admin_sync_scan_sync")],
+        [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],
+        [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
+        [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
+        [types.InlineKeyboardButton(text="Восстановить отсутствующий ключ",callback_data="admin_sync_list_recover_0")],
+        [types.InlineKeyboardButton(text="🔄 Массовое восстановление",callback_data="admin_sync_batch_recover")],
+        [types.InlineKeyboardButton(text="Лишние ключи",callback_data="admin_sync_orphans_0")],
+        [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
+         types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
+        [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_section_keys")]])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=kb)
+
+
+@router.callback_query(F.data=="admin_sync_menu")
+async def admin_sync_menu(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer()
+    await _sync_show(callback)
+
+
+@router.callback_query(F.data.startswith("admin_sync_scan_"))
+async def admin_sync_scan(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Запущена проверка")
+    import sync_admin as service
+    try:
+        report=await asyncio.to_thread(service.scan,DB_PATH,callback.data.removeprefix("admin_sync_scan_"))
+        notice=service.label(report["status"])
+    except Exception:
+        notice="Проверка недоступна"
+    await _sync_show(callback,notice)
+
+
+@router.callback_query(F.data.startswith("admin_sync_list_"))
+async def admin_sync_list(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        action,page=callback.data.removeprefix("admin_sync_list_").split("_")
+        page=int(page)
+        if action not in ("repair","archive","recover") or page<0:
+            raise ValueError()
+        data=await asyncio.to_thread(service.overview,DB_PATH)
+        report=data["reports"]["archive" if action=="archive" else "sync"] or {}
+        wanted={"repair":"EXPIRY_DIFFERS","archive":"WOULD_ARCHIVE","recover":"ABSENT_ON_CHECKED_PANELS"}[action]
+        candidates=[r["subscription_id"] for r in report.get("subscriptions",[]) if r["status"]==wanted]
+    except Exception:
+        await callback.answer("Отчёт недоступен",show_alert=True)
+        return
+    rows=[[types.InlineKeyboardButton(text=f"Ключ №{sid}",callback_data=f"admin_sync_preview_{action}_{sid}")] for sid in candidates[page*8:page*8+8]]
+    if page:
+        rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_list_{action}_{page-1}")])
+    if len(candidates)>(page+1)*8:
+        rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_list_{action}_{page+1}")])
+    rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+    await render_screen(callback.message,f"Кандидаты из последнего отчёта: {len(candidates)}\nПеред изменением будет выполнена новая проверка.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin_sync_orphans_"))
+async def admin_sync_orphans(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        page=int(callback.data.removeprefix("admin_sync_orphans_"))
+        if page<0:
+            raise ValueError()
+        data=await asyncio.to_thread(service.overview,DB_PATH)
+        from orphan_key_removal import candidate_list
+        candidates=await asyncio.to_thread(candidate_list,DB_PATH)
+        rows=[[types.InlineKeyboardButton(text=f"{r['email'][:45]} · сервер {r['server_id']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
+        if page:
+            rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_orphans_{page-1}")])
+        if len(candidates)>(page+1)*8:
+            rows.append([types.InlineKeyboardButton(text="Следующие →",callback_data=f"admin_sync_orphans_{page+1}")])
+        rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+        text=f"Лишние ключи. Найдено: {len(candidates)}.\nВыберите ключ для подробной проверки. Личные ключи защищены.\nРучное удаление: "+("разрешено" if data["orphan_gate"] else "заблокировано на сервере")
+        await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.answer()
+    except Exception:
+        await callback.answer("Отчёт недоступен",show_alert=True)
+
+
+@router.callback_query(F.data.startswith("admin_sync_orphan_"))
+async def admin_sync_orphan(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю ключ")
+    import sync_admin as service
+    try:
+        plan=await asyncio.to_thread(service.orphan_preview,DB_PATH,callback.data.removeprefix("admin_sync_orphan_"))
+        await _sync_confirm_screen(callback,plan,escape(service.describe(plan)))
+    except Exception:
+        await _sync_show(callback,"Ключ защищён или проверка не завершена.")
+
+
+@router.callback_query(F.data=="admin_sync_batch_recover")
+async def admin_sync_batch_recover(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю отсутствующие ключи")
+    import sync_admin as service
+    try:
+        plan=await asyncio.to_thread(service.batch_preview,DB_PATH)
+        if not plan["plans"]:
+            await render_screen(callback.message,service.describe(plan),
+                                reply_markup=get_back_keyboard("admin_sync_menu"))
+            return
+        await _sync_confirm_screen(callback,plan,service.describe(plan))
+    except Exception:
+        await _sync_show(callback,"Массовое восстановление недоступно: панель не проверена.")
+
+
+async def _sync_confirm_screen(callback,plan,summary):
+    token=_sync_previews.create(str(ADMIN_ID),plan,None,None,None)
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="Удалить ключ" if plan["action"]=="orphan" else "Подтвердить",callback_data=f"admin_sync_apply_{token}")],
+        [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data="admin_sync_menu")]])
+    await render_screen(callback.message,summary,reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("admin_sync_preview_"))
+async def admin_sync_preview(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю ключ")
+    import sync_admin as service
+    try:
+        action,sid=callback.data.removeprefix("admin_sync_preview_").split("_")
+        plan=await asyncio.to_thread(service.preview,DB_PATH,action,int(sid))
+        await _sync_confirm_screen(callback,plan,service.describe(plan))
+    except Exception:
+        await _sync_show(callback,"Операция недоступна. Требуется сверка.")
+
+
+@router.callback_query(F.data=="admin_sync_settings")
+async def admin_sync_settings(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    cfg=await asyncio.to_thread(service.current,DB_PATH)
+    rows=[]
+    for short,key,name in (("s","lifecycle_sync_enabled","Сверка"),("r","lifecycle_repair_enabled","Исправление"),("a","expired_archive_enabled","Очистка")):
+        val="false" if cfg[key]=="true" else "true"
+        rows.append([types.InlineKeyboardButton(text=f"{name}: {'выключить' if val=='false' else 'включить'}",callback_data=f"admin_sync_set_{short}_{val}")])
+    for short,key,name,choices in (("i","sync_interval_minutes","Сверка, мин",(5,15,30)),("j","repair_interval_minutes","Исправление, мин",(30,60,120)),("h","archive_interval_hours","Очистка, ч",(12,24,48)),("d","expired_archive_delay_days","Ожидание, дней",(3,7,14,30))):
+        rows.append([types.InlineKeyboardButton(text=f"{name}: {n}",callback_data=f"admin_sync_set_{short}_{n}") for n in choices])
+    rows.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_sync_menu")])
+    await render_screen(callback.message,"Настройки синхронизации\nИзменение требует подтверждения. Дополнительные интервалы доступны в веб-админке.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin_sync_set_"))
+async def admin_sync_set(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        short,value=callback.data.removeprefix("admin_sync_set_").split("_")
+        key={"s":"lifecycle_sync_enabled","r":"lifecycle_repair_enabled","a":"expired_archive_enabled","i":"sync_interval_minutes","j":"repair_interval_minutes","h":"archive_interval_hours","d":"expired_archive_delay_days"}[short]
+        before=await asyncio.to_thread(service.current,DB_PATH)
+        values=service.validate({**before,key:value})
+        await _sync_confirm_screen(callback,{"action":"settings","before":before,"values":values},
+            f"Настройка: {key}\n{before[key]} → {value}\nЗапись в панели требует серверного допуска.")
+        await callback.answer()
+    except Exception:
+        await callback.answer("Проверьте интервалы",show_alert=True)
+
+
+@router.callback_query(F.data.startswith("admin_sync_apply_"))
+async def admin_sync_apply(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    import sync_admin as service
+    try:
+        plan,*_=_sync_previews.take(str(ADMIN_ID),callback.data.removeprefix("admin_sync_apply_"))
+    except ValueError:
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    await callback.answer("Проверяю подтверждение")
+    try:
+        if plan["action"]=="settings":
+            result=await asyncio.to_thread(service.change,DB_PATH,plan["values"],plan["before"])
+        else:
+            result=await asyncio.to_thread(service.apply,DB_PATH,plan)
+        notice={"SETTINGS_SAVED":"Настройки сохранены","EXPIRY_DIFFERS":"Запись в панель выключена","WOULD_ARCHIVE":"Очистка выключена"}.get(result,service.label(result))
+    except Exception:
+        notice="Операция не подтверждена. Проверьте журнал."
+    await _sync_show(callback,notice)
+
+
+@router.callback_query(F.data=="admin_sync_journal")
+async def admin_sync_journal(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    import sync_admin as service
+    data=await asyncio.to_thread(service.overview,DB_PATH)
+    lines=["Журнал синхронизации (последние 15)"]
+    lines.extend(f"#{r['subscription_id']} · {r['kind']} · {r['state']} · {r['updated_at']}" for r in data["journal"][:15])
+    await render_screen(callback.message,"\n".join(lines),reply_markup=get_back_keyboard("admin_sync_menu"))
+    await callback.answer()
+
+
 # Final navigation safety-net. Registered last to avoid shadowing real actions.
 @router.callback_query()
 async def unknown_callback_help(callback: types.CallbackQuery):
@@ -2181,12 +2454,10 @@ async def unknown_callback_help(callback: types.CallbackQuery):
 
 @router.message(F.text)
 async def unknown_message_help(message: types.Message):
+    from screen_navigation import technical_notice
     if message.text and message.text.startswith("/"):
-        await message.answer(
-            "Неизвестная команда. Используйте /menu или /help."
-        )
+        await technical_notice(message,"Неизвестная команда. Используйте /menu или /help.")
     else:
-        await message.answer(
-            "Не поняла сообщение. Выберите нужный раздел на клавиатуре "
-            "или отправьте /help."
-        )
+        await technical_notice(message,"Не поняла сообщение. Выберите нужный раздел на клавиатуре или отправьте /help.")
+
+

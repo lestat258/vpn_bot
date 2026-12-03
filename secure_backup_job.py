@@ -39,7 +39,8 @@ async def run(*, deliver=True):
                 admin = int(get_setting("admin_id"))
                 if admin <= 0:
                     raise ValueError("Private administrator chat required")
-                bot = Bot(token=decrypt(get_setting("bot_token")))
+                from bot_icons import attach_icon_skin
+                bot = attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
                 try:
                     await bot.send_document(admin, FSInputFile(archive), caption="VPN4US: зашифрованная копия SQLite. Проверка целостности пройдена.")
                     archive.with_suffix(".sent").touch(mode=0o600, exist_ok=False)

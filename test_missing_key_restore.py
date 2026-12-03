@@ -1,0 +1,116 @@
+"""Simulated recovery preserves credentials and refuses uncertain entitlements."""
+import os
+import sqlite3
+import unittest
+from datetime import datetime,timezone
+from unittest.mock import patch
+import test_expired_key_archive as fixtures
+NOW,DAY_MS=fixtures.NOW,fixtures.DAY_MS
+from missing_key_restore import ensure_schema,capture,recover,blocked
+from lifecycle_sync import eligible
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        fixture=fixtures.ArchiveTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.f=fixture
+        self.path=fixture.path
+        self.expiry=NOW+DAY_MS*30
+        fixture.client.update(enable=True,expiryTime=self.expiry)
+        self.client=dict(fixture.client)
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            ensure_schema(db)
+            db.execute("UPDATE subscriptions SET end_date=?,traffic_used_gb=?",
+                       (datetime.fromtimestamp(self.expiry/1000,timezone.utc).isoformat(),fixture.used/1024**3))
+        self.addCleanup(patch.stopall)
+        patch("missing_key_restore.select_for_server",return_value=[3,4]).start()
+        patch.dict(os.environ,{"VPN4US_MISSING_RESTORE_ACTIVATED":"1"}).start()
+        self.posts=0
+        self.fail=False
+        request=fixture.request
+        def call(method,endpoint,data=None,**kw):
+            if method=="POST":
+                self.posts+=1
+                self.assertEqual(endpoint,"/panel/api/clients/add")
+                self.assertEqual(kw,{"retries":1})
+                # Journal is committed before the single API write.
+                with sqlite3.connect(self.path) as db:
+                    self.assertTrue(blocked(db,1))
+                if self.fail:
+                    return None
+                fixture.client=dict(data["client"])
+                return {"success":True}
+            return request(method,endpoint,data,**kw)
+        fixture.api._request.side_effect=call
+
+    def save(self):
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            key,ids,limits,previous=eligible(db,1,10)
+            self.assertTrue(capture(db,self.path,self.f.api,key,ids,limits,previous,self.expiry,NOW))
+        self.f.client=None
+
+    def preview(self):
+        return recover(self.path,1,10,self.f.factory,preview=True,clock=lambda:NOW)
+
+    def apply(self,receipt):
+        return recover(self.path,1,10,self.f.factory,expected_preview=receipt,clock=lambda:NOW)
+
+    def test_roundtrip(self):
+        self.save()
+        p=self.preview()
+        with patch.dict(os.environ,{"VPN4US_MISSING_RESTORE_ACTIVATED":"0"}):
+            self.assertEqual(self.apply(p),"MISSING_RESTORE_DISABLED")
+        self.assertEqual(self.posts,0)
+        self.assertEqual(self.apply(p),"MISSING_RESTORED")
+        self.assertEqual(self.f.client,self.client)
+        self.assertEqual(self.posts,1)
+        with self.assertRaises(ValueError):self.apply(p)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM missing_key_restores").fetchone(),("done",))
+            self.assertEqual(db.execute("SELECT sub_url FROM subscriptions").fetchone(),("https://sub.invalid/old-sub",))
+
+    def test_unlimited_roundtrip(self):
+        self.expiry=0
+        self.f.client["expiryTime"]=0
+        self.client=dict(self.f.client)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date=''")
+        self.save()
+        self.assertEqual(self.apply(self.preview()),"MISSING_RESTORED")
+        self.assertEqual(self.f.client,self.client)
+
+    def test_no_backup(self):
+        self.f.client=None
+        with self.assertRaises(ValueError):self.preview()
+        self.assertEqual(self.posts,0)
+
+    def test_changed_entitlement(self):
+        self.save()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET is_active=0")
+        with self.assertRaises(ValueError):self.preview()
+        self.assertEqual(self.posts,0)
+
+    def test_expired_or_quota_changed(self):
+        self.save()
+        with self.assertRaises(ValueError):
+            recover(self.path,1,10,self.f.factory,preview=True,clock=lambda:self.expiry+1)
+        with sqlite3.connect(self.path) as db:db.execute("UPDATE manual_subscription_terms SET ip_limit=9")
+        with self.assertRaises(ValueError):self.preview()
+        self.assertEqual(self.posts,0)
+
+    def test_ambiguous_never_replay(self):
+        self.save()
+        self.fail=True
+        self.assertEqual(self.apply(self.preview()),"MISSING_RESTORE_REVIEW")
+        with self.assertRaises(ValueError):self.preview()
+        self.assertEqual(self.posts,1)
+
+    def test_existing_client_never_overwritten(self):
+        self.save()
+        self.f.client=dict(self.client)
+        with self.assertRaises(ValueError):self.preview()
+        self.assertEqual(self.posts,0)

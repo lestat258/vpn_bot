@@ -65,6 +65,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Subscription is blocked for renewal by a refund")
         if pending(db,subscription_id):
             raise ValueError("Automatic renewal awaits reconciliation")
+        from expired_key_restore import state as archive_state
+        if archive_state(db,subscription_id)=="archived":
+            raise ValueError("Archived key requires explicit verified paid restoration")
         if auto is not None and (auto.subscription_id,auto.days,auto.tariff_id)!=(subscription_id,paid_days,tariff_id):
             raise ValueError("Automatic renewal identity mismatch")
         row=db.execute("""
@@ -90,8 +93,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         api=api_factory(url=url,api_token=token)
         before,inbounds,used=client_state(api,email,uid,subid)
         old_ms=before["expiryTime"]
-        local_end=datetime.fromisoformat(end)
-        if old_ms<=0 or abs(old_ms-int(local_end.timestamp()*1000))>1 or inbounds!=expected:
+        from subscription_expiry_evidence import matches,next_end,record
+        if old_ms<=0 or not matches(db,subscription_id,end,old_ms,allow_legacy=auto is None) or inbounds!=expected:
             raise ValueError("Local and panel subscription require reconciliation")
         now=now_ms()
         if not before["enable"]:
@@ -119,7 +122,7 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                     or after["expiryTime"]!=target_ms or after["enable"] is not True
                     or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
                 raise ValueError("Renewal not confirmed; manual reconciliation required")
-            new_end=datetime.fromtimestamp(target_ms/1000,tz=local_end.tzinfo)
+            new_end=next_end(end,old_ms,target_ms)
             with db:
                 updated=db.execute("""
                     UPDATE subscriptions SET end_date=?,tariff_id=COALESCE(?,tariff_id)
@@ -131,6 +134,7 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                      server_id,owner,owner,server_id))
                 if updated.rowcount!=1:
                     raise ValueError("Subscription changed during renewal; reconciliation required")
+                record(db,subscription_id,new_end.isoformat(),target_ms,"renewal")
                 if operation_id is not None:
                     (bonus_complete if bonus is not None else complete)(db,operation_id,subscription_id,server_id,inbounds)
         except Exception:
@@ -179,5 +183,5 @@ def renewable_subscriptions(path, owner, subscription_id=None):
 def renewal_tariff(path, tariff_id):
     with closing(sqlite3.connect(path)) as db:
         return db.execute("""SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit
-          FROM tariffs WHERE id=? AND is_active=1 AND price_rub>0 AND duration_days>0""",
+          FROM tariffs WHERE id=? AND is_active=1 AND price_rub>0 AND duration_days>0 AND lower(trim(name))<>'admin tariff'""",
           (tariff_id,)).fetchone()

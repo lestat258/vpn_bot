@@ -123,7 +123,8 @@ async def main():
     from database import get_setting
     from encryption import decrypt
     from runtime_config import DB_PATH
-    bot=Bot(token=decrypt(get_setting("bot_token")))
+    from bot_icons import attach_icon_skin
+    bot=attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
     try:
         async def send(owner,text):
             await bot.send_message(owner,text,parse_mode="HTML",reply_markup=renewal_keyboard())

@@ -91,9 +91,10 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subsc
     except Exception:
         token = raw_token
     markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
+        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"notice_install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
     ]]) if include_guide else None
-    bot = Bot(token=token)
+    from bot_icons import attach_icon_skin
+    bot = attach_icon_skin(Bot(token=token))
     try:
         if link:
             try:
@@ -186,9 +187,18 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
                 )
             if sub_id is not None:
                 renewed = True
-                result = await vpn_api.extend_subscription(
-                    subscription_id=sub_id, days_to_add=duration, tariff_id=tariff_id
-                )
+                from expired_key_restore import state_for
+                archived = await asyncio.to_thread(state_for,db_path,sub_id)
+                if archived == "archived":
+                    if action != "renew" or explicit_id in (None, ""):
+                        raise ValueError("Archived key requires explicit paid renewal")
+                    result = await vpn_api.restore_expired_subscription(
+                        subscription_id=sub_id, telegram_id=telegram_id, payment_id=payment_id,
+                        days_to_add=duration, tariff_id=tariff_id)
+                else:
+                    result = await vpn_api.extend_subscription(
+                        subscription_id=sub_id, days_to_add=duration, tariff_id=tariff_id
+                    )
                 if not isinstance(result, dict) or result.get('success') is not True:
                     raise RuntimeError('VPN renewal returned failure or unknown result')
             else:

@@ -31,12 +31,14 @@ class AutoRenewManager:
                 try:
                     # Расшифровываем токен
                     token = decrypt(token)
-                    self.bot = Bot(token=token)
+                    from bot_icons import attach_icon_skin
+                    self.bot = attach_icon_skin(Bot(token=token))
                     logger.info("✅ Бот инициализирован для авто-продления")
                 except Exception as e:
                     logger.error(f"❌ Ошибка расшифровки токена: {e}")
                     # Если не получилось расшифровать, пробуем использовать как есть
-                    self.bot = Bot(token=token)
+                    from bot_icons import attach_icon_skin
+                    self.bot = attach_icon_skin(Bot(token=token))
                     logger.info("✅ Бот инициализирован с токеном (без расшифровки)")
     
     def get_subscriptions_for_renew(self):
