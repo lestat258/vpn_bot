@@ -113,6 +113,46 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Действует до: 24.12.2026', self.messages[0][1])
         self.assertIn('<code>https://example.invalid/sub/test</code>', self.messages[0][1])
 
+    async def test_admin_purchase_notice_is_queued_once_after_card(self):
+        from purchase_admin_notifications import drain
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+            db.execute("CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,username TEXT,first_name TEXT)")
+            db.execute("INSERT INTO users VALUES(1001,'customer','<Test>')")
+        vpn=FakeVpn()
+        self.assertTrue(await self.run_payment('new1',self.payload('new1'),vpn))
+        self.assertTrue(await self.run_payment('new1',self.payload('new1'),vpn))
+        notices=[]
+        async def send(owner,text):
+            notices.append((owner,text))
+        await drain(self.path,sender=send)
+        await drain(self.path,sender=send)
+        self.assertEqual(len(notices),1)
+        self.assertEqual(notices[0][0],42)
+        self.assertIn("120,00 ₽",notices[0][1])
+        self.assertIn("&lt;Test&gt;",notices[0][1])
+        self.assertIn("Ключ выдан",notices[0][1])
+        self.assertIn("Карточка отправлена",notices[0][1])
+        self.assertNotIn("https://example.invalid",notices[0][1])
+
+    async def test_failed_card_reported_but_failed_vpn_never_queued(self):
+        from purchase_admin_notifications import drain
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+        async def bad(*args):
+            raise RuntimeError("No confirmation")
+        self.assertTrue(await self.run_payment('notify1',self.payload('notify1'),FakeVpn(),bad))
+        self.assertFalse(await self.run_payment('fail1',self.payload('fail1'),FakeVpn(fail=True)))
+        notices=[]
+        async def send(owner,text):
+            notices.append(text)
+        await drain(self.path,sender=send)
+        self.assertEqual(len(notices),1)
+        self.assertIn("Ключ выдан",notices[0])
+        self.assertIn("не подтверждена",notices[0])
+
     async def test_custom_key_message_uses_real_data_after_payment(self):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2026-12-24','panel-key-8')")
