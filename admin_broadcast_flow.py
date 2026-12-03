@@ -264,7 +264,7 @@ def register(router,admin_id):
                 # Consume the draft before starting an irreversible delivery.
                 await state.clear()
                 try:
-                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"))
+                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"])
                     result=f"Рассылка #{bid} принята к обработке. Результаты — в истории веб-админки."
                 except Exception as exc:
                     LOG.warning("Telegram broadcast enqueue not confirmed: %s",type(exc).__name__)

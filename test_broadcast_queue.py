@@ -1,0 +1,99 @@
+"""Durable broadcast queue regression tests: isolated SQLite only."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+import broadcast_queue as q
+
+
+class BroadcastQueueTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"test.db"
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,referrer_id INTEGER,is_blocked INTEGER);
+                INSERT INTO users VALUES(1,0,0),(2,0,0),(3,0,1);
+                CREATE TABLE subscriptions(telegram_id INTEGER,is_active INTEGER,end_date TEXT);
+                INSERT INTO subscriptions VALUES(1,1,'');
+                CREATE TABLE payments(telegram_id INTEGER,status TEXT,tariff_id INTEGER,amount_rub INTEGER);
+                CREATE TABLE broadcasts(id INTEGER PRIMARY KEY,message TEXT,filter TEXT,status TEXT,
+                    total_sent INTEGER DEFAULT 0,sent_at TEXT);
+                INSERT INTO broadcasts(message,filter,status) VALUES('legacy','all','pending');
+            """)
+
+    def enqueue(self,**kwargs):
+        return q.enqueue(self.path,"hello","all","",(1,2),now=100,**kwargs)
+
+    def states(self,bid):
+        with sqlite3.connect(self.path) as db:
+            return dict(db.execute("SELECT telegram_id,state FROM broadcast_recipients_v23 WHERE broadcast_id=?",(bid,)))
+
+    def test_schedule_and_legacy_rows_ignored(self):
+        bid=self.enqueue(due_at=200)
+        self.assertIsNone(q.next_job(self.path,199))
+        self.assertEqual(q.next_job(self.path,200)[0],bid)
+        self.assertEqual(self.states(bid),{1:"pending",2:"pending"})
+
+    def test_crash_recovery_does_not_repeat_claimed_recipient(self):
+        bid=self.enqueue()
+        q.next_job(self.path,100)
+        self.assertEqual(q.claim_recipient(self.path,bid,101),1)
+        q.recover_interrupted(self.path,102)
+        q.next_job(self.path,102)
+        self.assertEqual(q.claim_recipient(self.path,bid,103),2)
+        q.record(self.path,bid,2,"sent",None,104)
+        self.assertIsNone(q.claim_recipient(self.path,bid,104))
+        self.assertEqual(q.finish(self.path,bid,104),{"unknown":1,"sent":1})
+        self.assertIsNone(q.next_job(self.path,105))
+
+    def test_blocked_recipient_is_skipped(self):
+        bid=self.enqueue()
+        q.next_job(self.path,100)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=1")
+        self.assertEqual(q.claim_recipient(self.path,bid,101),2)
+        self.assertEqual(self.states(bid)[1],"skipped")
+
+    def test_cancel_only_pending(self):
+        bid=self.enqueue(due_at=200)
+        q.cancel(self.path,bid,110)
+        self.assertIsNone(q.next_job(self.path,200))
+        self.assertEqual(self.states(bid),{1:"skipped",2:"skipped"})
+        with self.assertRaises(ValueError):
+            q.cancel(self.path,bid,120)
+        bid=self.enqueue()
+        q.next_job(self.path,100)
+        with self.assertRaises(ValueError):
+            q.cancel(self.path,bid,101)
+
+    def test_expired_schedule_does_not_send(self):
+        bid=self.enqueue()
+        job=q.next_job(self.path,100+q.MAX_LATENESS+1)
+        self.assertEqual(job[0],bid)
+        self.assertIsNone(q.claim_recipient(self.path,bid,100+q.MAX_LATENESS+1))
+        self.assertEqual(self.states(bid),{1:"skipped",2:"skipped"})
+
+    def test_enqueue_rechecks_snapshot(self):
+        with self.assertRaises(ValueError):
+            q.enqueue(self.path,"hello","all","",(1,),now=100)
+
+    def test_audience_does_not_expand_after_confirmation(self):
+        bid=self.enqueue()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO users VALUES(4,0,0)")
+        q.next_job(self.path,100)
+        self.assertEqual(self.states(bid),{1:"pending",2:"pending"})
+
+    def test_duplicate_delivery_result_rejected(self):
+        bid=self.enqueue()
+        q.next_job(self.path,100)
+        uid=q.claim_recipient(self.path,bid,101)
+        q.record(self.path,bid,uid,"sent",None,102)
+        with self.assertRaises(RuntimeError):
+            q.record(self.path,bid,uid,"sent",None,103)
+
+
+if __name__=="__main__":
+    unittest.main()

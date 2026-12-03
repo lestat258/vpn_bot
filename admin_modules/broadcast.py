@@ -194,6 +194,6 @@ async def send_broadcast(request: Request):
             raise ValueError("Список получателей изменился. Повторите предпросмотр.")
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
-    bid=enqueue_broadcast(message,kind,targets,photo,button)
+    bid=enqueue_broadcast(message,kind,targets,photo,button,ids=ids)
     log_admin_action(None,"send_broadcast",f"Рассылка #{bid}; фильтр {kind}; получателей {len(targets)}")
     return RedirectResponse("/broadcast?queued=1",status_code=303)

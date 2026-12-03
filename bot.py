@@ -280,7 +280,9 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
         try:
             # The worker is tied to this polling attempt; its queue survives restart.
             from screen_navigation import technical_notice_worker
+            from broadcast_delivery import broadcast_worker
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
+            broadcast_task=asyncio.create_task(broadcast_worker(bot))
             try:
                 await dp.start_polling(
                     bot,
@@ -291,7 +293,8 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
                 )
             finally:
                 cleanup_task.cancel()
-                await asyncio.gather(cleanup_task,return_exceptions=True)
+                broadcast_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:

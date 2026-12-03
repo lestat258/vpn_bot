@@ -1,13 +1,17 @@
-"""Shared confirmed delivery worker used by Telegram and web admin."""
+"""Single durable broadcast worker, owned by the polling bot process."""
 import asyncio
+import fcntl
 import logging
 import sqlite3
+import time
+from pathlib import Path
 from contextlib import closing
 from runtime_config import DB_PATH
 from broadcast_content import deliver_content
+import broadcast_queue as queue
 
 LOG=logging.getLogger(__name__)
-tasks=set()
+
 
 def create_broadcast(message,kind,targets):
     with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
@@ -24,76 +28,59 @@ def record_delivery(bid,ok):
         else:
             db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?",(bid,))
 
-async def process_broadcast(broadcast_id,message,targets,photo=None,button=None):
-    from aiogram import Bot
-    from aiogram.exceptions import TelegramRetryAfter
-    from database import get_setting
-    from encryption import decrypt
-    bot=None
-    with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
-        claimed=db.execute("UPDATE broadcasts SET status='sending' WHERE id=? AND status='pending'",(broadcast_id,)).rowcount
-    if claimed!=1:
-        return
-    try:
-        token=get_setting("bot_token")
-        if not token:
-            raise ValueError("Missing token")
+def enqueue_broadcast(message,kind,targets,photo=None,button=None,*,ids="",due_at=None):
+    return queue.enqueue(DB_PATH,message,kind,ids,targets,photo,button,due_at)
+
+
+async def deliver_job(bot,job,path):
+    from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest, TelegramForbiddenError
+    bid,message,photo,button=job
+    while True:
+        uid=await asyncio.to_thread(queue.claim_recipient,path,bid,int(time.time()))
+        if uid is None:
+            break
+        state,reason="unknown","unconfirmed"
         try:
-            token=decrypt(token)
-        except Exception:
-            pass
-        from bot_icons import attach_icon_skin
-        bot=attach_icon_skin(Bot(token=token))
-    except Exception as exc:
-        LOG.warning("Broadcast %s initialization failed: %s",broadcast_id,type(exc).__name__)
-        with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
-            db.execute("UPDATE broadcasts SET status='failed' WHERE id=?",(broadcast_id,))
-            db.execute("UPDATE broadcast_delivery_stats SET failed=total WHERE broadcast_id=?",(broadcast_id,))
-        return
-    async def deliver(uid):
-        await deliver_content(bot,uid,message,photo,button)
+            try:
+                await asyncio.wait_for(deliver_content(bot,uid,message,photo,button),timeout=30)
+            except TelegramRetryAfter as exc:
+                if not 0<=exc.retry_after<=30:
+                    raise
+                await asyncio.sleep(exc.retry_after+0.2)
+                await asyncio.wait_for(deliver_content(bot,uid,message,photo,button),timeout=30)
+            state,reason="sent",None
+        except (TelegramBadRequest,TelegramForbiddenError,TelegramRetryAfter):
+            state,reason="failed","telegram_rejected"
+        except asyncio.CancelledError:
+            # Leave sending in the journal. Recovery marks it unknown.
+            raise
+        except Exception as exc:
+            LOG.warning("Broadcast %s delivery unconfirmed: %s",bid,type(exc).__name__)
+        await asyncio.to_thread(queue.record,path,bid,uid,state,reason,int(time.time()))
+        await asyncio.sleep(0.1)
+    await asyncio.to_thread(queue.finish,path,bid,int(time.time()))
 
-    try:
-        for uid in targets:
-            with closing(sqlite3.connect(DB_PATH)) as db:
-                eligible=db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(uid,)).fetchone()
-            ok=False
-            if eligible:
-                try:
-                    try:
-                        await deliver(uid)
-                    except TelegramRetryAfter as exc:
-                        if not 0<=exc.retry_after<=30:
-                            raise
-                        await asyncio.sleep(exc.retry_after+0.2)
-                        await deliver(uid)
-                    ok=True
-                except Exception as exc:
-                    LOG.warning("Broadcast %s delivery not confirmed: %s",broadcast_id,type(exc).__name__)
-            record_delivery(broadcast_id,ok)
-            await asyncio.sleep(0.1)
-        with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
-            sent,total,failed=db.execute("""SELECT COALESCE(b.total_sent,0),s.total,s.failed
-                FROM broadcasts b JOIN broadcast_delivery_stats s ON s.broadcast_id=b.id WHERE b.id=?""",(broadcast_id,)).fetchone()
-            if sent+failed != total:
-                raise RuntimeError("Delivery accounting mismatch")
-            status="sent" if sent==total else "partial" if sent else "failed"
-            db.execute("UPDATE broadcasts SET status=?,sent_at=CURRENT_TIMESTAMP WHERE id=?",(status,broadcast_id))
-    finally:
-        await bot.session.close()
 
-def task_done(task):
-    tasks.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        LOG.error("Broadcast stopped; check persisted progress: %s",type(task.exception()).__name__)
-
-def enqueue_broadcast(message,kind,targets,photo=None,button=None):
-    """Call only after an administrator confirms a fresh audience snapshot."""
-    if not targets or len(set(targets))!=len(targets):
-        raise ValueError("Invalid audience")
-    history_message=("[Фото] "+message) if photo is not None else message
-    bid=create_broadcast(history_message,kind,targets)
-    task=asyncio.create_task(process_broadcast(bid,message,targets,photo,button))
-    tasks.add(task)
-    task.add_done_callback(task_done)
-    return bid
+async def broadcast_worker(bot,path=DB_PATH):
+    lock_path=Path(path).with_name(".broadcast-v23.lock")
+    with lock_path.open("a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(5)
+        while True:
+            try:
+                await asyncio.to_thread(queue.recover_interrupted,path,int(time.time()))
+                while True:
+                    job=await asyncio.to_thread(queue.next_job,path,int(time.time()))
+                    if job is None:
+                        await asyncio.sleep(5)
+                    else:
+                        await deliver_job(bot,job,path)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOG.warning("Broadcast worker paused: %s",type(exc).__name__)
+                await asyncio.sleep(10)

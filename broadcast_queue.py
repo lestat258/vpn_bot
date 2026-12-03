@@ -1,0 +1,178 @@
+"""Durable broadcast queue. SQLite commits precede every external send.
+
+Only one worker may hold the queue lock. An interrupted 'sending' recipient
+is UNKNOWN, never automatically retried; untouched recipients can continue.
+Legacy broadcast rows without a queue record are deliberately ignored.
+"""
+import json
+import sqlite3
+import time
+from contextlib import contextmanager, closing
+from admin_broadcast import select_audience, validate_message
+from broadcast_content import validate_button
+from broadcast_media import MAX_PHOTO_BYTES
+
+MAX_PENDING_JOBS = 20
+MAX_DELAY = 90 * 86400
+MAX_LATENESS = 86400
+FINAL = ("sent", "failed", "unknown", "skipped")
+
+
+@contextmanager
+def tx(path):
+    with closing(sqlite3.connect(path,timeout=15)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            yield db
+
+
+def ensure_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS broadcast_delivery_stats(
+        broadcast_id INTEGER PRIMARY KEY,total INTEGER NOT NULL,failed INTEGER NOT NULL DEFAULT 0)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS broadcast_queue_v23(
+        broadcast_id INTEGER PRIMARY KEY,due_at INTEGER NOT NULL,
+        audience_ids TEXT NOT NULL,photo BLOB,button_json TEXT,
+        message TEXT NOT NULL,kind TEXT NOT NULL,created_at INTEGER NOT NULL,
+        completed_at INTEGER)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS broadcast_recipients_v23(
+        broadcast_id INTEGER NOT NULL,telegram_id INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','sending','sent','failed','unknown','skipped')),
+        reason TEXT,updated_at INTEGER NOT NULL,
+        PRIMARY KEY(broadcast_id,telegram_id))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS idx_bc23_recipient_state
+        ON broadcast_recipients_v23(broadcast_id,state,telegram_id)""")
+
+
+def enqueue(path,message,kind,ids,targets,photo=None,button=None,due_at=None,*,now=None):
+    now=int(time.time()) if now is None else int(now)
+    due=now if due_at is None else due_at
+    if type(due) is not int or not now-60<=due<=now+MAX_DELAY:
+        raise ValueError("Некорректное время рассылки")
+    if photo is not None and (not isinstance(photo,bytes) or not 0<len(photo)<=MAX_PHOTO_BYTES):
+        raise ValueError("Некорректное изображение")
+    validate_message(message,photo=photo is not None)
+    if button is not None:
+        button=validate_button(*button)
+        if button is None:
+            raise ValueError("Некорректная кнопка")
+    targets=tuple(targets)
+    if not targets or len(set(targets))!=len(targets) or any(type(u) is not int or u<=0 for u in targets):
+        raise ValueError("Некорректная аудитория")
+    with tx(path) as db:
+        ensure_schema(db)
+        if targets!=select_audience(db,kind,ids):
+            raise ValueError("Аудитория изменилась. Повторите предпросмотр.")
+        if db.execute("SELECT COUNT(*) FROM broadcast_queue_v23 WHERE completed_at IS NULL").fetchone()[0]>=MAX_PENDING_JOBS:
+            raise ValueError("Очередь рассылок заполнена")
+        history=("[Фото] "+message) if photo is not None else message
+        bid=db.execute("INSERT INTO broadcasts(message,filter,status) VALUES(?,?,'pending')",
+                       (history,kind)).lastrowid
+        db.execute("INSERT INTO broadcast_delivery_stats(broadcast_id,total) VALUES(?,?)",(bid,len(targets)))
+        db.execute("""INSERT INTO broadcast_queue_v23
+            (broadcast_id,due_at,audience_ids,photo,button_json,message,kind,created_at)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (bid,due,ids,photo,json.dumps(button,ensure_ascii=False) if button else None,message,kind,now))
+        db.executemany("""INSERT INTO broadcast_recipients_v23
+            (broadcast_id,telegram_id,state,updated_at) VALUES(?,?,'pending',?)""",
+            ((bid,u,now) for u in targets))
+        return bid
+
+
+def recover_interrupted(path,now):
+    """Call only after obtaining the exclusive worker lock."""
+    with tx(path) as db:
+        ensure_schema(db)
+        db.execute("""UPDATE broadcast_recipients_v23 SET state='unknown',reason='interrupted',
+            updated_at=? WHERE state='sending'""",(now,))
+
+
+def next_job(path,now):
+    with tx(path) as db:
+        ensure_schema(db)
+        row=db.execute("""SELECT broadcast_id,due_at,audience_ids,photo,button_json,message,kind
+            FROM broadcast_queue_v23 WHERE completed_at IS NULL AND due_at<=?
+            ORDER BY due_at,broadcast_id LIMIT 1""",(now,)).fetchone()
+        if row is None:
+            return None
+        bid,due,ids,photo,button,message,kind=row
+        db.execute("UPDATE broadcasts SET status='sending' WHERE id=?",(bid,))
+        if now-due>MAX_LATENESS:
+            db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='expired_schedule',
+                updated_at=? WHERE broadcast_id=? AND state='pending'""",(now,bid))
+        else:
+            current=set(select_audience(db,kind,ids))
+            pending=db.execute("""SELECT telegram_id FROM broadcast_recipients_v23
+                WHERE broadcast_id=? AND state='pending'""",(bid,)).fetchall()
+            db.executemany("""UPDATE broadcast_recipients_v23 SET state='skipped',
+                reason='audience_changed',updated_at=? WHERE broadcast_id=? AND telegram_id=? AND state='pending'""",
+                ((now,bid,u) for (u,) in pending if u not in current))
+        return bid,message,photo,json.loads(button) if button else None
+
+
+def claim_recipient(path,bid,now):
+    with tx(path) as db:
+        # A user blocked after the audience check must not receive the message.
+        db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='user_unavailable',
+            updated_at=? WHERE broadcast_id=? AND state='pending'
+            AND NOT EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=broadcast_recipients_v23.telegram_id
+                AND u.is_blocked=0)""",(now,bid))
+        row=db.execute("""SELECT telegram_id FROM broadcast_recipients_v23
+            WHERE broadcast_id=? AND state='pending' ORDER BY telegram_id LIMIT 1""",(bid,)).fetchone()
+        if row is None:
+            return None
+        uid=row[0]
+        if db.execute("""UPDATE broadcast_recipients_v23 SET state='sending',updated_at=?
+            WHERE broadcast_id=? AND telegram_id=? AND state='pending'""",(now,bid,uid)).rowcount!=1:
+            raise RuntimeError("Recipient claim failed")
+        return uid
+
+
+def record(path,bid,uid,state,reason,now):
+    if state not in FINAL:
+        raise ValueError("Invalid delivery result")
+    with tx(path) as db:
+        if db.execute("""UPDATE broadcast_recipients_v23 SET state=?,reason=?,updated_at=?
+            WHERE broadcast_id=? AND telegram_id=? AND state='sending'""",
+            (state,reason,now,bid,uid)).rowcount!=1:
+            raise RuntimeError("Recipient result not committed")
+        update_counts(db,bid)
+
+
+def update_counts(db,bid):
+    counts=dict(db.execute("""SELECT state,COUNT(*) FROM broadcast_recipients_v23
+        WHERE broadcast_id=? GROUP BY state""",(bid,)))
+    sent=counts.get("sent",0)
+    failed=sum(counts.get(k,0) for k in ("failed","unknown","skipped"))
+    db.execute("UPDATE broadcasts SET total_sent=? WHERE id=?",(sent,bid))
+    db.execute("UPDATE broadcast_delivery_stats SET failed=? WHERE broadcast_id=?",(failed,bid))
+    return counts
+
+
+def finish(path,bid,now):
+    with tx(path) as db:
+        counts=update_counts(db,bid)
+        if counts.get("pending") or counts.get("sending"):
+            raise RuntimeError("Job has unfinished recipients")
+        sent=counts.get("sent",0)
+        status="sent" if sent and sent==sum(counts.values()) else "partial" if sent else "failed"
+        db.execute("UPDATE broadcasts SET status=?,sent_at=CURRENT_TIMESTAMP WHERE id=?",(status,bid))
+        # Keep audit metadata, not copies of all historical image uploads.
+        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?,photo=NULL,button_json=NULL,message=''
+            WHERE broadcast_id=? AND completed_at IS NULL""",(now,bid))
+        return counts
+
+
+def cancel(path,bid,now):
+    """Cancel only an unclaimed job. A running job cannot be silently stopped."""
+    with tx(path) as db:
+        ensure_schema(db)
+        row=db.execute("""SELECT b.status,q.completed_at FROM broadcasts b
+            JOIN broadcast_queue_v23 q ON q.broadcast_id=b.id WHERE b.id=?""",(bid,)).fetchone()
+        if row!=("pending",None):
+            raise ValueError("Отменить можно только ожидающую рассылку")
+        db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='cancelled',updated_at=?
+            WHERE broadcast_id=? AND state='pending'""",(now,bid))
+        update_counts(db,bid)
+        db.execute("UPDATE broadcasts SET status='cancelled' WHERE id=?",(bid,))
+        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?,photo=NULL,button_json=NULL,message=''
+            WHERE broadcast_id=?""",(now,bid))
