@@ -108,7 +108,7 @@ async def process_tariff(callback: types.CallbackQuery):
         if has_used_trial(callback.from_user.id):
             await render_screen(callback.message, 
                 render(DB_PATH,"text_trial_unavailable"),
-                reply_markup=get_tariffs_keyboard(),
+                reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
                 parse_mode="HTML"
             )
             await callback.answer()
@@ -171,7 +171,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
     if not active_subs:
         await render_screen(callback.message, 
             render(DB_PATH,"text_renew_none"),
-            reply_markup=get_tariffs_keyboard(),
+            reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
             parse_mode="HTML"
         )
         await callback.answer()
@@ -516,7 +516,7 @@ async def back_to_tariffs(callback: types.CallbackQuery):
     from customer_texts import render
     await render_screen(callback.message,
         render(DB_PATH,"text_choose_tariff"),
-        reply_markup=get_tariffs_keyboard(),
+        reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -536,7 +536,7 @@ async def back_to_renew_select(callback: types.CallbackQuery):
     """Возврат к выбору ключа для продления"""
     await render_screen(callback.message, 
         "Выберите тариф, затем подписку для продления:",
-        reply_markup=get_tariffs_keyboard(),
+        reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()

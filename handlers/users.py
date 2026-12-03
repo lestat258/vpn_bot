@@ -158,7 +158,7 @@ async def install_vpn(message: types.Message):
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
-    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
+    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(telegram_id=message.from_user.id), parse_mode="HTML")
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
@@ -276,7 +276,7 @@ async def render_install_choices(callback, device, *, force_select=False):
     if not subs:
         await render_screen(callback.message, 
             customer_text(DB_PATH,"text_install_no_key"),
-            reply_markup=get_tariffs_keyboard(),
+            reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
             parse_mode="HTML"
         )
         await callback.answer()
