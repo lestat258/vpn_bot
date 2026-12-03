@@ -41,7 +41,7 @@
     <div class="stat-card">
         <div class="icon"><i class="fas fa-credit-card"></i></div>
         <div class="number">{{ payments_count|ru_number }}</div>
-        <div class="label">Оплаченных заказов</div>
+        <div class="label">Оплат без возвратов</div>
     </div>
     <div class="stat-card">
         <div class="icon"><i class="fas fa-server"></i></div>
@@ -97,14 +97,14 @@
                 <div style="padding: 8px 0; border-bottom: 1px solid var(--border-color);">
                     <strong>{{ period.label }}</strong>
                     <div class="dashboard-metric" style="display:flex;justify-content:space-between;padding:6px 0;">
-                        <span>Оплачено</span><span style="color:var(--success);">{{ period.gross|ru_money }} ₽</span>
+                        <span>Оплачено без возвратов</span><span style="color:var(--success);">{{ period.paid_without_refunds|ru_money }} ₽</span>
                     </div>
                     <div class="dashboard-metric" style="display:flex;justify-content:space-between;padding:6px 0;">
                         <span>Полные возвраты (завершены)</span><span>{{ period.refunded|ru_money }} ₽</span>
                     </div>
                 </div>
                 {% endfor %}
-                <p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">Локальный журнал, по дате создания заказа (МСК). Возвраты относятся к исходным заказам, не к дате возврата. Исторические и частичные возвраты могут не учитываться. Не банковская выписка.</p>
+                <p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">Локальный журнал, по дате создания заказа (МСК). Возвраты относятся к исходным заказам, не к дате возврата. Заказы с зарегистрированными возвратами исключены из оплат; исторические возвраты могут отсутствовать в журнале. Не банковская выписка.</p>
             </div>
         </div>
 
@@ -128,7 +128,7 @@
                     <span style="font-weight: 600; color: var(--warning);">{{ pending_count|ru_number }}</span>
                 </div>
                 <div class="dashboard-metric" style="display: flex; justify-content: space-between; padding: 6px 0;">
-                    <span style="color: var(--text-secondary);">Оплаченных заказов</span>
+                    <span style="color: var(--text-secondary);">Оплат без возвратов</span>
                     <span style="font-weight: 600;">{{ payments_count|ru_number }}</span>
                 </div>
             </div>
@@ -179,7 +179,7 @@
 
     <div class="card">
         <div class="card-header">
-            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаченные заказы за 7 дней (МСК)</span>
+            <span><i class="fas fa-chart-bar" style="color: var(--accent);"></i> Оплаты без возвратов за 7 дней (МСК)</span>
         </div>
         <div class="card-body" style="min-height: 200px; display: flex; align-items: flex-end; gap: 4px; padding: 16px 10px; overflow-x: auto;">
             {% if payments_daily %}

@@ -67,6 +67,10 @@ class AdminV17(unittest.TestCase):
         from marketing_analytics import acquisition
         env=load_functions("admin_modules/analytics.py",{"analytics_data"},
             dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90},acquisition=acquisition))
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE payments ADD COLUMN payment_id TEXT")
+            db.execute("UPDATE payments SET payment_id=CAST(rowid AS TEXT)")
+            db.execute("CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,refund_state TEXT)")
         data=env["analytics_data"](self.path,"30")
         self.assertEqual(data["active_users"],2)
         self.assertEqual(data["unblocked_users"],5)
@@ -78,7 +82,18 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["marketing"]["registered"],6)
         self.assertEqual(data["marketing"]["first_buyers"],3)
         self.assertIsNone(data["marketing"]["trials"])
-        self.assertEqual(len(env["analytics_data"](self.path,"bad")["payments_daily"]),7)
+        today=datetime.now(timezone(timedelta(hours=3))).date()
+        self.assertEqual(len(env["analytics_data"](self.path,"bad",today=today)["payments_daily"]),today.day)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing VALUES('1','full_done'),('2','partial_review')")
+        data=env["analytics_data"](self.path,today=today)
+        self.assertEqual(data["period"],"month")
+        self.assertEqual(data["total_revenue"],240)
+        self.assertEqual(data["total_refunds"],120)
+        self.assertEqual(data["total_payments"],2)
+        self.assertEqual(sum(v for _,v in data["payments_daily"]),240)
+        self.assertEqual(data["active_keys"],3)
+        self.assertEqual(data["payments_daily"][-1][0],today.isoformat())
     def test_delivery_counters(self):
         env=load_functions("broadcast_delivery.py",{"create_broadcast","record_delivery"},
             dict(sqlite3=sqlite3,closing=closing,DB_PATH=self.path))

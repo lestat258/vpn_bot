@@ -32,14 +32,14 @@ class DashboardTests(unittest.TestCase):
                 """)
             now=datetime(2026,11,26,15,tzinfo=timezone.utc)
             out=dashboard_data(path,now)
-            self.assertEqual(out["finance"][0],{"label":"Сегодня","gross":"7.00","refunded":"7.00"})
-            self.assertEqual(out["payments_count"],2)
+            self.assertEqual(out["finance"][0],{"label":"Сегодня","paid_without_refunds":"0.00","refunded":"7.00"})
+            self.assertEqual(out["payments_count"],0)
             self.assertEqual(out["active_subs"],1)
             self.assertEqual(out["enabled_servers"],1)
             self.assertEqual(out["servers_count"],2)
             self.assertEqual(out["new_users_today"],1)
             self.assertEqual(len(out["payments_daily"]),7)
-            self.assertEqual(out["payments_daily"][-1]["count"],2)
+            self.assertEqual(out["payments_daily"][-1]["count"],0)
             self.assertEqual(out["top_tariffs"],[{"name":"Test","count":1}])
 
     def test_cpu(self):
