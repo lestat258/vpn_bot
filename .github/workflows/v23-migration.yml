@@ -13,7 +13,7 @@ jobs:
       matrix:
         include:
           - channel: test
-            base: 5c644d3960ef4541be91be2ade39ab3cc2a24fb4
+            base: e4a286f3c55a490d1037d382e96cdeb02612e135
           - channel: stable
             base: adf407b6a2f80d0a9521b0a85663f37db659bf2a
     steps:
