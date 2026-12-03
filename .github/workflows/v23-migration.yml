@@ -26,9 +26,16 @@ jobs:
           ref: ${{ matrix.base }}
           persist-credentials: false
           path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: cb93a1bdfb9ebb78535b8e95717346e19e8671a4
+          persist-credentials: false
+          path: updater
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r candidate/requirements.txt openpyxl==3.1.5 et-xmlfile==2.0.0
       - name: Synthetic migration and source rollback
         run: python candidate/deploy/check_v23_migration.py --base baseline --target candidate
+      - name: Full source delta with disposable signing key
+        run: python candidate/deploy/check_v23_package.py --base baseline --target candidate --updater updater --channel ${{ matrix.channel }}
