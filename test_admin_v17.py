@@ -22,6 +22,8 @@ class AdminV17(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER,referrer_id INTEGER);
                 INSERT INTO users VALUES(1,0,0),(2,0,1),(3,0,1),(4,0,0),(5,1,1),(6,0,0);
+                ALTER TABLE users ADD COLUMN created_at TEXT;
+                UPDATE users SET created_at=CURRENT_TIMESTAMP;
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,is_active INTEGER,end_date TEXT,tariff_id INTEGER);
                 INSERT INTO subscriptions VALUES(1,1,1,'2099-01-01',1),(2,1,0,'2000-01-01',1),
                     (3,3,0,'2000-01-01',1),(4,5,1,'2099-01-01',1),(5,6,1,datetime('now','+1 day'),2);
@@ -62,8 +64,9 @@ class AdminV17(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_message(value)
     def test_analytics_current_and_period(self):
+        from marketing_analytics import acquisition
         env=load_functions("admin_modules/analytics.py",{"analytics_data"},
-            dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90}))
+            dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90},acquisition=acquisition))
         data=env["analytics_data"](self.path,"30")
         self.assertEqual(data["active_users"],2)
         self.assertEqual(data["unblocked_users"],5)
@@ -72,6 +75,9 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["total_revenue"],480)
         self.assertEqual(data["total_payments"],4)
         self.assertEqual(data["free_activations"],1)
+        self.assertEqual(data["marketing"]["registered"],6)
+        self.assertEqual(data["marketing"]["first_buyers"],3)
+        self.assertIsNone(data["marketing"]["trials"])
         self.assertEqual(len(env["analytics_data"](self.path,"bad")["payments_daily"]),7)
     def test_delivery_counters(self):
         env=load_functions("broadcast_delivery.py",{"create_broadcast","record_delivery"},
