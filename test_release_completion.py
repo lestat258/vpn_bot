@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 from release_completion import publish
-from release_completion_notify import deliver
+from release_completion_notify import deliver,installed_notes,text
 import test_release_control as fixtures
 
 
@@ -31,6 +31,27 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sender.await_count,3)
             self.assertIn("Установленная версия: aaaaaaaaaaaa",sender.await_args_list[1].args[0])
             self.assertIn("требуется восстановление",sender.await_args_list[2].args[0])
+
+    def test_completion_shows_exact_installed_version_and_changes(self):
+        import json
+        event={"action":"install","outcome":"succeeded","revision":"b"*40,"installed":"b"*40}
+        data={"base":"a"*40,"version":"V23","changes":["Новая функция","Исправление"]}
+        def reader(path,limit):
+            return (b"b"*40+b"\n" if path.name=="installed-revision" else json.dumps(data).encode())
+        notes=installed_notes(event,reader=reader)
+        message=text(event,notes)
+        self.assertIn("Установлена версия V23",message)
+        self.assertIn("• Новая функция",message)
+        self.assertNotIn("bbbbbbbbbbbb",message)
+        event["installed"]="c"*40
+        self.assertIsNone(installed_notes(event,reader=reader))
+        event["installed"]=event["revision"]
+        self.assertIsNone(installed_notes(event,reader=lambda path,limit:b"c"*40))
+        data["changes"]=["<invalid>"]
+        self.assertIsNone(installed_notes(event,reader=reader))
+        self.assertIn("Описание изменений для этой ревизии недоступно",text(event))
+        event["outcome"]="failed"
+        self.assertIsNone(installed_notes(event,reader=reader))
 
     async def test_ambiguous_send_not_replayed(self):
         import os,json
