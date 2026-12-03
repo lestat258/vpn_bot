@@ -341,6 +341,22 @@ def init_db():
             ensure_payment_origin(conn)
             from vpn_issue_journal import ensure_trial_schema
             ensure_trial_schema(conn)
+            from manual_key_terms import ensure_schema as ensure_manual_terms
+            ensure_manual_terms(conn)
+            from admin_key_edit import ensure_schema as ensure_admin_key_edit
+            ensure_admin_key_edit(conn)
+            from expired_key_restore import ensure_schema as ensure_expired_archive
+            ensure_expired_archive(conn)
+            from lifecycle_sync import ensure_schema as ensure_lifecycle_sync
+            ensure_lifecycle_sync(conn)
+            from expired_key_archive import ensure_schema as ensure_archive_history
+            ensure_archive_history(conn)
+            from orphan_key_removal import ensure_schema as ensure_orphan_removal
+            ensure_orphan_removal(conn)
+            from missing_key_restore import ensure_schema as ensure_missing_restore
+            ensure_missing_restore(conn)
+            from historical_key_attestation import ensure_schema as ensure_historical_attestation
+            ensure_historical_attestation(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

@@ -96,7 +96,8 @@ async def process_tariff(callback: types.CallbackQuery):
 
     tariff = get_tariff_by_id(tariff_id)
 
-    if not tariff:
+    from manual_key_terms import is_admin_tariff
+    if not tariff or is_admin_tariff(tariff[1]):
         await callback.answer("Не найден")
         return
 
@@ -157,7 +158,8 @@ async def handle_renew_select(callback: types.CallbackQuery):
 
     tariff = renewal_tariff(DB_PATH, tariff_id)
 
-    if not tariff:
+    from manual_key_terms import is_admin_tariff
+    if not tariff or is_admin_tariff(tariff[1]):
         await render_screen(callback.message, "❌ Тариф не найден", parse_mode="HTML")
         await callback.answer()
         return
@@ -311,7 +313,7 @@ async def send_trial_card(message,result):
         await message.answer(render(DB_PATH,"text_trial_link_missing"),parse_mode="HTML")
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")],
+        [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
     text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
         DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=result['end_date'].strftime('%d.%m.%Y'),

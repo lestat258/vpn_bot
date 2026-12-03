@@ -19,7 +19,8 @@ class NotificationManager:
     def __init__(self):
         self.bot_token = get_setting('bot_token')
         self.admin_id = int(get_setting('admin_id') or 0)
-        self.bot = Bot(token=self.bot_token) if self.bot_token else None
+        from bot_icons import attach_icon_skin
+        self.bot = attach_icon_skin(Bot(token=self.bot_token)) if self.bot_token else None
 
     async def notify_admin(self, message, parse_mode="HTML"):
         """Отправляет уведомление администратору"""

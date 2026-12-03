@@ -1,12 +1,20 @@
 """Модуль управления пользователями"""
 from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 import asyncio
 import sqlite3
 from admin_user_list import load_users, user_list_query
 from datetime import datetime
+from manual_key_terms import admin_tariffs
+from web_key_issue import IssuePreviews, prepare, issue
+from contextlib import closing
+import logging
+
+key_previews = IssuePreviews()
+edit_previews = IssuePreviews()
+LOG = logging.getLogger(__name__)
 
 from .auth import check_auth, log_admin_action
 
@@ -81,8 +89,7 @@ async def user_detail(request: Request, telegram_id: int):
     ''', (telegram_id,))
     payments = c.fetchall()
 
-    c.execute('SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1')
-    tariffs = c.fetchall()
+    tariffs = admin_tariffs(conn)
     conn.close()
 
     return templates.TemplateResponse("user_detail.html", {
@@ -93,63 +100,185 @@ async def user_detail(request: Request, telegram_id: int):
                                       request.query_params.get("q"), request.query_params.get("page")),
         "payments": payments,
         "tariffs": tariffs,
+        "csrf": key_previews.csrf(request.cookies["session_id"]),
         "now": datetime.now().isoformat()
     })
 
 # ============ ДОБАВЛЕНИЕ КЛЮЧА ============
 
+def key_issue_page(request, telegram_id, *, plan=None, token=None, error=None, status=200):
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        tariffs = admin_tariffs(db)
+    return templates.TemplateResponse("add_key.html", {
+        "request": request, "telegram_id": telegram_id, "tariffs": tariffs,
+        "csrf": key_previews.csrf(request.cookies["session_id"]),
+        "plan": plan, "confirm_token": token, "error": error,
+    }, status_code=status, headers={"Cache-Control": "no-store"})
+
+
 @users_router.get("/users/{telegram_id}/add-key")
 async def add_key_page(request: Request, telegram_id: int):
     if not check_auth(request):
-        return RedirectResponse("/")
-    
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1')
-    tariffs = c.fetchall()
-    conn.close()
-    
-    return templates.TemplateResponse("add_key.html", {
-        "request": request,
-        "telegram_id": telegram_id,
-        "tariffs": tariffs
-    })
+        return RedirectResponse("/", status_code=303)
+    return key_issue_page(request, telegram_id)
+
 
 @users_router.post("/users/{telegram_id}/add-key")
-async def add_key_submit(request: Request, telegram_id: int, 
-                         tariff_id: int = Form(...),
-                         days: int = Form(...)):
+async def add_key_submit(request: Request, telegram_id: int):
     if not check_auth(request):
-        return RedirectResponse("/")
-    
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    session = request.cookies["session_id"]
+    if not key_previews.check(session, form.get("csrf", "")):
+        return PlainTextResponse("Invalid CSRF token", status_code=403)
+    try:
+        # Empty values are invalid: only explicit zero or /skip means unlimited.
+        tariff_id = int(str(form.get("tariff_id", "")))
+        plan = prepare(DB_PATH, telegram_id, tariff_id, str(form.get("days", "")),
+                       str(form.get("traffic_gb", "")), str(form.get("ip_limit", "")))
+        token = key_previews.create(session, plan)
+    except (ValueError, TypeError, OverflowError):
+        return key_issue_page(request, telegram_id,
+                              error="Проверьте пользователя, тариф и введённые параметры.",
+                              status=400)
+    return key_issue_page(request, telegram_id, plan=plan, token=token)
+
+
+async def notify_key_recipient(telegram_id, plan, result):
+    from aiogram import Bot, types
+    from database import get_setting
+    from encryption import decrypt
+    from html import escape
+    bot = None
+    try:
+        token = decrypt(get_setting("bot_token"))
+        from bot_icons import attach_icon_skin
+        bot = attach_icon_skin(Bot(token=token))
+        days = plan[2][0]
+        date = "Бессрочно" if days == 0 else result["end_date"].strftime("%d.%m.%Y")
+        await bot.send_message(
+            chat_id=telegram_id,
+            text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
+                 f"📦 Тариф: {escape(plan[1][1])}\n📅 Действует до: {date}\n\n"
+                 f"<code>{escape(result['link'])}</code>",
+            parse_mode="HTML",
+            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
+                types.InlineKeyboardButton(text="📥 Установить ключ",
+                                           callback_data=f"notice_install_key_{result['subscription_id']}")]]))
+        return True
+    except Exception as exc:
+        LOG.warning("Manual grant delivery unconfirmed: %s", type(exc).__name__)
+        return False
+    finally:
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
+
+
+@users_router.post("/users/{telegram_id}/add-key/confirm")
+async def add_key_confirm(request: Request, telegram_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    session = request.cookies["session_id"]
+    if not key_previews.check(session, form.get("csrf", "")):
+        return PlainTextResponse("Invalid CSRF token", status_code=403)
+    try:
+        plan = key_previews.take(session, form.get("confirm_token", ""), telegram_id)
+    except ValueError:
+        return key_issue_page(request, telegram_id,
+                              error="Подтверждение устарело. Создайте новый предпросмотр.",
+                              status=409)
     from services import vpn_service
-    
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT name, traffic_gb, ip_limit FROM tariffs WHERE id = ?', (tariff_id,))
-    tariff = c.fetchone()
-    
-    if not tariff:
-        conn.close()
-        return RedirectResponse(f"/users/{telegram_id}?error=Тариф не найден", status_code=302)
-    
-    tariff_name, traffic_gb, ip_limit = tariff
-    
-    result = await vpn_service.create_subscription(
-        telegram_id=telegram_id,
-        tariff_id=tariff_id,
-        days=days,
-        traffic_gb=traffic_gb or 0,
-        ip_limit=ip_limit or 3
-    )
-    
-    conn.close()
-    
-    if result['success']:
-        log_admin_action(None, 'add_key', f'Добавлен ключ для {telegram_id}, тариф: {tariff_name}')
-        return RedirectResponse(f"/users/{telegram_id}?success=Ключ добавлен", status_code=302)
-    else:
-        return RedirectResponse(f"/users/{telegram_id}?error={result.get('error', 'Ошибка создания')}", status_code=302)
+    try:
+        result = await issue(DB_PATH, plan, vpn_service)
+        if not result.get("success"):
+            raise ValueError("Issuance not confirmed")
+    except Exception as exc:
+        LOG.warning("Manual grant requires review: %s", type(exc).__name__)
+        return key_issue_page(request, telegram_id,
+                              error="Выдача не подтверждена. Проверьте журнал выдачи перед повтором.",
+                              status=409)
+    log_admin_action(None, "add_key", f"Выдан ключ #{result['subscription_id']} пользователю {telegram_id}")
+    delivered = await notify_key_recipient(telegram_id, plan, result)
+    message = "Ключ добавлен" if delivered else "Ключ добавлен; уведомление не подтверждено"
+    from urllib.parse import urlencode
+    return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": message}), status_code=303)
+
+
+# ============ ИЗМЕНЕНИЕ ПАРАМЕТРОВ КЛЮЧА ============
+
+def key_edit_page(request, telegram_id, sub_id, *, snapshot=None, plan=None, token=None, error=None, status=200):
+    return templates.TemplateResponse("edit_key.html", {
+        "request": request, "telegram_id": telegram_id, "sub_id": sub_id,
+        "csrf": edit_previews.csrf(request.cookies["session_id"]),
+        "snapshot": snapshot, "plan": plan, "confirm_token": token, "error": error,
+    }, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@users_router.get("/users/{telegram_id}/keys/{sub_id}/edit")
+async def edit_key_page(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/", status_code=303)
+    from admin_key_edit import read
+    from xui_client import XUIClient
+    try:
+        snapshot = await asyncio.to_thread(read, DB_PATH, sub_id, telegram_id, XUIClient)
+    except Exception as exc:
+        LOG.warning("Key edit unavailable: %s", type(exc).__name__)
+        return key_edit_page(request, telegram_id, sub_id, error="Редактирование недоступно: нужна сверка ключа, версии панели и незавершённых операций.", status=409)
+    return key_edit_page(request, telegram_id, sub_id, snapshot=snapshot)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/edit")
+async def edit_key_preview(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    session = request.cookies["session_id"]
+    if not edit_previews.check(session, form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token", status_code=403)
+    from admin_key_edit import read, prepare
+    from xui_client import XUIClient
+    try:
+        snapshot = await asyncio.to_thread(read, DB_PATH, sub_id, telegram_id, XUIClient)
+        if form.get("fingerprint") != snapshot["fingerprint"]:
+            raise ValueError("Stale form")
+        plan = prepare(snapshot, str(form.get("days","")), str(form.get("traffic_gb","")), str(form.get("ip_limit","")))
+        token = edit_previews.create(session, (telegram_id, sub_id, plan))
+    except Exception as exc:
+        LOG.warning("Key edit preview rejected: %s",type(exc).__name__)
+        return key_edit_page(request,telegram_id,sub_id,error="Проверьте параметры и состояние ключа. Откройте форму заново.",status=409)
+    return key_edit_page(request,telegram_id,sub_id,snapshot=snapshot,plan=plan,token=token)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/edit/confirm")
+async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not edit_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from admin_key_edit import apply
+    from xui_client import XUIClient
+    try:
+        _, target_id, plan=edit_previews.take(session,form.get("confirm_token",""),telegram_id)
+        if target_id!=sub_id:
+            raise ValueError("Key changed")
+        result=await asyncio.to_thread(apply,DB_PATH,plan,XUIClient)
+    except Exception as exc:
+        LOG.warning("Key edit rejected: %s",type(exc).__name__)
+        return key_edit_page(request,telegram_id,sub_id,error="Изменение не выполнено. Проверьте состояние ключа.",status=409)
+    if result=="review":
+        return key_edit_page(request,telegram_id,sub_id,error="Изменение требует сверки. Повтор и продление заблокированы до проверки журнала.",status=409)
+    if result=="done":
+        log_admin_action(None,"edit_key",f"Изменены параметры ключа #{sub_id} пользователя {telegram_id}")
+    from urllib.parse import urlencode
+    return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Параметры сохранены" if result=="done" else "Изменений нет"}),status_code=303)
+
 
 # ============ УДАЛЕНИЕ КЛЮЧА ============
 

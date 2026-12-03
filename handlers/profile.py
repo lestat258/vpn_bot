@@ -52,6 +52,7 @@ ADMIN_ID = int(get_setting('admin_id') or 0)
 # ============ ПРОФИЛЬ ============
 
 @router.message(Command("profile"))
+@router.message(F.text == "Профиль")
 @router.message(F.text == "👤 Профиль")
 async def profile(message: types.Message, *, callback=None):
     owner = callback.from_user.id if callback is not None else message.from_user.id
@@ -110,7 +111,7 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
         SELECT s.id, t.name, s.end_date, s.auto_renew, t.price_rub
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1 AND datetime(s.end_date) > datetime('now')
+        WHERE s.telegram_id = ? AND s.is_active = 1
         ORDER BY s.end_date ASC
     ''', (telegram_id,))
     subscriptions = c.fetchall()
@@ -118,14 +119,21 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
 
     from customer_texts import render, Fragment
     rows=[]
-    if not subscriptions:
+    for sub in subscriptions:
+        sub_id, tariff_name, end_date, auto_renew, price = sub
+        try:
+            current, date, remaining = expiry_presentation(end_date)
+        except (ValueError,TypeError):
+            continue
+        if not current:
+            continue
+        if not end_date:
+            rows.append(f"\n📦 {escape(tariff_name)} — бессрочно")
+            continue
+        status = "✅" if auto_renew else "❌"
+        rows.append(f"\n📦 {escape(tariff_name)} (до {date}, {remaining}) — {status} автопродление")
+    if not rows:
         rows.append("\n❌ У вас нет активных подписок")
-    else:
-        for sub in subscriptions:
-            sub_id, tariff_name, end_date, auto_renew, price = sub
-            days_left = (datetime.fromisoformat(end_date) - datetime.now()).days
-            status = "✅" if auto_renew else "❌"
-            rows.append(f"\n📦 {escape(tariff_name)} (до {display_date(end_date)}, {days_left} дн.) — {status} автопродление")
     text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",subscriptions=Fragment("".join(rows)))
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
@@ -193,6 +201,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     tariff = get_tariff_by_id(tariff_id)
     traffic_limit = tariff[4] if tariff else 0
     ip_limit = tariff[5] if tariff else 3
+    from manual_key_terms import effective_limits
+    traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
     traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, callback.from_user.id))
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
@@ -237,7 +247,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
         end_date=expiry_label,remaining=remaining_label,traffic_used=traffic_text,
-        traffic_limit=traffic_limit_str,ip_limit=ip_limit,balance=f"{user_balance:.2f}",
+        traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
 
     message = callback.message
@@ -247,8 +257,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
             media = types.InputMediaPhoto(media=photo, caption=text, parse_mode="HTML")
             await render_photo_screen(message,media,reply_markup=kb)
             return
-        await message.answer_photo(photo)
-
+        # A long caption cannot fit a QR card. Keep one tracked text screen
+        # with the subscription link rather than leave an orphan QR photo.
     await render_screen(message,text,reply_markup=kb,parse_mode="HTML")
 
 # ============ ПРОДЛЕНИЕ КЛЮЧА ============
@@ -359,8 +369,7 @@ DEPOSIT_PROMPT = (
     "✏️ <b>Введите сумму пополнения</b>\n\n"
     "Минимальная сумма: <b>10 ₽</b>\n"
     "Максимальная сумма: <b>100000 ₽</b>\n\n"
-    "Введите число (например: 150, 250.50):\n"
-    "Или отправьте /cancel для отмены"
+    "Введите число (например: 150, 250.50):"
 )
 
 
@@ -372,8 +381,9 @@ async def deposit_custom(callback: types.CallbackQuery, state: FSMContext):
     if not is_current_screen(callback.message, getattr(callback.message, "message_id", None)):
         await callback.answer("Откройте актуальное меню пополнения.", show_alert=True)
         return
+    from form_navigation import cancel_form_keyboard
     result = await render_screen(callback.message, DEPOSIT_PROMPT,
-        reply_markup=get_back_keyboard("cancel_custom_deposit"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("cancel_custom_deposit"), parse_mode="HTML")
     screen_id = getattr(result, "message_id", None)
     if not is_current_screen(callback.message, screen_id):
         await callback.answer("Не удалось открыть форму. Попробуйте ещё раз.", show_alert=True)
@@ -430,7 +440,8 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     if not await current_deposit_input(message, state):
         await state.clear()
         # Do not edit an unrelated active screen or create a payment.
-        await message.answer("Ввод суммы завершён. Откройте пополнение заново.")
+        from screen_navigation import technical_notice
+        await technical_notice(message,"Ввод суммы завершён. Откройте пополнение заново.")
         return
     raw = (message.text or "").strip()
     if raw.lower() in ("/cancel", "отмена", "cancel"):
@@ -441,9 +452,10 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     try:
         amount = validate_deposit_amount(raw.replace(",", "."))
     except ValueError:
+        from form_navigation import cancel_form_keyboard
         result = await render_command(message,
             "❌ Введите сумму от 10 до 100000 ₽, не более двух знаков после запятой.\n\n" + DEPOSIT_PROMPT,
-            reply_markup=get_back_keyboard("cancel_custom_deposit"), parse_mode="HTML")
+            reply_markup=cancel_form_keyboard("cancel_custom_deposit"), parse_mode="HTML")
         # A deleted screen may have been replaced while reporting the error.
         screen_id = getattr(result, "message_id", None)
         if screen_id is not None:
@@ -605,17 +617,21 @@ def promo_menu_content(owner):
             text += f"📌 <b>{escape(promo['code'])}</b> — {discount_text} (ещё {days_left} дн.)\n"
         text += "\n💡 Нажмите «Мои промокоды» для управления\n\n"
     else:
-        text += "📭 <b>Нет ранее выданных активных промокодов</b>\n\n"
+        text += "ℹ️ <b>Нет ранее выданных активных промокодов</b>\n\n"
 
     from customer_texts import render, Fragment
     text=render(DB_PATH,"text_promo_menu",promo_details=Fragment(text))
 
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+    buttons = [
         [types.InlineKeyboardButton(text="🎫 Мои промокоды", callback_data="my_promocodes")],
-        [types.InlineKeyboardButton(text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой", callback_data="promo_pending")],
         [types.InlineKeyboardButton(text="🎫 Ввести промокод", callback_data="profile_promocode")],
-        [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
-    ])
+    ]
+    if pending:
+        buttons.append([types.InlineKeyboardButton(
+            text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой",
+            callback_data="promo_pending")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")])
+    kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     return text, kb
 
@@ -736,8 +752,7 @@ PROMO_PROMPT = (
     "🏷️ <b>Ввести промокод</b>\n\n"
     "Введите промокод, чтобы получить скидку на подписку.\n"
     "Промокоды действуют ограниченное время.\n\n"
-    "✏️ Отправьте код промокода в этом чате.\n"
-    "Или отправьте /cancel для отмены."
+    "✏️ Отправьте код промокода в этом чате."
 )
 
 
@@ -749,8 +764,9 @@ async def profile_promocode(callback: types.CallbackQuery, state: FSMContext):
     if not is_current_screen(callback.message, getattr(callback.message, "message_id", None)):
         await callback.answer("Откройте актуальное меню промокодов.", show_alert=True)
         return
+    from form_navigation import cancel_form_keyboard
     result = await render_screen(callback.message, PROMO_PROMPT,
-        reply_markup=get_back_keyboard("promo_achievements"), parse_mode="HTML")
+        reply_markup=cancel_form_keyboard("promo_achievements"), parse_mode="HTML")
     mid = getattr(result, "message_id", None)
     if not is_current_screen(callback.message, mid):
         await callback.answer("Не удалось открыть форму. Попробуйте ещё раз.", show_alert=True)

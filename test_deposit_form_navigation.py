@@ -22,7 +22,7 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         self.chat=SimpleNamespace(id=42,type="private")
         self.owner=SimpleNamespace(id=42)
         self.screen=SimpleNamespace(chat=self.chat,bot=self.bot,from_user=SimpleNamespace(id=100),message_id=7)
-        self.message=SimpleNamespace(chat=self.chat,bot=self.bot,from_user=self.owner,message_id=8,text="12,50",answer=AsyncMock())
+        self.message=SimpleNamespace(chat=self.chat,bot=self.bot,from_user=self.owner,message_id=8,text="12,50",answer=AsyncMock(),delete=AsyncMock())
         self.callback=SimpleNamespace(message=self.screen,from_user=self.owner,data="deposit_custom",answer=AsyncMock())
         self.state=SimpleNamespace(get_state=AsyncMock(return_value=None),get_data=AsyncMock(return_value={}),
             set_data=AsyncMock(),set_state=AsyncMock(),clear=AsyncMock(),update_data=AsyncMock())
@@ -50,6 +50,8 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         self.state.set_data.assert_awaited_once_with({form.FORM_SCREEN:7})
         self.state.set_state.assert_awaited_once_with(CustomDeposit.amount)
         self.render.assert_awaited_once()
+        button=self.render.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual((button.text,button.callback_data),("❌ Отмена","cancel_custom_deposit"))
 
     async def test_stale_start_rejected(self):
         self.screen.message_id=5
@@ -57,12 +59,26 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         self.render.assert_not_awaited()
         self.state.set_state.assert_not_awaited()
 
+    async def test_middleware_removes_verified_amount_once(self):
+        self.waiting()
+        await form.UserFormNavigation()(self.next,self.message,{"state":self.state})
+        self.message.delete.assert_awaited_once()
+        self.next.assert_awaited_once()
+
+    async def test_middleware_leaves_stale_amount_unmodified(self):
+        self.waiting()
+        nav._save((100,42),9,"text")
+        await form.UserFormNavigation()(self.next,self.message,{"state":self.state})
+        self.message.delete.assert_not_awaited()
+
     async def test_invalid_amount_updates_screen_and_keeps_state(self):
         self.waiting()
         self.message.text="1"
         await self.env["deposit_custom_amount"](self.message,self.state)
         self.command.assert_awaited_once()
         self.assertIn("Введите сумму",self.command.await_args.args[1])
+        button=self.command.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual((button.text,button.callback_data),("❌ Отмена","cancel_custom_deposit"))
         self.state.clear.assert_not_awaited()
         self.pay.assert_not_awaited()
 

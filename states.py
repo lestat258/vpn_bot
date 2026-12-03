@@ -22,6 +22,14 @@ class AdminAddKey(StatesGroup):
     user_id = State()
     tariff_id = State()
     days = State()
+    traffic = State()
+    ip_limit = State()
+    confirm = State()
+
+class AdminEditKeyTerms(StatesGroup):
+    days = State()
+    traffic = State()
+    ip_limit = State()
     confirm = State()
 
 class AdminExtendKey(StatesGroup):
