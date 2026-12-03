@@ -61,6 +61,9 @@ LABELS={
     "Проверить очистку":"clean","БД → панель: исправление срока":"edit",
     "Архивировать ключ":"archive","Журнал":"list","Настройки":"settings",
     "Проверить обновления":"download","Все уровни и условия":"award",
+    "Ключи и серверы":"shield","Обслуживание":"settings",
+    "Ввести промокод":"edit","Мои промокоды":"tag",
+    "Ожидающий счёт со скидкой":"file","Отложенный счёт со скидкой":"archive",
     "Android":"device","Windows":"computer","iOS":"apple","macOS":"apple",
 }
 PREFIX={
@@ -79,6 +82,8 @@ PREFIX={
     "🔒":"lock","🔓":"unlock","🎉":"party","⭐":"star","☁":"cloud",
     "🌐":"globe","🚀":"bolt","🆘":"help","🛑":"cancel","🚫":"lock",
     "🏆":"award","✋":"hand","👆":"tap","☝":"tap","🧹":"clean","📌":"tag",
+    "📭":"archive","📬":"archive","📫":"archive","📪":"archive",
+    "💡":"info","🟢":"check","🔴":"cancel","⛔":"lock",
 }
 LEADING=re.compile(r"^("+"|".join(map(re.escape,sorted(PREFIX,key=len,reverse=True)))+r")[\ufe0e\ufe0f]?(?=\s|$)")
 TOKENS=re.compile(r"(<[^>]*>)")

@@ -617,17 +617,21 @@ def promo_menu_content(owner):
             text += f"📌 <b>{escape(promo['code'])}</b> — {discount_text} (ещё {days_left} дн.)\n"
         text += "\n💡 Нажмите «Мои промокоды» для управления\n\n"
     else:
-        text += "📭 <b>Нет ранее выданных активных промокодов</b>\n\n"
+        text += "ℹ️ <b>Нет ранее выданных активных промокодов</b>\n\n"
 
     from customer_texts import render, Fragment
     text=render(DB_PATH,"text_promo_menu",promo_details=Fragment(text))
 
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
+    buttons = [
         [types.InlineKeyboardButton(text="🎫 Мои промокоды", callback_data="my_promocodes")],
-        [types.InlineKeyboardButton(text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой", callback_data="promo_pending")],
         [types.InlineKeyboardButton(text="🎫 Ввести промокод", callback_data="profile_promocode")],
-        [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
-    ])
+    ]
+    if pending:
+        buttons.append([types.InlineKeyboardButton(
+            text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой",
+            callback_data="promo_pending")])
+    buttons.append([types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")])
+    kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     return text, kb
 

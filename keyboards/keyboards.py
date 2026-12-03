@@ -74,12 +74,11 @@ def get_tariffs_keyboard(subscription_id=None):
 def get_admin_keyboard():
     """Админ-клавиатура"""
     buttons = [
-        [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
-        [InlineKeyboardButton(text="🔁 Синхронизация", callback_data="admin_sync_menu")],
-        [InlineKeyboardButton(text="🔄 Проверить обновления", callback_data="admin_check_updates")],
-        [InlineKeyboardButton(text="🗄️ Бэкап", callback_data="admin_backup_menu")],
-        [InlineKeyboardButton(text="📢 Рассылка промокодов", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="🔑 Ключи и серверы", callback_data="admin_section_keys")],
+        [InlineKeyboardButton(text="🏷️ Промокоды", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="🔧 Обслуживание", callback_data="admin_section_service")],
+        [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
