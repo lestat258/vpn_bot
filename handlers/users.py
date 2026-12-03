@@ -145,6 +145,7 @@ async def paid_key_guide(callback: types.CallbackQuery):
 
 
 @router.message(Command("install"))
+@router.message(F.text == "Установить VPN")
 @router.message(F.text == "📥 Установить VPN")
 async def install_vpn(message: types.Message):
     from bot_emoji_style import normalize_template
@@ -152,6 +153,7 @@ async def install_vpn(message: types.Message):
     await render_command(message,text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_device_keyboard(), parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("buy"))
+@router.message(F.text == "Купить ключ")
 @router.message(F.text == "💳 Купить ключ")
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
@@ -160,6 +162,7 @@ async def buy_key(message: types.Message):
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
+@router.message(F.text == "Вопросы")
 @router.message(F.text == "❓ Вопросы")
 async def faq(message: types.Message):
     from bot_emoji_style import normalize_template
@@ -169,6 +172,7 @@ async def faq(message: types.Message):
     await render_command(message,faq_text, keyboard=get_main_keyboard(message.from_user.id), reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
 
 @router.message(Command("referral"))
+@router.message(F.text == "Пригласить друга")
 @router.message(F.text == "🎁 Пригласить друга")
 async def invite_friend(message: types.Message):
     from referral_screen import screen
@@ -208,6 +212,7 @@ async def referral_primary_set(callback: types.CallbackQuery):
 
 
 @router.message(Command("admin"))
+@router.message(F.text == "Админ-панель")
 @router.message(F.text == "⚙️ Админ-панель")
 @router.message(F.text == "🔧 Админ-панель")
 async def admin_panel_button(message: types.Message):

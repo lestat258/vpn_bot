@@ -156,6 +156,8 @@ except Exception as exc:
 # ============================================================
 
 bot = Bot(token=BOT_TOKEN)
+from bot_icons import IconSkin
+bot.session.middleware.register(IconSkin())
 storage = MemoryStorage()
 dp = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
 dp.message.outer_middleware(TelegramRateLimit(burst=8, per_second=1))

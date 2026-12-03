@@ -52,6 +52,7 @@ ADMIN_ID = int(get_setting('admin_id') or 0)
 # ============ ПРОФИЛЬ ============
 
 @router.message(Command("profile"))
+@router.message(F.text == "Профиль")
 @router.message(F.text == "👤 Профиль")
 async def profile(message: types.Message, *, callback=None):
     owner = callback.from_user.id if callback is not None else message.from_user.id
