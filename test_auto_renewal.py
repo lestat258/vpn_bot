@@ -290,6 +290,18 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertNotIn("№1",notice["text"])
         self.assertEqual(self.state(),[("done",)])
 
+    def test_balance_payment_button_quote_requires_full_available_amount(self):
+        from manual_balance_renewal import quote, expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        for balance, available in ((0,False),(1,False),(150.24,False),(150.25,True),(200,True)):
+            with self.subTest(balance=balance):
+                self.sql("UPDATE users SET balance=? WHERE telegram_id=42",(balance,))
+                result=quote(self.path,42,1,3,15025,3)
+                self.assertEqual(result,expiry_token(self.end) if available else None)
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(self.state(),[])
+        self.assertEqual(self.sql("SELECT count(*) FROM balance_operations"),[(0,)])
+
     def test_explicit_balance_renewal_and_stale_confirmation(self):
         from manual_balance_renewal import pay,expiry_token
         self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
