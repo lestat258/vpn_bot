@@ -77,9 +77,13 @@ class Templates(unittest.TestCase):
         from expiry_reminders import message,renewal_keyboard
         from callback_navigation import notice_button
         self.store("text_expiry_2","Ключ {key_id}: {tariff}. До {end_date}. Продли доступ!")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("CREATE TABLE subscriptions(id INTEGER,telegram_id INTEGER,xui_email TEXT)")
+            db.execute("INSERT INTO subscriptions VALUES(7,42,'user<&>'),(8,43,'other')")
         body=message((7,42,"2026-12-03T00:00:00","Тариф<&>"),2,self.path)
         self.assertTrue(body.startswith("🔔 <b>До окончания подписки 2 дня</b>"))
-        self.assertIn("Ключ 7: Тариф&lt;&amp;&gt;",body)
+        self.assertIn("Ключ user&lt;&amp;&gt;: Тариф&lt;&amp;&gt;",body)
+        self.assertNotIn("other",message((8,42,"2026-12-03T00:00:00","Тариф"),2,self.path))
         self.assertIn("03.12.2026",body)
         msg=SimpleNamespace(text="🔔 До окончания подписки 2 дня\n\nКлюч 7",reply_markup=renewal_keyboard())
         self.assertTrue(notice_button(msg,"expiry_renew_select"))

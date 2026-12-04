@@ -17,13 +17,13 @@ class ReminderTests(unittest.IsolatedAsyncioTestCase):
             db.executescript("""
             CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
             CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT);
-            CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,end_date TEXT,is_active INTEGER);
+            CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,end_date TEXT,is_active INTEGER,xui_email TEXT);
             CREATE TABLE notifications(subscription_id INTEGER,type TEXT);
             INSERT INTO users VALUES(1,0),(2,1);
             INSERT INTO tariffs VALUES(1,'<VPN>');
-            INSERT INTO subscriptions VALUES(1,1,1,'2026-12-03T15:00:00',1),
-              (2,1,1,'',1),(3,2,1,'2026-12-03',1),(4,1,1,'2026-12-03',0),
-              (5,1,1,'invalid',1);
+            INSERT INTO subscriptions VALUES(1,1,1,'2026-12-03T15:00:00',1,'user<&>'),
+              (2,1,1,'',1,'lifetime'),(3,2,1,'2026-12-03',1,'blocked'),(4,1,1,'2026-12-03',0,'inactive'),
+              (5,1,1,'invalid',1,'invalid');
             """)
         self.sender=AsyncMock()
 
@@ -40,6 +40,9 @@ class ReminderTests(unittest.IsolatedAsyncioTestCase):
         counts,heartbeat=status(self.db)
         self.assertEqual([counts[k] for k in ("expiring_2days","expiring_1day","expiring_today")],[1,1,1])
         self.assertIn("&lt;VPN&gt;",self.sender.await_args.args[1])
+        for call in self.sender.await_args_list:
+            self.assertIn("user&lt;&amp;&gt;",call.args[1])
+            self.assertNotIn("Ключ №1",call.args[1])
         self.assertEqual((await run_cycle(self.db,self.sender,clock=self.clock("2026-12-04T07:00:00")))["sent"],0)
 
     async def test_renewal_creates_new_cycle(self):

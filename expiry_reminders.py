@@ -72,8 +72,11 @@ def finish(path, row, kind, state, now):
 def message(row, days, path=None):
     from customer_texts import render
     sid, owner, end, tariff = row
+    from subscription_renewal import owned_key_names
+    key_name=owned_key_names(path,owner).get(sid,"Без имени") if path else "Без имени"
+    # Keep the existing template field for compatibility with saved texts.
     return f"🔔 <b>{TITLES[days]}</b>\n\n"+render(
-        path,"text_expiry_"+str(days),key_id=sid,tariff=tariff,end_date=day_of(end).strftime("%d.%m.%Y"))
+        path,"text_expiry_"+str(days),key_id=key_name,tariff=tariff,end_date=day_of(end).strftime("%d.%m.%Y"))
 
 
 async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):

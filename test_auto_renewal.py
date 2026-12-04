@@ -274,6 +274,21 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertEqual(len(self.panel.writes),1)
         self.assertEqual(self.state(),[("done",)])
 
+    def test_renewal_notice_uses_owned_panel_name(self):
+        from auto_renew import AutoRenewManager
+        bot=Mock()
+        bot.send_message=AsyncMock()
+        manager=AutoRenewManager(self.path,bot=bot)
+        with patch("auto_renew.time.time_ns",return_value=NOW*1000000), \
+             patch("auto_renew.XUIClient",self.factory), \
+             patch("auto_renew.get_setting",return_value="42"):
+            asyncio.run(manager.process_renewals())
+        notice=bot.send_message.await_args_list[0].kwargs
+        self.assertEqual(notice["chat_id"],42)
+        self.assertIn("test@example.invalid",notice["text"])
+        self.assertNotIn("№1",notice["text"])
+        self.assertEqual(self.state(),[("done",)])
+
     def enable_referral_cash_proof(self):
         self.sql("INSERT INTO settings VALUES('referral_accrual_enabled','true')")
         self.sql("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")

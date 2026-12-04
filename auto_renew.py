@@ -104,9 +104,11 @@ class AutoRenewManager:
             renewed += 1
             try:
                 from customer_texts import render
+                from subscription_renewal import owned_key_names
+                names=await asyncio.to_thread(owned_key_names,self.db_path,candidate.owner)
                 await self.bot.send_message(
                     chat_id=candidate.owner,
-                    text=render(self.db_path,"text_auto_renew_success",key_id=candidate.subscription_id,
+                    text=render(self.db_path,"text_auto_renew_success",key_id=names.get(candidate.subscription_id,"Без имени"),
                         amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
                     parse_mode="HTML",
                      reply_markup=InlineKeyboardMarkup(inline_keyboard=[[

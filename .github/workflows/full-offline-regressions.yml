@@ -34,7 +34,7 @@ jobs:
             test_promo_reservations test_promo_form_navigation test_deposit_form_navigation \
             test_referral_schema test_persistent_navigation test_install_navigation \
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
-            test_renewal_checkout test_subscription_renewal test_credential_formats \
+            test_renewal_checkout test_subscription_renewal test_credential_formats test_expiry_reminders test_customer_texts \
             test_system_monitor test_dashboard_metrics test_admin_pwa_alerts \
             test_payment_receipt_resend test_payment_admin_check test_payment_admin_view \
             test_refund_fulfillment test_tax_fulfillment test_payment_ledger \
