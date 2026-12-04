@@ -52,13 +52,17 @@ class ConnectionPool:
                 return conn
             
             self._stats['misses'] += 1
-            self._stats['created'] += 1
             # A pooled connection can be checked out by another request thread.
-            conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")  # Улучшает производительность
-            conn.execute("PRAGMA synchronous = NORMAL")  # Баланс производительности и безопасности
+            conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=15)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+            except BaseException:
+                conn.close()
+                raise
+            self._stats['created'] += 1
             return conn
     
     def return_connection(self, conn):
@@ -66,12 +70,29 @@ class ConnectionPool:
         if conn is None:
             return
         
+        try:
+            # Never hand a pending transaction or a custom row factory to
+            # another request. A closed/broken connection is discarded.
+            conn.rollback()
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error:
+            self.discard(conn)
+            return
         with self._lock:
             if len(self._connections) < self.max_connections:
                 self._connections.append(conn)
             else:
                 conn.close()
                 self._stats['closed'] += 1
+
+    def discard(self, conn):
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+        with self._lock:
+            self._stats['closed'] += 1
     
     def get_stats(self) -> Dict:
         """Возвращает статистику пула"""
@@ -109,9 +130,15 @@ def get_db():
     try:
         yield conn
         conn.commit()
-    except Exception as e:
-        conn.rollback()
-        logger.error(f"Database error: {e}")
+    except BaseException as exc:
+        # Cancellation and interrupts must never leak uncommitted changes
+        # into the next checkout. Preserve the original failure.
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            _pool.discard(conn)
+            conn = None
+        logger.warning("Database operation failed: %s", type(exc).__name__)
         raise
     finally:
         _pool.return_connection(conn)
@@ -128,7 +155,10 @@ def get_db_cursor():
     """
     with get_db() as conn:
         cursor = conn.cursor()
-        yield cursor
+        try:
+            yield cursor
+        finally:
+            cursor.close()
 
 # ============================================================
 # МИГРАЦИИ
@@ -640,6 +670,10 @@ def _create_indexes():
             ('idx_users_referrer_id', 'users', 'referrer_id'),
             ('idx_servers_status', 'servers', 'status'),
             ('idx_servers_is_active', 'servers', 'is_active'),
+            ('idx_v24_subscriptions_server', 'subscriptions', 'server_id'),
+            ('idx_v24_server_assignments_server', 'server_assignments', 'server_id'),
+            ('idx_v24_server_history_time', 'server_status_history', 'server_id, checked_at'),
+            ('idx_v24_subscriptions_owner_active', 'subscriptions', 'telegram_id, is_active'),
         ]
         
         for idx_name, table, columns in indexes:

@@ -10,6 +10,7 @@ from runtime_config import APP_DIR, DATA_DIR, BACKUP_DIR
 async def run_backup_job(*, deliver=True):
     env = dict(os.environ)
     env.setdefault("VPN4US_BACKUP_KEY_FILE", str(Path(DATA_DIR) / "backup.key"))
+    env.setdefault("VPN4US_BACKUP_KEEP", "14")
     command = [sys.executable, str(Path(APP_DIR) / "secure_backup_job.py")]
     if not deliver:
         command.append("--local-only")
