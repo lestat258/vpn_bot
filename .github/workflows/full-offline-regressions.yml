@@ -1,7 +1,7 @@
 name: vpn4us full offline regressions
 on:
   push:
-    branches: [automation/v22-key-lifecycle-audit]
+    branches: [automation/v24.2-tariff-validation]
   pull_request:
     branches:
       - feature/installer-https
@@ -30,7 +30,7 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest \
-            test_admin_form_navigation test_promo_archive test_promo_checkout \
+            test_admin_user_list test_referral_admin_view test_admin_form_navigation test_bot_icons test_navigation_route_order test_web_key_issue test_v24_server_catalog test_v24_monitor_backup test_v24_db_health test_promo_archive test_promo_checkout \
             test_promo_reservations test_promo_form_navigation test_deposit_form_navigation \
             test_referral_schema test_persistent_navigation test_install_navigation \
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
