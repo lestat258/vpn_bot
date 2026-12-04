@@ -10,7 +10,7 @@ import sqlite3
 import time
 from contextlib import closing
 from weakref import WeakValueDictionary
-from runtime_config import DATA_DIR
+from runtime_config import DATA_DIR, DB_PATH
 from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply
@@ -96,6 +96,10 @@ def _screen_db():
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text','photo')),
             PRIMARY KEY(bot_id,chat_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS checkout_screens(
+            bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL, payment_id TEXT NOT NULL,
+            PRIMARY KEY(bot_id,chat_id))""")
         db.execute("""CREATE TABLE IF NOT EXISTS technical_messages(
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
             delete_after INTEGER NOT NULL, expires_at INTEGER NOT NULL,
@@ -124,6 +128,64 @@ def _save(key,mid,kind):
         db.execute("""INSERT INTO active_screens(bot_id,chat_id,message_id,kind)
             VALUES(?,?,?,?) ON CONFLICT(bot_id,chat_id) DO UPDATE
             SET message_id=excluded.message_id,kind=excluded.kind""",(*key,mid,kind))
+
+
+def _forget_checkout(key):
+    with closing(_screen_db()) as db,db:
+        db.execute("DELETE FROM checkout_screens WHERE bot_id=? AND chat_id=?",key)
+
+
+def _track_checkout(key,mid,payment_id):
+    # Only the exact private screen carrying a verified provider link is tracked.
+    if not isinstance(payment_id,str) or not payment_id or not isinstance(mid,int) or mid<=0:
+        return
+    with closing(_screen_db()) as db,db:
+        db.execute("""INSERT OR REPLACE INTO checkout_screens
+            (bot_id,chat_id,message_id,payment_id) VALUES(?,?,?,?)""",(*key,mid,payment_id))
+
+
+async def prune_checkout_screens(bot,*,db_path=None):
+    """Retire only a still-current checkout for its owner's terminal local order.
+
+    Run in the bot process under the same lock as screen rendering. A webhook
+    never deletes a Telegram message by a stale ID. No payment state is changed.
+    """
+    with closing(_screen_db()) as db:
+        rows=db.execute("""SELECT chat_id,message_id,payment_id FROM checkout_screens
+            WHERE bot_id=?""",(bot.id,)).fetchall()
+    if not rows:
+        return
+    with closing(sqlite3.connect(db_path or DB_PATH,timeout=5)) as db:
+        due=[(chat_id,mid,pid) for chat_id,mid,pid in rows if db.execute(
+            """SELECT 1 FROM payments WHERE payment_id=? AND telegram_id=?
+            AND status IN ('paid','canceled','refunded')""",(pid,chat_id)).fetchone()]
+    for chat_id,mid,pid in due[:25]:
+        key=(bot.id,chat_id)
+        async with _lock(key):
+            with closing(_screen_db()) as db:
+                current=db.execute("""SELECT message_id,payment_id FROM checkout_screens
+                    WHERE bot_id=? AND chat_id=?""",key).fetchone()
+            if current!=(mid,pid):
+                continue
+            if _read(key)!=(mid,"text") or _read_anchor(key)==mid:
+                _forget_checkout(key)
+                continue
+            try:
+                await bot.delete_message(chat_id=chat_id,message_id=mid)
+            except TelegramAPIError:
+                # A stale link must be disabled even if Telegram refuses deletion.
+                try:
+                    await bot.edit_message_reply_markup(chat_id=chat_id,message_id=mid,reply_markup=None)
+                except TelegramBadRequest as exc:
+                    reason=str(exc).lower()
+                    if not any(x in reason for x in ("message to edit not found","message is not modified")):
+                        continue
+                except TelegramAPIError:
+                    continue
+            invalidate(key)
+            with closing(_screen_db()) as db,db:
+                db.execute("DELETE FROM checkout_screens WHERE bot_id=? AND chat_id=?",key)
+                db.execute("DELETE FROM active_screens WHERE bot_id=? AND chat_id=? AND message_id=?",(*key,mid))
 
 
 def _read_anchor(key):
@@ -168,6 +230,7 @@ async def render_home(message,text,*,keyboard,**kwargs):
     async with _lock(key):
         old_anchor=_read_anchor(key)
         old_screen=_read(key)
+        _forget_checkout(key)
         invalidate(key)
         anchor=await message.answer(text,reply_markup=keyboard,**kwargs)
         mid=getattr(anchor,"message_id",None)
@@ -257,6 +320,7 @@ async def technical_notice_worker(bot):
     while True:
         try:
             await prune_technical_notices(bot)
+            await prune_checkout_screens(bot)
         except Exception as exc:
             LOG.warning("Technical notice cleanup unavailable: %s",type(exc).__name__)
         await asyncio.sleep(10)
@@ -295,12 +359,13 @@ async def _remember(key,message,result,previous,kind,*,retired_source=False,butt
         await _retire_id(message.bot,key[1],previous[0])
 
 
-async def render_screen(message,text,**kwargs):
+async def render_screen(message,text,*,checkout_payment_id=None,**kwargs):
     key=_key(message)
     if key is None:
         return await _render_screen(message,text,**kwargs)
     async with _lock(key):
         previous=_read(key)
+        _forget_checkout(key)
         preserved=significant_message(message)
         reply=kwargs.get("reply_markup")
         keyboard_added=False
@@ -319,6 +384,7 @@ async def render_screen(message,text,**kwargs):
         if preserved and previous and previous[0]==message.message_id:
             previous=None
         await _remember(key,message,result,previous,"text",retired_source=not preserved,buttons=buttons)
+        _track_checkout(key,getattr(result,"message_id",None),checkout_payment_id)
         return result
 
 
@@ -337,6 +403,7 @@ async def render_update_notice(message, value, text, **kwargs):
         previous=_read(key)
         if previous and previous[0]==message.message_id:
             raise ValueError("Update notice already opened")
+        _forget_checkout(key)
         kwargs,buttons=prepare_buttons(kwargs)
         invalidate(key)
         try:
@@ -360,8 +427,9 @@ async def render_update_notice(message, value, text, **kwargs):
         return result
 
 
-async def _render_command_locked(message,key,text,kwargs,*,force_new=False):
+async def _render_command_locked(message,key,text,kwargs,*,force_new=False,checkout_payment_id=None):
     previous=_read(key)
+    _forget_checkout(key)
     reply=kwargs.get("reply_markup")
     kwargs,buttons=prepare_buttons(kwargs)
     invalidate(key)
@@ -370,20 +438,23 @@ async def _render_command_locked(message,key,text,kwargs,*,force_new=False):
             result=await message.bot.edit_message_text(text=text,chat_id=key[1],
                                                         message_id=previous[0],**kwargs)
             remember(key,previous[0],buttons)
+            _track_checkout(key,previous[0],checkout_payment_id)
             return result
         except TelegramBadRequest as exc:
             reason=str(exc).lower()
             if "message is not modified" in reason:
+                _track_checkout(key,previous[0],checkout_payment_id)
                 return None
             if not any(part in reason for part in ("message can't be edited",
                     "message to edit not found","there is no text in the message to edit")):
                 raise
     result=await message.answer(text,**kwargs)
     await _remember(key,message,result,previous,"text",buttons=buttons)
+    _track_checkout(key,getattr(result,"message_id",None),checkout_payment_id)
     return result
 
 
-async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,clean_cancel=False,**kwargs):
+async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,clean_cancel=False,checkout_payment_id=None,**kwargs):
     """Open a menu; optionally maintain its separate keyboard and clean the command."""
     key=_key(message,command=True)
     if key is None:
@@ -398,7 +469,7 @@ async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,cle
         # key/receipt/renewal notices. Telegram does not scroll to edited old
         # messages. Keep inline navigation edits, and retire only the old UI.
         fresh_menu = keyboard is not None and getattr(message,"text",None) in MENU_COMMANDS
-        result=await _render_command_locked(message,key,text,kwargs,force_new=added or fresh_menu)
+        result=await _render_command_locked(message,key,text,kwargs,force_new=added or fresh_menu,checkout_payment_id=checkout_payment_id)
         if clean_cancel and getattr(message,"text",None)=="/cancel":
             try:
                 await message.delete()
@@ -433,6 +504,7 @@ async def render_photo_screen(message,media,**kwargs):
         return await show()
     async with _lock(key):
         previous=_read(key)
+        _forget_checkout(key)
         preserved=significant_message(message)
         kwargs,buttons=prepare_buttons(kwargs)
         invalidate(key)

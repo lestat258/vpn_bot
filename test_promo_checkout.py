@@ -76,7 +76,9 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
 
     def test_pending_reopened_without_creating(self):
         self.checkout()
-        self.assertEqual(check_open_checkout(self.path,self.provider,42),("pending",8500,"https://example.invalid/pay"))
+        result=check_open_checkout(self.path,self.provider,42)
+        self.assertEqual(result,("pending",8500,"https://example.invalid/pay"))
+        self.assertTrue(result.payment_id)
         self.provider.create.assert_called_once()
         self.provider.find_one.assert_called_once_with("pay")
         self.assertEqual(check_open_checkout(self.path,self.provider,43),("none",None,None))

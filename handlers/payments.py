@@ -360,10 +360,11 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
             raise RuntimeError("Telegram bot username unavailable")
         from payment_provider import get_yookassa_client
         provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
-        amount, discount, url = await asyncio.to_thread(
+        checkout = await asyncio.to_thread(
             create_checkout, DB_PATH, provider, request_key(callback.bot.id, full_price_token or callback.id),
             callback.from_user.id, tariff_id, name, price, username,
             action=action, subscription_id=subscription_id, full_price_token=full_price_token)
+        amount, discount, url = checkout
         buttons = []
         if url:
             buttons.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
@@ -382,7 +383,8 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         text = render(DB_PATH,"text_checkout",tariff=name,target_line=Fragment(target_text),
                       price=f"{price:.2f} ₽",checkout_details=Fragment(details),duration_days=days,
                       payment_instruction=instruction)
-        await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
+        await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML",
+                            checkout_payment_id=getattr(checkout,"payment_id",None) if url else None)
     except ReservationBusy:
         token=await asyncio.to_thread(prepare_full_price,DB_PATH,callback.from_user.id,
                                       tariff_id,price,action,subscription_id)
@@ -463,10 +465,12 @@ async def change_promo_archive(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "promo_pending")
 async def promo_pending(callback: types.CallbackQuery):
+    checkout=None
     try:
         from payment_provider import get_yookassa_client
         provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
-        status,amount,url=await asyncio.to_thread(check_open_checkout,DB_PATH,provider,callback.from_user.id)
+        checkout=await asyncio.to_thread(check_open_checkout,DB_PATH,provider,callback.from_user.id)
+        status,amount,url=checkout
     except Exception as exc:
         logging.warning("Discount checkout lookup failed: %s",type(exc).__name__)
         status,amount,url="review",None,None
@@ -495,7 +499,9 @@ async def promo_pending(callback: types.CallbackQuery):
     if status in ("pending","paid","review"):
         buttons.append([types.InlineKeyboardButton(text="🔄 Обновить статус",callback_data="promo_pending")])
     buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data="promo_achievements")])
-    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
+    has_link=any(getattr(button,"url",None) for row in buttons for button in row)
+    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),
+                        checkout_payment_id=getattr(checkout,"payment_id",None) if has_link else None)
     await callback.answer()
 
 # ============================================================

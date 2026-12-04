@@ -424,7 +424,7 @@ async def create_deposit_payment(bot, owner, amount, request_key):
     return types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"💳 Оплатить {value:.2f} ₽",url=url)],
         [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="deposit")]
-    ])
+    ]), payment_id
 
 
 @router.message(CustomDeposit.amount)
@@ -458,7 +458,7 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     # must never cause a second automatic payment creation.
     await state.clear()
     try:
-        kb = await create_deposit_payment(message.bot, message.from_user.id, amount,
+        kb, payment_id = await create_deposit_payment(message.bot, message.from_user.id, amount,
                                            f"message:{message.chat.id}:{message.message_id}")
     except Exception:
         logging.error("Deposit creation failed")
@@ -466,7 +466,7 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
                              reply_markup=get_back_keyboard("deposit"))
         return
     await render_command(message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",
-                         reply_markup=kb)
+                         reply_markup=kb,checkout_payment_id=payment_id)
 
 
 @router.callback_query(F.data.startswith("deposit_"))
@@ -475,8 +475,8 @@ async def deposit_process(callback: types.CallbackQuery):
         return
     try:
         amount=validate_deposit_amount(callback.data.removeprefix("deposit_"))
-        kb=await create_deposit_payment(callback.bot,callback.from_user.id,amount,f"callback:{callback.id}")
-        await render_screen(callback.message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",reply_markup=kb)
+        kb,payment_id=await create_deposit_payment(callback.bot,callback.from_user.id,amount,f"callback:{callback.id}")
+        await render_screen(callback.message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",reply_markup=kb,checkout_payment_id=payment_id)
     except Exception:
         logging.error("Deposit creation failed")
         await render_screen(callback.message, "Не удалось подготовить платёж. Обратитесь в поддержку.")
