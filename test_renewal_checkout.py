@@ -84,11 +84,13 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                  types=SimpleNamespace(CallbackQuery=object)))
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
-            db.execute("UPDATE subscriptions SET xui_email='key-two' WHERE id=2")
+            db.execute("UPDATE subscriptions SET xui_email='user_key-two' WHERE id=2")
         self.callback.data="renew_from_key_2"
         await env["renew_from_key"](self.callback)
         kb.assert_called_once_with(subscription_id=2,telegram_id=42)
         self.assertIn("key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("user_key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("Test",env["render_screen"].await_args.args[1])
 
     async def test_keyboards_keep_target_and_buy_separate(self):
         env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
@@ -212,8 +214,8 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actions,["renew_from_key_7","renew_from_key_4","extend_tariff_1_1",
                                   "extend_tariff_1_2","back_to_profile"])
         self.assertEqual([row[0].text for row in buttons[:-1]],[
-            "🔑 key-7 · до 01.05.2099","🔑 key-4 · до 01.02.2099",
-            "🔑 key-1 · до 01.01.2099","🔑 key-2 · истёк 01.01.2000"])
+            "✅ key-7 · до 01.05.2099","✅ key-4 · до 01.02.2099",
+            "✅ key-1 · до 01.01.2099","❌ key-2 · истёк 01.01.2000"])
         self.pay.assert_not_awaited()
         self.callback.data=actions[3]
         await self.env["handle_direct_renewal"](self.callback)

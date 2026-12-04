@@ -182,10 +182,9 @@ async def handle_renew_select(callback: types.CallbackQuery):
     buttons = []
     for sub in active_subs:
         sub_id, end_date, tariff_name_sub = sub
-        current, date_label, _ = expiry_presentation(end_date)
-        status = "🟢" if current else "🔴"
+        from subscription_renewal import key_button_label
         buttons.append([types.InlineKeyboardButton(
-            text=f"{status} {names.get(sub_id, 'Без имени')} · {tariff_name_sub} ({'до' if current else 'истёк'} {date_label})",
+            text=key_button_label(names.get(sub_id),end_date),
             callback_data=f"renew_choose_{tariff_id}_{sub_id}"
         )])
 
@@ -340,7 +339,7 @@ async def send_trial_card(message,result):
 # ОБРАБОТКА ПЛАТЕЖА
 # ============================================================
 
-async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
+async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None, provider_selected=False):
     """Обрабатывает создание платежа"""
     from tariff_schedule import PriceChanged
     target_text = ""
@@ -352,8 +351,27 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         target_id, end_date, target_name = rows[0]
         current,date_label,_ = expiry_presentation(end_date)
         from subscription_renewal import owned_key_names
-        key_name=owned_key_names(DB_PATH,callback.from_user.id).get(target_id,"Без имени")
-        target_text = f"🔑 Продление ключа {escape(key_name)}: {escape(target_name)} ({'до' if current else 'истёк'} {date_label})\n"
+        key_name=owned_key_names(DB_PATH,callback.from_user.id).get(target_id,"Без имени").removeprefix("user_")
+        target_text = f"🔑 Продление ключа {escape(key_name)} ({'до' if current else 'истёк'} {date_label})\n"
+    # Do not publish a live provider invoice alongside a balance debit.
+    # Select a method first, then create the existing provider checkout.
+    if action=="renew" and not provider_selected and not full_price_token:
+        from manual_balance_renewal import quote
+        amount=kopecks(price,positive=True)
+        token=await asyncio.to_thread(quote,DB_PATH,callback.from_user.id,subscription_id,tariff_id,amount,days)
+        if token:
+            suffix=f"{subscription_id}:{tariff_id}:{amount}:{days}:{token}"
+            from customer_texts import render, Fragment
+            text=render(DB_PATH,"text_checkout",tariff=name,target_line=Fragment(target_text),
+                price=f"{price:.2f} ₽",checkout_details=Fragment(""),duration_days=days,
+                payment_instruction="Выберите способ оплаты:")
+            buttons=[
+                [types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",callback_data="provider_renew:"+suffix)],
+                [types.InlineKeyboardButton(text=f"💰 Оплатить с баланса {rubles(amount):.2f} ₽",callback_data="balance_renew:"+suffix)],
+                [types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)]]
+            await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+            await callback.answer()
+            return
     try:
         username = (await callback.bot.get_me()).username
         if not username:
@@ -424,6 +442,51 @@ def current_checkout_button(callback):
         return False
     markup=getattr(message,"reply_markup",None)
     return any(b.callback_data==callback.data for row in getattr(markup,"inline_keyboard",[]) for b in row)
+
+
+@router.callback_query(F.data.startswith("provider_renew:") | F.data.startswith("balance_renew:"))
+async def select_renewal_payment(callback: types.CallbackQuery):
+    from manual_balance_renewal import candidate, pay
+    if not current_checkout_button(callback):
+        await callback.answer("Выберите тариф заново.",show_alert=True)
+        return
+    try:
+        method,sid,tid,amount,days,token=callback.data.split(":")
+        sid,tid,amount,days=map(int,(sid,tid,amount,days))
+        if method not in ("provider_renew","balance_renew"):
+            raise ValueError("Invalid payment method")
+        tariff=renewal_tariff(DB_PATH,tid)
+        if not tariff or kopecks(tariff[2])!=amount or tariff[3]!=days:
+            raise ValueError("Price changed")
+        await asyncio.to_thread(candidate,DB_PATH,callback.from_user.id,sid,tid,amount,days,token)
+    except (ValueError,TypeError,sqlite3.Error):
+        await callback.answer("Условия оплаты изменились. Выберите тариф заново.",show_alert=True)
+        return
+    if method=="provider_renew":
+        await process_payment(callback,*tariff,action="renew",subscription_id=sid,
+            back_to=f"renew_from_key_{sid}",provider_selected=True)
+        return
+    await callback.answer("Проверяем оплату с баланса")
+    from xui_client import XUIClient
+    from subscription_renewal import owned_key_names,display_key_name
+    try:
+        end=await asyncio.to_thread(pay,DB_PATH,callback.from_user.id,sid,tid,amount,days,token,XUIClient)
+    except Exception as exc:
+        logging.warning("Balance renewal not confirmed: %s",type(exc).__name__)
+        await render_screen(callback.message,
+            "Продление не подтверждено. Проверьте баланс и срок ключа; при необходимости обратитесь в поддержку. Повторно не оплачивайте до сверки.",
+            reply_markup=get_back_keyboard_for_renewal(sid))
+        return
+    name=display_key_name(owned_key_names(DB_PATH,callback.from_user.id).get(sid))
+    await render_screen(callback.message,
+        f"✅ <b>Ключ продлён!</b>\n\nКлюч: {escape(name)}\nСписано с баланса: {rubles(amount):.2f} ₽\n"
+        f"Новый срок: {end:%d.%m.%Y}",
+        parse_mode="HTML",reply_markup=get_back_keyboard_for_renewal(sid))
+
+
+def get_back_keyboard_for_renewal(sid):
+    return types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="⬅️ К ключу",callback_data=f"key_{sid}")]])
 
 
 @router.callback_query(F.data.startswith("promo_full_"))

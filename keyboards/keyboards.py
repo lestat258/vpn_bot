@@ -133,11 +133,9 @@ def get_keys_keyboard(telegram_id):
     buttons = []
     for sub in subs:
         sub_id, email, end_date, tariff_name = sub
-        current, date_label, _ = expiry_presentation(end_date)
-        status = "✅" if current else "❌"
-        term = f"{'до' if current else 'истёк'} {date_label}" if end_date else date_label
+        from subscription_renewal import key_button_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {email or 'Без имени'} · {tariff_name} · {term}",
+            text=key_button_label(email,end_date),
             callback_data=f"key_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")])
@@ -223,10 +221,9 @@ def get_user_keys_admin_keyboard(user_id):
     buttons = []
     for s in subs:
         sub_id, email, end_date, is_active = s
-        status = "✅" if is_active else "❌"
-        date_str = display_date(end_date, "∞")
+        from subscription_renewal import key_button_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {email or 'без имени'} (до {date_str})",
+            text=key_button_label(email,end_date,active=bool(is_active)),
             callback_data=f"admin_key_detail_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{user_id}")])

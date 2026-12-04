@@ -230,7 +230,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         if current:
             remaining_label = remaining
 
-    key_name_line = f"🔑 Имя ключа: <code>{escape(email)}</code>\n\n" if email else ""
+    from subscription_renewal import display_key_name
+    key_name_line = f"🔑 Имя ключа: <code>{escape(display_key_name(email))}</code>\n\n" if email else ""
     from customer_texts import render, Fragment
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
@@ -264,7 +265,8 @@ def expiry_renewal_choices(path, owner):
         except (ValueError, TypeError):
             continue
         tariff = renewal_tariff(path, tariffs.get(sid))
-        caption = f"🔑 {names.get(sid, 'Без имени')} · {'до' if current else 'истёк'} {label}"
+        from subscription_renewal import key_button_label
+        caption = key_button_label(names.get(sid),end)
         if tariff:
             action = f"extend_tariff_{tariff[0]}_{sid}"
         else:
@@ -302,9 +304,10 @@ async def renew_from_key(callback: types.CallbackQuery):
     status = "до" if current else "истёк"
     from customer_texts import render
     from subscription_renewal import owned_key_names
-    key_name=owned_key_names(DB_PATH,callback.from_user.id).get(sub_id,"Без имени")
+    from subscription_renewal import display_key_name
+    key_name=display_key_name(owned_key_names(DB_PATH,callback.from_user.id).get(sub_id))
     await render_screen(callback.message,
-        render(DB_PATH,"text_renew_tariff",key_id=key_name,key_name=name,status=status,end_date=date_label),
+        render(DB_PATH,"text_renew_tariff",key_id=key_name,status=status,end_date=date_label),
         reply_markup=get_tariffs_keyboard(subscription_id=sub_id,telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
@@ -499,9 +502,10 @@ def autorenew_content(owner):
     lines=["\nАвтопродление доступно." if available else "\nАвтопродление пока недоступно. Настройки сохраняются, списаний не будет."]
     buttons=[]
     for sid,name,end,optin,price,email in rows:
+        from subscription_renewal import display_key_name
         _,date,_=expiry_presentation(end)
         buttons.append([types.InlineKeyboardButton(
-            text=f"{'✅' if optin else '❌'} {email or 'Без имени'} · {date} · {price:.2f} ₽",
+            text=f"{'✅' if optin else '❌'} {display_key_name(email)} · {date} · {price:.2f} ₽",
             callback_data=f"autorenew_set:{sid}:{0 if optin else 1}")])
     if not rows:
         lines.append("\nНет подписок с доступным автопродлением.")

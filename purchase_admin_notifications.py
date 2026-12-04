@@ -88,7 +88,8 @@ def message(db,row):
         if {"id","telegram_id","xui_email"}<=cols:
             v=db.execute("SELECT xui_email FROM subscriptions WHERE id=? AND telegram_id=?",(sub,owner)).fetchone()
             if v and isinstance(v[0],str) and v[0].strip() and len(v[0])<=512 and not any(ord(c)<32 or ord(c)==127 for c in v[0]):
-                key_name="<code>"+escape(v[0])+"</code>"
+                from subscription_renewal import display_key_name
+                key_name="<code>"+escape(display_key_name(v[0]))+"</code>"
     money=f"{rubles(amount):.2f}".replace(".",",")
     status="Ключ выдан" if action=="new_key" else "Ключ продлён"
     delivered="Карточка отправлена клиенту" if card=="sent" else "Отправка карточки клиенту не подтверждена"

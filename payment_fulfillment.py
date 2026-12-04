@@ -127,7 +127,10 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
         if isinstance(end_date, str):
             end_date = datetime.fromisoformat(end_date)
         try:
+            from subscription_renewal import display_key_name
             key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
+            if key_name:
+                key_name = display_key_name(key_name)
         except sqlite3.Error:
             LOG.warning('Could not load the key name for the Telegram card')
             key_name = None

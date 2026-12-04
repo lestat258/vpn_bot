@@ -73,6 +73,10 @@ class Templates(unittest.TestCase):
             self.assertIn("Новый статус: Партнёр / 20%",output)
             self.assertIn("+3 бонусных",output)
 
+    def test_legacy_renew_template_uses_compact_name_without_tariff(self):
+        self.store("text_renew_tariff","🔑 Ключ №{key_id}: {key_name} ({status} {end_date})")
+        self.assertIn("Ключ: example · до 04.03.2027",render(self.path,"text_renew_tariff",key_id="example",status="до",end_date="04.03.2027"))
+
     def test_expiry_custom_body_retains_navigation_prefix_and_data(self):
         from expiry_reminders import message,renewal_keyboard
         from callback_navigation import notice_button

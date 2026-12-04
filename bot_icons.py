@@ -165,6 +165,8 @@ def button_style(label):
         return "danger"
     if low.startswith(("подтвердить","да, подтвердить")) or low in ("да","сохранить"):
         return "success"
+    if low.startswith("оплатить с баланса"):
+        return "success"
     if low.startswith(("оплатить","установка в 1 клик","установить ключ","установить vpn","купить ключ")):
         return "primary"
     return None

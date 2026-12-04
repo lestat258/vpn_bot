@@ -88,7 +88,7 @@ async def admin_sync_list(callback:types.CallbackQuery):
     except Exception:
         await callback.answer("Отчёт недоступен",show_alert=True)
         return
-    rows=[[types.InlineKeyboardButton(text=row["email"],callback_data=f"admin_sync_preview_{action}_{row['subscription_id']}")] for row in candidates[page*8:page*8+8]]
+    rows=[[types.InlineKeyboardButton(text=row["email"].removeprefix("user_"),callback_data=f"admin_sync_preview_{action}_{row['subscription_id']}")] for row in candidates[page*8:page*8+8]]
     if page:
         rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_list_{action}_{page-1}")])
     if len(candidates)>(page+1)*8:
@@ -111,7 +111,7 @@ async def admin_sync_orphans(callback:types.CallbackQuery):
         data=await asyncio.to_thread(service.overview,DB_PATH)
         from orphan_key_removal import candidate_list
         candidates=await asyncio.to_thread(candidate_list,DB_PATH)
-        rows=[[types.InlineKeyboardButton(text=f"{r['email'][:45]} · сервер {r['server_id']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
+        rows=[[types.InlineKeyboardButton(text=f"{r['email'].removeprefix('user_')[:45]} · сервер {r['server_id']}",callback_data="admin_sync_orphan_"+r["fingerprint"])] for r in candidates[page*8:page*8+8]]
         if page:
             rows.append([types.InlineKeyboardButton(text="← Предыдущие",callback_data=f"admin_sync_orphans_{page-1}")])
         if len(candidates)>(page+1)*8:
@@ -253,6 +253,6 @@ async def admin_sync_journal(callback:types.CallbackQuery):
     import sync_admin as service
     data=await asyncio.to_thread(service.overview,DB_PATH)
     lines=["Журнал синхронизации (последние 15)"]
-    lines.extend(f"{escape(r['email'])} · {r['kind']} · {r['state']} · {r['updated_at']}" for r in data["journal"][:15])
+    lines.extend(f"{escape(r['email'].removeprefix('user_'))} · {r['kind']} · {r['state']} · {r['updated_at']}" for r in data["journal"][:15])
     await render_screen(callback.message,"\n".join(lines),reply_markup=get_back_keyboard("admin_sync_menu"))
     await callback.answer()

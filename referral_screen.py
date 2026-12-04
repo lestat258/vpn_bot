@@ -67,14 +67,14 @@ def screen(path,user_id,username,page):
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
-            from subscription_renewal import owned_key_names
+            from subscription_renewal import owned_key_names, display_key_name
             names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return spend_text(text+"\n\nВыбор ключа временно недоступен."),keyboard(back)
         if selected is not None:
-            text+=f"\n\nОсновной ключ: {escape(names.get(selected, 'Без имени'))}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
+            text+=f"\n\nОсновной ключ: {escape(display_key_name(names.get(selected)))}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
         elif len(choices)==1:
-            text+=f"\n\nБонусы будут добавляться к ключу {escape(names.get(choices[0][0], 'Без имени'))}."
+            text+=f"\n\nБонусы будут добавляться к ключу {escape(display_key_name(names.get(choices[0][0])))}."
         elif len(choices)>1:
             text+="\n\nВыберите основной ключ для бонусов."
         else:
@@ -85,7 +85,7 @@ def screen(path,user_id,username,page):
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
-            from subscription_renewal import owned_key_names
+            from subscription_renewal import owned_key_names, display_key_name
             names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return "⚠️ Выбор ключа временно недоступен.",keyboard(("⬅️ Назад","referral_spend"))
@@ -93,7 +93,7 @@ def screen(path,user_id,username,page):
         buttons=[]
         for sid,end in choices:
             mark="✅ " if sid==selected else ""
-            buttons.append((f"{mark}{names.get(sid, 'Без имени')} · до {display_date(end)}",f"referral_primary_set:{sid}"))
+            buttons.append((f"{mark}{display_key_name(names.get(sid))} · до {display_date(end)}",f"referral_primary_set:{sid}"))
         if not choices:
             lines.append("\n\nНет действующих ключей.")
         return render(path,"text_referral_primary",key_availability=Fragment("".join(lines))),keyboard(*buttons,("⬅️ Назад","referral_spend"))

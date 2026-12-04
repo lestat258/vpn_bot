@@ -46,11 +46,13 @@ class JournalTests(unittest.TestCase):
                 CREATE TABLE purchase_admin_outbox(payment_id TEXT PRIMARY KEY,owner INTEGER,tariff_id INTEGER,subscription_id INTEGER,action TEXT);
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,xui_email TEXT);
                 INSERT INTO purchase_admin_outbox VALUES('refund',1,1,3,'new_key'),('review',1,1,4,'renew');
-                INSERT INTO subscriptions VALUES(3,1,'key-three'),(4,2,'other-owner');
+                INSERT INTO subscriptions VALUES(3,1,'user_key-three'),(4,2,'other-owner');
             """)
         rows={p["id"]:p for p in load_journal(self.path)["payments"]}
-        self.assertEqual((rows[9]["operation_label"],rows[9]["key_name"]),("Покупка","key-three"))
+        self.assertEqual((rows[9]["operation_label"],rows[9]["key_name"]),("Покупка","user_key-three"))
         self.assertEqual((rows[11]["operation_label"],rows[11]["key_name"]),("Продление",None))
+        for needle in ("key-three","user_key-three"):
+            self.assertEqual([p["id"] for p in load_journal(self.path,query=needle)["payments"]],[9])
         self.assertEqual(rows[1]["operation_label"],"Тип не указан")
         self.assertEqual(rows[12]["operation_label"],"Пробный доступ")
 

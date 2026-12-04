@@ -211,20 +211,20 @@ def describe(plan):
     r=plan["receipt"]
     if plan["action"]=="orphan":
         expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return (f"Удалить клиент {r['email']} из панели №{r['server_id']}? "
+        return (f"Удалить клиент {r['email'].removeprefix('user_')} из панели №{r['server_id']}? "
                 f"Inbound: {', '.join(map(str,r['inbounds']))}. "
                 f"Срок: {expiry}. {'Включён' if r['enabled'] else 'Отключён'}. "
                 "Связь с БД не найдена. Подтверждайте только если уверены, что это лишний ключ. Доступ будет прекращён.")
     if plan["action"]=="recover":
         expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return (f"Восстановить ключ {plan.get('email') or 'без имени'} на сервере №{r['server_id']}? Inbound: {', '.join(map(str,r['inbounds']))}. "
+        return (f"Восстановить ключ {(plan.get('email') or 'без имени').removeprefix('user_')} на сервере №{r['server_id']}? Inbound: {', '.join(map(str,r['inbounds']))}. "
                 f"Срок: {expiry}. UUID, SubID и исходная ссылка сохраняются. "
                 "Доступ будет включён. Подтверждайте только если ключ удалён случайно, а не отключён намеренно.")
     if plan["action"]=="repair":
         def date(ms):
             return datetime.fromtimestamp(ms/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return f"Ключ {plan.get('email') or 'без имени'}: срок в панели {date(r['before_ms'])} → {date(r['desired_ms'])} из БД."
-    return f"Ключ {plan.get('email') or 'без имени'}: истёк {r['end']}; ожидание {r['grace_days']} дн. Удаление только из панели с сохранением подписки и трафика."
+        return f"Ключ {(plan.get('email') or 'без имени').removeprefix('user_')}: срок в панели {date(r['before_ms'])} → {date(r['desired_ms'])} из БД."
+    return f"Ключ {(plan.get('email') or 'без имени').removeprefix('user_')}: истёк {r['end']}; ожидание {r['grace_days']} дн. Удаление только из панели с сохранением подписки и трафика."
 
 
 def scan(path,kind):
