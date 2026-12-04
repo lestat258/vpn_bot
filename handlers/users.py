@@ -339,7 +339,7 @@ async def install_key_platforms(callback: types.CallbackQuery):
     buttons=[[types.InlineKeyboardButton(text=label,callback_data=f"install_platform_{device}_{sid}")]
              for device,label in (("android","🤖 Android"),("ios","🍎 iOS"),("windows","💻 Windows"),("macos","🍎 macOS"))]
     buttons.append([types.InlineKeyboardButton(text="⬅️ К карточке ключа",callback_data=f"key_{sid}")])
-    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nТариф: {escape(sub[2])}\nВыберите платформу:",
+    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nКлюч: {escape(sub[0] or 'Без имени')}\nТариф: {escape(sub[2])}\nВыберите платформу:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
 

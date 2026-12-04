@@ -112,7 +112,7 @@ class AutoRenewManager:
                         amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
                     parse_mode="HTML",
                      reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{candidate.subscription_id}")]])
+                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{candidate.subscription_id}")]])
                 )
             except Exception as exc:
                 # Notification failures must never repeat the renewal.

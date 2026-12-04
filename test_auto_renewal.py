@@ -286,6 +286,7 @@ class AutoRenewalTests(unittest.TestCase):
         notice=bot.send_message.await_args_list[0].kwargs
         self.assertEqual(notice["chat_id"],42)
         self.assertIn("test@example.invalid",notice["text"])
+        self.assertEqual(notice["reply_markup"].inline_keyboard[0][0].callback_data,"notice_install_key_1")
         self.assertNotIn("№1",notice["text"])
         self.assertEqual(self.state(),[("done",)])
 
