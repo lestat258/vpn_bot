@@ -71,7 +71,7 @@
   .payment-filter select { flex:1;min-width:0; }
 }
 </style>
-<div class="page-header">
+<div class="page-header" data-filter-region="payment-heading">
     <h1><i class="fas fa-credit-card"></i> Оплаты и возвраты</h1>
     <div>
         {% if payment_mode == "test" %}
@@ -85,7 +85,7 @@
     </div>
 </div>
 {% if start %}<p style="color:var(--text-secondary);margin:0 0 12px">Период: {{ start[8:] }}.{{ start[5:7] }}.{{ start[:4] }} — {{ end[8:] }}.{{ end[5:7] }}.{{ end[:4] }} (включительно)</p>{% endif %}
-<div class="payment-summary">
+<div class="payment-summary" data-filter-region="payment-summary">
     {% for value,label in [
       ((paid_without_refunds|default(0)|ru_money) ~ ' ₽','Оплачено без возвратов'),
       ((stats.completed_refunds|ru_money) ~ ' ₽','Полные возвраты · завершены'),
@@ -99,7 +99,7 @@
     Режим ЮKassa относится к текущим запросам. Показатели выше учитывают все записи, соответствующие выбранным фильтрам, независимо от страницы, и могут включать операции другого режима.
     Импортированные исторические заказы доступны только для просмотра. Новые заказы определяются по признаку происхождения платежа, независимо от даты и номера.
 </p></details>
-{% if check_result %}
+<div data-filter-region="payment-action-result">{% if check_result %}
 <section class="card payment-result" role="status">
     <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
     {% if check_result.summary %}<p><strong class="badge badge-{{ 'success' if check_result.ok else 'warning' }}">{{ check_result.summary }}</strong></p>{% endif %}
@@ -110,11 +110,11 @@
     {% endfor %}
     </dl>
 </section>
-{% endif %}
+{% endif %}</div>
 <div class="card">
     <div class="card-header" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
-        <form method="get" action="/payments" class="payment-filter">
+        <form method="get" action="/payments" class="payment-filter" data-auto-filter>
             <label for="filter">Фильтр</label>
             <select id="filter" class="form-control" name="filter">
                 {% for key,label in filters.items() %}
@@ -135,14 +135,14 @@
             <label data-custom for="date-start">С</label><input data-custom type="date" id="date-start" name="start" value="{{ start }}" class="form-control">
             <label data-custom for="date-end">По</label><input data-custom type="date" id="date-end" name="end" value="{{ end }}" class="form-control">
             <label for="payment-search">Заказ или покупатель</label>
-            <input id="payment-search" name="q" value="{{ q }}" maxlength="100" class="form-control">
-            <button class="btn btn-primary btn-sm" type="submit">Применить</button>
+            <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control">
+            <button data-filter-fallback class="btn btn-primary btn-sm" type="submit">Применить</button>
             <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
-            <a href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
+            <a data-filter-region="payment-export" href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
             <a href="/export/payments" class="btn btn-secondary btn-sm">Excel · все оплаты</a>
         </form>
     </div>
-    <div class="card-body" style="padding:0">
+    <div class="card-body" data-filter-region="payment-results" style="padding:0">
         <div class="table-wrapper payment-desktop" style="overflow-x:auto">
             <table class="table" style="min-width:940px">
                 <thead><tr><th>Заказ</th><th>Пользователь / тариф</th><th>Сумма</th>
@@ -202,8 +202,12 @@
                 if(el.matches("input,select")){el.disabled=!visible;el.required=visible;}
             });
         }
+        const start=document.getElementById("date-start"),end=document.getElementById("date-end");
+        end.min=select.value==="custom"?start.value:"";
     }
-    select.addEventListener("change",refresh);refresh();
+    select.addEventListener("change",refresh);
+    document.getElementById("date-start").addEventListener("change",refresh);
+    refresh();
 })();
 </script>
 {% endblock %}

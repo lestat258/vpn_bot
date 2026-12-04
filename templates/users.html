@@ -29,7 +29,7 @@
 </div>
 
 <!-- Статистика -->
-<div class="stats-grid users-stats">
+<div class="stats-grid users-stats" data-filter-region="user-stats">
     <div class="stat-card">
         <div class="number">{{ total_users|ru_number }}</div>
         <div class="label">Всего</div>
@@ -52,9 +52,9 @@
 <div class="card">
     <div class="card-header">
         <span><i class="fas fa-list"></i> Список пользователей</span>
-        <span style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count|ru_number }} из {{ total_users|ru_number }}</span>
+        <span data-filter-region="user-count" aria-live="polite" style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count|ru_number }} из {{ total_users|ru_number }}</span>
     </div>
-    <form method="get" action="/users" class="users-filter">
+    <form method="get" action="/users" class="users-filter" data-auto-filter>
         <label>Статус
             <select name="status" class="form-control">
                 {% for key, label in filters.items() %}
@@ -71,14 +71,14 @@
             </select>
         </label>
         <label>Имя, username или Telegram ID
-            <input name="q" value="{{ q }}" maxlength="100" class="form-control">
+            <input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control">
         </label>
-        <button type="submit" class="btn btn-primary">Применить</button>
+        <button data-filter-fallback type="submit" class="btn btn-primary">Применить</button>
         <a href="/users" class="btn btn-secondary">Сбросить</a>
-        <a href="/export/users?{{ list_query }}" class="btn btn-secondary">Excel · выборка</a>
+        <a data-filter-region="user-export" href="/export/users?{{ list_query }}" class="btn btn-secondary">Excel · выборка</a>
         <a href="/export/users" class="btn btn-secondary">Excel · все пользователи</a>
     </form>
-    <div class="card-body" style="padding: 0;">
+    <div data-filter-region="user-results" class="card-body" style="padding: 0;">
         <div class="table-wrapper">
             <table class="table users-table">
                 <thead>

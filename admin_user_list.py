@@ -56,7 +56,7 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
     if query:
         needle = query.removeprefix("@").casefold()
         if needle:
-            predicates.append("(instr(fold(first_name),?)>0 OR instr(fold(username),?)>0 OR CAST(telegram_id AS TEXT)=?)")
+            predicates.append("(instr(fold(first_name),?)>0 OR instr(fold(username),?)>0 OR instr(CAST(telegram_id AS TEXT),?)>0)")
             values.extend((needle, needle, needle))
     where = " AND ".join(predicates)
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
