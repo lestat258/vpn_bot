@@ -1355,19 +1355,6 @@ document.addEventListener("click",function(event){
             if(event.target.matches("select,input[type=date],input[type=checkbox],input[type=radio]"))navigate();
         });
         if(search){
-            // Do not restore the mobile keyboard when a filter page is revisited.
-            // User-initiated typing and live result replacement retain focus.
-            let userInteracted=false;
-            const markInteraction=()=>{userInteracted=true;};
-            document.addEventListener("pointerdown",markInteraction,{capture:true});
-            document.addEventListener("keydown",markInteraction,{capture:true});
-            window.addEventListener("pagehide",()=>{
-                if(document.activeElement===search)search.blur();
-                userInteracted=false;
-            });
-            window.addEventListener("pageshow",()=>{
-                if(!userInteracted && document.activeElement===search)search.blur();
-            });
             const debounce=event=>{
                 cancel();
                 if(event && event.isComposing)return;
@@ -1384,5 +1371,6 @@ document.addEventListener("click",function(event){
     }
 })();
 </script>
+{% include "admin_focus_policy.html" %}
 </body>
 </html>

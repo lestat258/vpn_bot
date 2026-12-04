@@ -156,7 +156,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     c = conn.cursor()
     c.execute('''
         SELECT s.id, s.xui_email, s.end_date, t.name, s.xui_client_uid,
-               s.start_date, s.traffic_used_gb, s.telegram_id
+               s.start_date, s.traffic_used_gb, s.telegram_id, t.traffic_gb, t.ip_limit
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
         WHERE s.id = ?
@@ -168,7 +168,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
         await callback.answer("❌ Ключ не найден",show_alert=True)
         return
 
-    sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
+    sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id, tariff_traffic, tariff_ip = sub
+    from manual_key_terms import effective_limits, ip_limit_label
+    _, ip_limit = await asyncio.to_thread(effective_limits, DB_PATH, sub_id, tariff_traffic, tariff_ip)
     from subscription_renewal import expiry_presentation
     try:
         current, expiry, remaining = expiry_presentation(end_date)
@@ -185,6 +187,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
+        f"🌐 Лимит IP: {ip_limit_label(ip_limit)}\n"
     )
 
     from admin_key_removal import status as removal_status
