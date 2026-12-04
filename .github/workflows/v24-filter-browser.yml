@@ -1,0 +1,28 @@
+name: V24.1 admin filters browser rehearsal
+on:
+  push:
+    branches: [automation/v24.1-filter-browser-validation]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Browser against real authenticated ASGI templates and synthetic database
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$HOME" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+            "$(command -v python)" deploy/v24_filter_browser_rehearsal.py
