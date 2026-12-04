@@ -100,6 +100,10 @@ def _screen_db():
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
             delete_after INTEGER NOT NULL, expires_at INTEGER NOT NULL,
             PRIMARY KEY(bot_id,chat_id,message_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS release_screen_requests(
+            bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+            action TEXT NOT NULL, revision TEXT NOT NULL, requested_at REAL NOT NULL,
+            buttons TEXT NOT NULL, PRIMARY KEY(bot_id,chat_id))""")
         db.execute("""CREATE TABLE IF NOT EXISTS keyboard_anchors(
             bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL,

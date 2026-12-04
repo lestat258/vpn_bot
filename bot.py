@@ -234,6 +234,11 @@ async def on_startup():
     except Exception as exc:
         logger.warning("Telegram command registration failed: %s",type(exc).__name__)
     
+    # Routine lifecycle notices are redundant during a locally requested release.
+    from release_screen import planned_restart
+    if planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine startup notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о запуске
     try:
         await bot.send_message(
@@ -251,6 +256,10 @@ async def on_shutdown():
     """Действия при завершении работы бота"""
     logger.info("🛑 VPN Bot shutting down...")
     
+    from release_screen import planned_restart
+    if planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine shutdown notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о остановке
     try:
         await bot.send_message(
@@ -277,8 +286,10 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
             # The worker is tied to this polling attempt; its queue survives restart.
             from screen_navigation import technical_notice_worker
             from broadcast_delivery import broadcast_worker
+            from release_screen import worker as release_screen_worker
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
             broadcast_task=asyncio.create_task(broadcast_worker(bot))
+            release_task=asyncio.create_task(release_screen_worker(bot,ADMIN_ID))
             try:
                 await dp.start_polling(
                     bot,
@@ -287,7 +298,8 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
             finally:
                 cleanup_task.cancel()
                 broadcast_task.cancel()
-                await asyncio.gather(cleanup_task,broadcast_task,return_exceptions=True)
+                release_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,release_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:

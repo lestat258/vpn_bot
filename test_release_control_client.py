@@ -65,6 +65,9 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(notes.stop)
         self.render=AsyncMock()
         self.promote=AsyncMock()
+        registration=patch("release_screen.register",return_value=None)
+        self.register=registration.start()
+        self.addCleanup(registration.stop)
         self.cb=SimpleNamespace(data="upd_ask_i_"+TARGET,message=object(),answer=AsyncMock())
         self.allowed=True
         self.current=True
@@ -124,7 +127,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
         self.render.assert_awaited_once()
-        self.assertIn("По завершении вы получите отдельное уведомление",self.render.await_args.args[1])
+        self.assertIn("По завершении здесь появится результат",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
 
     async def test_progress_uses_advisory_version_not_raw_commit(self):

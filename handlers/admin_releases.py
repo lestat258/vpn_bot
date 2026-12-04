@@ -195,17 +195,26 @@ async def release_execute(callback: types.CallbackQuery):
     title = f"📦 Обновления VPN4US\n\n{verb}{label}\n\n"
     screen = await render_screen(callback.message,
         title + "Начинается обновление. Бот может быть временно недоступен.\n\n"
-        "По завершении вы получите отдельное уведомление.",
+        "По завершении здесь появится результат. Если окно закрыто, придёт отдельное уведомление.",
         reply_markup=release_buttons({}))
+    from release_screen import register, forget
+    try:
+        handle=register(screen,action,target)
+    except (OSError,ValueError,RuntimeError,TypeError):
+        handle=None
     try:
         outcome = await control.query(action, target)
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         text = "⚠️ Не удалось подтвердить начало операции. Проверьте состояние обновления перед повторной попыткой."
+        if handle is not None:
+            # Keep the original generation available to a real completion event.
+            return
     else:
         if outcome["state"] == "accepted":
             # The installer may stop this very process immediately after its
             # acknowledgement. The durable screen is already in place.
             return
+        forget(handle)
         text = "Не удалось начать операцию. Проверьте состояние обновлений."
     await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
 
