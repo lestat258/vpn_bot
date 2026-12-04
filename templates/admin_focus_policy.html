@@ -1,0 +1,26 @@
+<script>
+/* Never reopen the keyboard on page entry or history restoration.
+   Preserve focus during user input, keyboard navigation and explicit editing. */
+(function(){
+    const editable = 'input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),textarea,[contenteditable="true"],[contenteditable="plaintext-only"]';
+    let interacted = false;
+    const markInteraction = event => { if (event.isTrusted) interacted = true; };
+    for (const type of ["pointerdown","touchstart","keydown","click"]) {
+        document.addEventListener(type, markInteraction, {capture:true, passive:true});
+    }
+    function blurEditable(){
+        const active=document.activeElement;
+        if(active && active.matches(editable)) active.blur();
+    }
+    function restoreWithoutFocus(){
+        if(!interacted) blurEditable();
+        requestAnimationFrame(()=>{if(!interacted) blurEditable();});
+    }
+    window.addEventListener("pagehide",()=>{
+        blurEditable();
+        interacted=false;
+    });
+    window.addEventListener("pageshow",restoreWithoutFocus);
+    restoreWithoutFocus();
+})();
+</script>

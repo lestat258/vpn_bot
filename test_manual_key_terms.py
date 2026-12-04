@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from manual_key_terms import (admin_tariffs, admin_tariff, ensure_schema, record_terms,
-                              effective_limits, validate_terms, parse_term)
+                              effective_limits, validate_terms, parse_term, ip_limit_label)
 from vpn_client_verify import inspect_vless_client, VerificationError
 
 
@@ -41,6 +41,11 @@ class TermsTests(unittest.TestCase):
                 record_terms(db,1,0,0,0)
             self.assertEqual(effective_limits(path,1,50,3),(0.0,0))
             self.assertEqual(effective_limits(path,2,50,3),(50,3))
+
+    def test_ip_limit_labels(self):
+        for value, expected in ((0,"Без ограничений"),(3,"3"),(12,"12"),(None,"Не указан"),(-1,"Не указан"),(True,"Не указан")):
+            with self.subTest(value=value):
+                self.assertEqual(ip_limit_label(value), expected)
 
     def test_exact_zero_limits_verified(self):
         client=dict(email="user_test",id="12345678-1234-4234-8234-123456789abc",

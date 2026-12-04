@@ -18,6 +18,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "LEGACY_EXPIRY_MATCH":"Срок совпадает, часовой пояс старой записи не подтверждён",
         "EXPIRY_TIME_UNVERIFIED":"Часовой пояс не подтверждён — изменение запрещено",
         "EXPIRY_DIFFERS":"Разница срока","EXPIRY_REPAIRED":"Срок исправлен",
+        "TERMS_DIFFER":"Расхождение параметров","TERMS_REPAIRED":"Параметры восстановлены из БД",
         "LIMITS_DIFFER":"Разница лимитов","UNLIMITED_CONFLICT":"Конфликт бессрочного ключа",
         "EXPIRED":"Истёк","EXPIRED_CONFLICT":"Расхождение истёкшего ключа",
         "EXPIRED_ARCHIVED":"В архиве","ARCHIVE_IN_PROGRESS":"Архивирование",
@@ -32,6 +33,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "WOULD_ARCHIVE":"Можно архивировать","ARCHIVED":"Архивирован","DEFERRED":"Отложен",
         "OK":"Выполнено","PARTIAL":"Частичная проверка","BUSY":"Уже выполняется","DISABLED":"Выключено",
         "PREVIEW":"Предпросмотр","APPLY":"Применение",
+        "RESTORE_QUOTA_REVIEW":"Восстановление требует проверки расхода трафика",
         "MISSING_RESTORED":"Ключ восстановлен из БД",
         "MISSING_RESTORE_DISABLED":"Восстановление не разрешено на сервере",
         "MISSING_RESTORE_REVIEW":"Восстановление не подтверждено — требуется сверка",
@@ -170,6 +172,8 @@ def apply(path,plan,api_factory=None):
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
+    if plan["action"]=="push":
+        return push_apply(path,plan,api_factory)
     if plan["action"]=="batch_recover":
         from batch_key_recovery import apply as batch_apply
         return batch_apply(path,plan,api_factory)
@@ -205,6 +209,14 @@ def batch_preview(path,api_factory=None):
 
 
 def describe(plan):
+    if plan["action"]=="push":
+        plans=plan["plans"]
+        counts={kind:sum(p["action"]==kind for p in plans) for kind in ("repair","recover")}
+        return (f"БД → Панель\n\nИсправить параметры: {counts['repair']}\n"
+                f"Восстановить ключи: {counts['recover']}\n"
+                f"Требуют проверки: {plan['excluded']}\n"
+                f"Отложено: {plan['remaining']}\n\n"
+                "Сохраняются исходные ссылки и параметры ключей. Личные клиенты не затрагиваются.")
     if plan["action"]=="batch_recover":
         from batch_key_recovery import describe as batch_description
         return batch_description(plan)
@@ -230,8 +242,79 @@ def describe(plan):
 def scan(path,kind):
     if kind=="sync":
         from lifecycle_sync import run_cycle
-        return run_cycle(path,repair_cycle=False)
+        return run_cycle(path,repair_cycle=False,manual=True)
     if kind=="archive":
         from expired_key_archive import run_cycle
         return run_cycle(path,apply=False)
     raise ValueError("Неизвестная проверка")
+
+
+MAX_PUSH=25
+
+
+def push_preview(path,api_factory=None):
+    """One user-facing operation, only known keys, same verified per-key receipts."""
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    from lifecycle_sync import run_cycle
+    from missing_key_restore import facts
+    import time
+    report=run_cycle(path,api_factory,repair_cycle=False,manual=True)
+    if report["status"]!="OK":
+        raise ValueError("Not all panels verified")
+    plans=[]
+    excluded=remaining=0
+    for row in report.get("subscriptions",[]):
+        status=row["status"]
+        if status not in ("EXPIRY_DIFFERS","TERMS_DIFFER","ABSENT_ON_CHECKED_PANELS"):
+            if status not in ("MATCH","UNLIMITED_OK","LEGACY_EXPIRY_MATCH","EXPIRED","EXPIRED_ARCHIVED"):
+                excluded+=1
+            continue
+        sid=row["subscription_id"]
+        action="repair" if status in ("EXPIRY_DIFFERS","TERMS_DIFFER") else "recover"
+        if len(plans)>=MAX_PUSH:
+            remaining+=1
+            continue
+        try:
+            if action=="recover":
+                with closing(sqlite3.connect(path,timeout=10)) as db:
+                    db.row_factory=sqlite3.Row
+                    original=facts(db,sid,owner_for(path,sid),time.time_ns()//1000000)
+                if original[2][0] and original[5]["used_bytes"]>0:
+                    raise ValueError("Finite quota requires review")
+            plans.append(preview(path,action,sid,api_factory))
+        except (ValueError,TypeError,sqlite3.Error):
+            excluded+=1
+    return {"action":"push","plans":plans,"excluded":excluded,"remaining":remaining}
+
+
+def push_apply(path,plan,api_factory):
+    import fcntl
+    from pathlib import Path
+    plans=plan["plans"]
+    ids=[p["sid"] for p in plans]
+    if not 1<=len(ids)<=MAX_PUSH or len(ids)!=len(set(ids)) or any(p["action"] not in ("repair","recover") for p in plans):
+        raise ValueError("Invalid synchronization plan")
+    with Path(path).with_name(".admin-sync-push.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "Синхронизация уже выполняется."
+        if any(p["action"]=="repair" for p in plans) and os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")!="1":
+            return "Запись в панель не разрешена на сервере. Изменений нет."
+        if any(p["action"]=="recover" for p in plans) and os.environ.get("VPN4US_MISSING_RESTORE_ACTIVATED")!="1":
+            return "Восстановление не разрешено на сервере. Изменений нет."
+        for p in plans:
+            if preview(path,p["action"],p["sid"],api_factory)!=p:
+                raise ValueError("Preview changed")
+        done=0
+        for p in plans:
+            try:
+                result=apply(path,p,api_factory)
+            except Exception:
+                result="REVIEW"
+            if result not in ("EXPIRY_REPAIRED","TERMS_REPAIRED","MISSING_RESTORED"):
+                return f"Выполнено: {done} из {len(plans)}. Следующий ключ требует проверки. Остальные не изменены."
+            done+=1
+        return f"БД → Панель: выполнено {done} из {len(plans)}. Требуют проверки: {plan['excluded']}. Отложено: {plan['remaining']}."

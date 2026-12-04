@@ -99,19 +99,35 @@ async def cycle(journal, discovery, status, sender, *, installed_before=(), note
     return counts
 
 
-async def main():
+def watcher_channel(data_dir, mode, *, uid=None):
+    """Bind the unprivileged watcher to exactly one deployed environment."""
     import os
     import pwd
+    environments = {
+        "live": ("vpn4us", Path("/var/lib/vpn4us/data"), "stable"),
+        "test": ("vpn4us-test", Path("/var/lib/vpn4us-test/data"), "test"),
+    }
+    if mode not in environments:
+        raise RuntimeError("Unsupported watcher environment")
+    account, directory, channel = environments[mode]
+    try:
+        account_uid = pwd.getpwnam(account).pw_uid
+    except KeyError as exc:
+        raise RuntimeError("Watcher account unavailable") from exc
+    if account_uid == 0 or (os.getuid() if uid is None else uid) != account_uid or data_dir != directory:
+        raise RuntimeError("Watcher identity mismatch")
+    return channel
+
+
+async def main():
+    import os
     from runtime_config import DATA_DIR
     from aiogram import Bot
     from database import get_setting
     from encryption import decrypt
-    if (os.getuid()!=pwd.getpwnam("vpn4us").pw_uid
-            or DATA_DIR!=Path("/var/lib/vpn4us/data")
-            or os.environ.get("VPN4US_PAYMENT_MODE")!="live"):
-        raise RuntimeError("Stable watcher identity required")
+    channel=watcher_channel(DATA_DIR, os.environ.get("VPN4US_PAYMENT_MODE"))
     discovery=await release_check.query()
-    if discovery["channel"]!="stable":
+    if discovery["channel"]!=channel:
         raise RuntimeError("Unexpected release channel")
     status=await control.query()
     previous={e["installed"] for e in load_history() if e["action"]=="install" and e["outcome"]=="succeeded"}

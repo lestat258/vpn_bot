@@ -73,6 +73,13 @@ class PresentationTests(unittest.TestCase):
             second = load_users(path,page=2,page_size=1,include_keys=True)
             self.assertEqual(second["keys_by_user"][2222222222][0]["end_date"], "")
             self.assertEqual(load_users(path,page=3,page_size=1,include_keys=True)["keys_by_user"], {})
+            from admin_key_removal import ensure_removal_schema
+            with sqlite3.connect(path) as db:
+                ensure_removal_schema(db)
+                db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(2,1111111111,1,'done')")
+            filtered=load_users(path,include_keys=True)
+            self.assertEqual([k["name"] for k in filtered["keys_by_user"][1111111111]],["user_first<key>","disabled-key"])
+            self.assertEqual(load_users(path,query="expired-key")["count"],0)
 
     def test_analytics_renders_currency_and_counts(self):
         html = self.env().get_template("analytics.html").render(

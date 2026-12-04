@@ -65,7 +65,8 @@ async def profile(message: types.Message, *, callback=None):
     c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND (end_date = "" OR datetime(end_date) > datetime("now"))', (owner,))
     active_subs_count = c.fetchone()[0]
 
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ?', (owner,))
+    from admin_key_removal import visible_clause
+    c.execute(f'SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND {visible_clause(conn,"subscriptions")}', (owner,))
     total_subs_count = c.fetchone()[0]
 
     c.execute('SELECT COUNT(*) FROM users WHERE referrer_id = ?', (owner,))
@@ -215,6 +216,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     ] if available and end_date else []
     if current:
         buttons.insert(0,[types.InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{sub_id}")])
+    if available and not admin_view:
+        buttons.append([types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"delete_key_{sub_id}")])
     buttons.extend([
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data="my_keys")],
         [types.InlineKeyboardButton(text="🏠 На главную", callback_data="back_to_main")]
@@ -315,25 +318,71 @@ async def renew_from_key(callback: types.CallbackQuery):
 
 # ============ УДАЛЕНИЕ КЛЮЧА ============
 
+from admin_broadcast import Previews as KeyRemovalPreviews
+_user_key_removals=KeyRemovalPreviews()
+
+
+def _private_current_key_action(callback):
+    from admin_form_navigation import private_admin, callback_is_current
+    return private_admin(callback,callback.from_user.id) and callback_is_current(callback)
+
+
 @router.callback_query(F.data.startswith("delete_key_"))
 async def user_delete_key(callback: types.CallbackQuery):
-    # Deliberate safety guard: a shared 3x-ui panel must not be modified
-    # until precise per-client ownership and inbound scoping are implemented.
-    await render_screen(callback.message, 
-        "⚠️ Удаление ключа пока недоступно. Ваш доступ сохранится. "
-        "Для отключения обратитесь в службу поддержки.",
-        reply_markup=get_back_keyboard("my_keys"),
-    )
+    from admin_key_removal import preview
+    from subscription_renewal import display_key_name
+    if not _private_current_key_action(callback):
+        await callback.answer("Откройте актуальную карточку ключа",show_alert=True)
+        return
+    owner=callback.from_user.id
+    try:
+        sid=int(callback.data.removeprefix("delete_key_"))
+        expected=await asyncio.to_thread(preview,DB_PATH,sid,owner)
+        if expected[0]["is_active"]!=1:
+            raise ValueError("Key unavailable")
+        token=_user_key_removals.create(str(owner),expected,"remove",sid,owner)
+    except Exception:
+        await callback.answer("Удаление сейчас недоступно. Проверьте незавершённое продление или обратитесь в поддержку.",show_alert=True)
+        return
+    kb=types.InlineKeyboardMarkup(inline_keyboard=[
+        [types.InlineKeyboardButton(text="🗑️ Подтвердить удаление",callback_data=f"confirm_delete_key_{token}")],
+        [types.InlineKeyboardButton(text="Отмена",callback_data=f"key_{sid}")],
+    ])
+    await render_screen(callback.message,
+        f"Удалить ключ <code>{escape(display_key_name(expected[0]['xui_email']))}</code>?\n\n"
+        "Доступ будет прекращён. Оставшиеся оплаченные дни будут потеряны. "
+        "Автоматического возврата средств нет. Не оплачивайте ранее выставленные счета на продление этого ключа.",
+        reply_markup=kb)
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("confirm_delete_key_"))
 async def user_confirm_delete_key(callback: types.CallbackQuery):
-    # Historic confirmation buttons must also be safe after this release.
-    await callback.answer(
-        "Удаление временно отключено для защиты действующих подключений.",
-        show_alert=True,
-    )
+    from admin_key_removal import remove
+    if not _private_current_key_action(callback):
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    owner=callback.from_user.id
+    try:
+        expected,kind,sid,confirmed_owner=_user_key_removals.take(str(owner),callback.data.removeprefix("confirm_delete_key_"))
+        if kind!="remove" or owner!=confirmed_owner or expected[0]["telegram_id"]!=owner:
+            raise ValueError("Invalid owner")
+    except (ValueError,TypeError,KeyError):
+        await callback.answer("Подтверждение устарело",show_alert=True)
+        return
+    await callback.answer("Проверяю и удаляю ключ")
+    try:
+        outcome=await asyncio.to_thread(remove,DB_PATH,sid,owner,expected,XUIClient)
+    except Exception:
+        outcome="blocked"
+    message={
+        "done":"Ключ удалён.",
+        "absent":"Ключ уже отсутствовал в панели и удалён из списка.",
+        "review":"Удаление не подтверждено панелью. Обратитесь в поддержку.",
+        "held":"Операция уже зарегистрирована. Обратитесь в поддержку.",
+        "blocked":"Ключ не удалён. Проверьте незавершённые операции или обратитесь в поддержку.",
+    }[outcome]
+    await render_screen(callback.message,message,reply_markup=get_back_keyboard("my_keys"))
 
 
 # ============ ПОПОЛНЕНИЕ БАЛАНСА ============

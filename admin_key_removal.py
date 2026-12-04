@@ -1,4 +1,4 @@
-"""Operator-only removal of a verified VPN4US-owned key. Never delete ledger history."""
+"""Remove a DB-owned key after exact panel verification. Never delete ledger history."""
 import json
 import logging
 import sqlite3
@@ -54,11 +54,88 @@ def pending(db,key):
             or blocks_renewal(db,key["id"])):
         raise ValueError("Pending payment or entitlement")
 
+def removal_target(db,sid,owner):
+    """Explicit removal uses DB identity, not proof of native issuance.
+
+    Keep target() strict for automatic operations. Panel-only clients have
+    no subscription row and cannot enter this path.
+    """
+    row=db.execute("""SELECT s.id,s.telegram_id,s.server_id,s.xui_email,s.xui_client_uid,s.xui_subid,
+            s.end_date,s.tariff_id,s.is_active,s.auto_renew,v.url,v.api_token
+        FROM subscriptions s JOIN servers v ON v.id=s.server_id
+        WHERE s.id=? AND s.telegram_id=?""",(sid,owner)).fetchone()
+    if not row or not all(row[k] for k in ("xui_email","xui_client_uid","xui_subid","url","api_token")):
+        raise ValueError("Incomplete key identity or server configuration")
+    key=dict(row)
+    if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+        (lower(xui_email)=lower(?) OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
+        (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
+        raise ValueError("Conflicting local key identity")
+    memberships=tuple(tuple(r) for r in db.execute(
+        "SELECT server_id,inbound_id FROM subscription_inbound_memberships WHERE subscription_id=? ORDER BY server_id,inbound_id",(sid,)))
+    if any(server!=key["server_id"] or type(i) is not int or i<=0 for server,i in memberships):
+        raise ValueError("Conflicting local memberships")
+    ids=tuple(i for _,i in memberships)
+    if len(set(ids))!=len(ids):
+        raise ValueError("Duplicate memberships")
+    return key,ids
+
+
+def has_table(db,name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() is not None
+
+
+def removal_pending(db,key):
+    """Only in-flight or uncertain operations block explicit removal.
+
+    Registered unpaid invoices do not block deletion; late verified payments
+    for a deleted target are held for financial review, never retargeted.
+    """
+    from auto_renewal import pending as auto_pending, manual_attempt_pending
+    from referral_redemption import pending as bonus_pending
+    from refund_access import blocks_renewal
+    sid,owner=key["id"],key["telegram_id"]
+    if (auto_pending(db,sid) or bonus_pending(db,sid) or manual_attempt_pending(db,sid)
+            or blocks_renewal(db,sid)):
+        raise ValueError("Key operation requires reconciliation")
+    if has_table(db,"promo_reservations") and db.execute(
+        "SELECT 1 FROM promo_reservations WHERE subscription_id=? AND action='renew' AND state='reserved' LIMIT 1",(sid,)).fetchone():
+        raise ValueError("Open renewal for this key")
+    linked=has_table(db,"manual_renewal_attempts") and has_table(db,"checkout_terms")
+    if linked and db.execute("""SELECT 1 FROM manual_renewal_attempts a
+        JOIN checkout_terms t ON t.checkout_id=a.checkout_id
+        JOIN payments p ON p.payment_id=t.payment_id
+        LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
+        WHERE a.subscription_id=? AND j.vpn_state IN ('processing','needs_review') LIMIT 1""",(sid,)).fetchone():
+        raise ValueError("Open renewal for this key")
+    # Old orders may not have a target. Do not race an unresolved paid operation.
+    target_filter=""
+    params=[owner]
+    if linked:
+        target_filter+=" AND NOT EXISTS(SELECT 1 FROM checkout_terms t JOIN manual_renewal_attempts a ON a.checkout_id=t.checkout_id WHERE t.payment_id=p.payment_id AND a.subscription_id<>?)"
+        params.append(sid)
+    if "subscription_id" in {r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        target_filter+=" AND (j.subscription_id IS NULL OR j.subscription_id=?)"
+        params.append(sid)
+    if db.execute("""SELECT 1 FROM payments p JOIN payment_processing j USING(payment_id)
+        WHERE p.telegram_id=? AND p.tariff_id>0 AND j.vpn_state IN ('processing','needs_review')"""+target_filter+" LIMIT 1",params).fetchone():
+        raise ValueError("Payment fulfillment requires reconciliation")
+
+
+def visible_clause(db,alias="s"):
+    """Keep tombstones in the database, omit completed removals from ordinary lists."""
+    if alias not in ("s","subscriptions"):
+        raise ValueError("Invalid subscription alias")
+    return (f"NOT EXISTS(SELECT 1 FROM admin_key_removals d WHERE d.subscription_id={alias}.id AND d.state='done')"
+            if exists(db) else "1")
+
+
 def preview(path,sid,owner):
     with closing(sqlite3.connect(path,timeout=10)) as db:
         db.row_factory=sqlite3.Row
-        key,ids=target(db,sid,owner)
-        pending(db,key)
+        key,ids=removal_target(db,sid,owner)
+        removal_pending(db,key)
+        if blocked(db,sid):raise ValueError("Removal already registered")
         return key,ids
 
 def verify_memberships(rows,key,ids,*,absent=False):
@@ -124,12 +201,12 @@ def close_absent(path,sid,owner,expected,api,api_factory):
     key,ids=expected
     with tx(path) as db:
         if blocked(db,sid):return "held"
-        if target(db,sid,owner)!=expected:raise ValueError("Confirmation stale")
-        pending(db,key)
+        if removal_target(db,sid,owner)!=expected:raise ValueError("Confirmation stale")
+        removal_pending(db,key)
         servers=configured_servers(db)
     # All configured panels, even inactive ones, must be readable before
     # closing a missing key. Never send a POST on this path.
-    if not any((i,url,token,active)==(key["server_id"],key["url"],key["api_token"],1) for i,url,token,active in servers):
+    if not any((i,url,token)==(key["server_id"],key["url"],key["api_token"]) for i,url,token,_ in servers):
         raise ValueError("Server configuration changed")
     for server_id,url,token,_ in servers:
         if not url or not token:raise ValueError("Panel inventory unavailable")
@@ -143,9 +220,9 @@ def close_absent(path,sid,owner,expected,api,api_factory):
                 other.session.close()
     with tx(path) as db:
         if blocked(db,sid):return "held"
-        if target(db,sid,owner)!=expected or configured_servers(db)!=servers:
+        if removal_target(db,sid,owner)!=expected or configured_servers(db)!=servers:
             raise ValueError("Confirmation stale")
-        pending(db,key)
+        removal_pending(db,key)
         ensure_removal_schema(db)
         db.execute("""INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state,method)
             VALUES(?,?,?,'done','local_absent')""",(sid,owner,key["server_id"]))
@@ -159,39 +236,43 @@ def remove(path,sid,owner,expected,api_factory):
     with renewal_lock(path,sid):
         with tx(path) as db:
             if blocked(db,sid):return "held"
-            key,ids=target(db,sid,owner)
+            key,ids=removal_target(db,sid,owner)
             if (key,ids)!=expected:raise ValueError("Confirmation stale")
-            pending(db,key)
+            removal_pending(db,key)
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
-            _,actual,_=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
-        except ValueError as exc:
-            if str(exc)!="Cannot read client":raise
-            return close_absent(path,sid,owner,expected,api,api_factory)
-        if actual!=ids:raise ValueError("Panel client memberships differ")
-        verify_memberships(api.get_inbounds(use_cache=False),key,ids)
-        with tx(path) as db:
-            if target(db,sid,owner)!=(key,ids):raise ValueError("Key changed before removal")
-            pending(db,key)
-            ensure_removal_schema(db)
-            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(?,?,?,'applying')",(sid,owner,key["server_id"]))
-            db.execute("UPDATE subscriptions SET is_active=0,auto_renew=0 WHERE id=? AND telegram_id=?",(sid,owner))
-        try:
-            # One request only. No fallback that rewrites an entire inbound.
             try:
-                api._request("POST","/panel/api/clients/del/"+quote(key["xui_email"],safe=""),retries=1)
-            except Exception:
-                LOG.warning("Removal response unavailable; verifying panel inventory")
-            verify_memberships(api.get_inbounds(use_cache=False),key,ids,absent=True)
+                _,actual,_=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+            except ValueError as exc:
+                if str(exc)!="Cannot read client":raise
+                return close_absent(path,sid,owner,expected,api,api_factory)
+            # Fresh full inventory proves membership even for imported keys without
+            # a native issuance journal or recorded inbound memberships.
+            verify_memberships(api.get_inbounds(use_cache=False),key,actual)
             with tx(path) as db:
-                current,actual=target(db,sid,owner)
-                if (current,actual)!=({**key,"is_active":0,"auto_renew":0},ids):
-                    raise ValueError("Local key changed during removal")
-                changed=db.execute("UPDATE admin_key_removals SET state='done',updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='applying'",(sid,))
-                if changed.rowcount!=1:raise ValueError("Removal state changed")
-            return "done"
-        except Exception as exc:
-            with tx(path) as db:
-                db.execute("UPDATE admin_key_removals SET state='review',updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='applying'",(sid,))
-            LOG.warning("Key removal requires reconciliation: %s",type(exc).__name__)
-            return "review"
+                if removal_target(db,sid,owner)!=(key,ids):raise ValueError("Key changed before removal")
+                removal_pending(db,key)
+                ensure_removal_schema(db)
+                db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(?,?,?,'applying')",(sid,owner,key["server_id"]))
+                db.execute("UPDATE subscriptions SET is_active=0,auto_renew=0 WHERE id=? AND telegram_id=?",(sid,owner))
+            try:
+                # One request only. No fallback that rewrites an entire inbound.
+                try:
+                    api._request("POST","/panel/api/clients/del/"+quote(key["xui_email"],safe=""),retries=1)
+                except Exception:
+                    LOG.warning("Removal response unavailable; verifying panel inventory")
+                verify_memberships(api.get_inbounds(use_cache=False),key,actual,absent=True)
+                with tx(path) as db:
+                    current,stored_ids=removal_target(db,sid,owner)
+                    if (current,stored_ids)!=({**key,"is_active":0,"auto_renew":0},ids):
+                        raise ValueError("Local key changed during removal")
+                    changed=db.execute("UPDATE admin_key_removals SET state='done',updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='applying'",(sid,))
+                    if changed.rowcount!=1:raise ValueError("Removal state changed")
+                return "done"
+            except Exception as exc:
+                with tx(path) as db:
+                    db.execute("UPDATE admin_key_removals SET state='review',updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='applying'",(sid,))
+                LOG.warning("Key removal requires reconciliation: %s",type(exc).__name__)
+                return "review"
+        finally:
+            api.session.close()

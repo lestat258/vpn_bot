@@ -156,7 +156,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     c = conn.cursor()
     c.execute('''
         SELECT s.id, s.xui_email, s.end_date, t.name, s.xui_client_uid,
-               s.start_date, s.traffic_used_gb, s.telegram_id
+               s.start_date, s.traffic_used_gb, s.telegram_id, t.traffic_gb, t.ip_limit
         FROM subscriptions s
         JOIN tariffs t ON t.id = s.tariff_id
         WHERE s.id = ?
@@ -168,7 +168,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
         await callback.answer("❌ Ключ не найден",show_alert=True)
         return
 
-    sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
+    sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id, tariff_traffic, tariff_ip = sub
+    from manual_key_terms import effective_limits, ip_limit_label
+    _, ip_limit = await asyncio.to_thread(effective_limits, DB_PATH, sub_id, tariff_traffic, tariff_ip)
     from subscription_renewal import expiry_presentation
     try:
         current, expiry, remaining = expiry_presentation(end_date)
@@ -185,6 +187,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
+        f"🌐 Лимит IP: {ip_limit_label(ip_limit)}\n"
     )
 
     from admin_key_removal import status as removal_status
@@ -801,7 +804,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         if min(sid,owner)<=0:raise ValueError("Invalid identity")
         expected=await asyncio.to_thread(preview,DB_PATH,sid,owner)
     except Exception:
-        await callback.answer("Принадлежность ключа не подтверждена или есть незавершённые операции. Удаление недоступно.",show_alert=True)
+        await callback.answer("Не удалось подтвердить ключ или завершить операцию по нему. Проверьте незавершённые продления.",show_alert=True)
         return
     token="admin_remove_apply_"+secrets.token_hex(16)
     _delete_confirmation=(token,sid,owner,expected,time.monotonic()+180)
@@ -810,7 +813,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data=f"admin_key_detail_{sid}")]
     ])
     await render_screen(callback.message,
-        f"Удалить ключ {escape(expected[0]['xui_email'].removeprefix('user_'))}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется.",
+        f"Удалить ключ {escape(expected[0]['xui_email'].removeprefix('user_'))}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется. Не оплачивайте ранее выставленные счета на продление этого ключа.",
         reply_markup=kb)
     await callback.answer()
 
