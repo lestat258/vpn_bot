@@ -144,6 +144,9 @@ class KeyRemoval(unittest.TestCase):
         preview(self.path,1,10)
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE manual_renewal_attempts SET subscription_id=1")
+        preview(self.path,1,10)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing VALUES('p','processing')")
         with self.assertRaises(ValueError):
             preview(self.path,1,10)
 

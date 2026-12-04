@@ -330,6 +330,8 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                     with tx(path) as db:
                         invalidate(db,sid)
             if status=="ABSENT_ON_CHECKED_PANELS" and enabled and complete and row["is_active"]==1 and recovered<10:
+                # Restore only with a verified current snapshot, never by
+                # reconstructing missing credentials or unknown client options.
                 from missing_key_restore import activated, facts, recover
                 if activated():
                     try:

@@ -96,6 +96,15 @@ class EditTests(unittest.TestCase):
         self.assertEqual(apply(self.path,plan,self.factory),"unchanged")
         self.assertFalse(self.posts())
 
+    def test_imported_disabled_key_can_be_edited_without_enabling(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            db.execute("UPDATE subscriptions SET is_active=0,managed_by_vpn4us=0")
+        self.client["enable"]=False
+        self.assertEqual(apply(self.path,self.plan(),self.factory),"done")
+        self.assertFalse(self.client["enable"])
+        self.assertEqual(self.client["limitIp"],0)
+
     def test_consumed_traffic_rejected(self):
         snap=read(self.path,1,10,self.factory)
         with self.assertRaises(ValueError):prepare(snap,"/skip","0.0000001","/skip")

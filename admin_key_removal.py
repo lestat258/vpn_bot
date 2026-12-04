@@ -86,10 +86,10 @@ def has_table(db,name):
 
 
 def removal_pending(db,key):
-    """Only target-specific orders/operations block explicit removal.
+    """Only in-flight or uncertain operations block explicit removal.
 
-    Unbound legacy pending invoices are not assumed to be about this key.
-    Ambiguous in-flight paid operations still require reconciliation.
+    Registered unpaid invoices do not block deletion; late verified payments
+    for a deleted target are held for financial review, never retargeted.
     """
     from auto_renewal import pending as auto_pending, manual_attempt_pending
     from referral_redemption import pending as bonus_pending
@@ -99,14 +99,14 @@ def removal_pending(db,key):
             or blocks_renewal(db,sid)):
         raise ValueError("Key operation requires reconciliation")
     if has_table(db,"promo_reservations") and db.execute(
-        "SELECT 1 FROM promo_reservations WHERE subscription_id=? AND action='renew' AND state IN ('reserved','attached') LIMIT 1",(sid,)).fetchone():
+        "SELECT 1 FROM promo_reservations WHERE subscription_id=? AND action='renew' AND state='reserved' LIMIT 1",(sid,)).fetchone():
         raise ValueError("Open renewal for this key")
     linked=has_table(db,"manual_renewal_attempts") and has_table(db,"checkout_terms")
     if linked and db.execute("""SELECT 1 FROM manual_renewal_attempts a
         JOIN checkout_terms t ON t.checkout_id=a.checkout_id
         JOIN payments p ON p.payment_id=t.payment_id
         LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
-        WHERE a.subscription_id=? AND (p.status='pending' OR j.vpn_state IN ('processing','needs_review')) LIMIT 1""",(sid,)).fetchone():
+        WHERE a.subscription_id=? AND j.vpn_state IN ('processing','needs_review') LIMIT 1""",(sid,)).fetchone():
         raise ValueError("Open renewal for this key")
     # Old orders may not have a target. Do not race an unresolved paid operation.
     target_filter=""
