@@ -22,3 +22,6 @@ Run existing CI plus targeted regression tests at every phase. Full offline appl
 
 ## Stage 3 — credential boundary
 Both compatibility clients now use the same token resolution and session setup. Existing method contracts, read caches, timeouts and write endpoints remain unchanged. The root client's old fallback to sending ciphertext and global TLS warning suppression are removed. A missing credential is still accepted by the historical root constructor only. Contract migration of panel operations remains separate.
+
+## Stage 3 — read boundary
+One snapshot decoder accepts list/envelope shapes, rejects malformed list members, and distinguishes an unverified result from an empty list internally. Legacy public list-returning methods retain their empty-list fallback; sensitive workflows still require a nonempty verified snapshot. Root read cache uses monotonic time and detached copies, is cleared on failed refresh and before any POST, including uncertain writes. Compatibility client remains uncached. Do not merge mutation methods until callers and exact endpoint contracts are verified.

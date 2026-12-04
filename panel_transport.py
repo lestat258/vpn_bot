@@ -80,11 +80,29 @@ def request_json(session, method, url, data, *, timeout, attempts=1, retry_delay
     return None
 
 
-def inbound_list(response):
-    if isinstance(response, dict) and response.get("success") is not False:
+def inbound_snapshot(response, *, require_success=False):
+    """Normalize documented list/envelope shapes without treating errors as empty lists.
+
+    None means unverified; [] means a verified empty list. Keep the public
+    compatibility wrappers' historical [] fallback at their own boundaries.
+    Never silently discard malformed members from a panel snapshot.
+    """
+    if require_success and (not isinstance(response, dict) or response.get("success") is not True):
+        return None
+    if isinstance(response, dict):
+        if "success" in response and response["success"] is not True:
+            return None
         items = response.get("inbounds", response.get("obj"))
         if isinstance(items, dict):
             items = items.get("inbounds")
     else:
         items = response
-    return items if isinstance(items, list) else []
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return None
+    return items
+
+
+def inbound_list(response):
+    """Historical list-only API for compatibility callers."""
+    snapshot = inbound_snapshot(response)
+    return snapshot if snapshot is not None else []

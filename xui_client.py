@@ -3,7 +3,8 @@
 Клиент для работы с 3X-UI API
 С поддержкой retry, SSL, кэширования и улучшенной обработкой ошибок
 """
-from panel_transport import request_json, inbound_list, normalize_api_token, configure_session
+from panel_transport import request_json, inbound_snapshot, normalize_api_token, configure_session
+from copy import deepcopy
 import requests
 import json
 import logging
@@ -48,6 +49,10 @@ class XUIClient:
     
     def _request(self, method: str, path: str, data: Optional[Dict] = None,
                  retries: Optional[int] = None) -> Optional[Dict]:
+        # A lost write response may still mean the panel changed. Never reuse
+        # a pre-write snapshot, even after an unsuccessful acknowledgment.
+        if method.upper() == "POST":
+            self._clear_cache()
         return request_json(self.session, method, self.url + "/" + path.lstrip("/"), data,
                             timeout=self.timeout, attempts=self.max_retries if retries is None else retries,
                             retry_delay=self.retry_delay)
@@ -58,25 +63,21 @@ class XUIClient:
         self._cache_time = 0
     
     def get_inbounds(self, use_cache: bool = True) -> List[Dict]:
-        """Получает список всех инбаундов с кэшированием"""
+        """Get a detached snapshot; explicit fresh reads never fall back to cache."""
         if use_cache and self._inbounds_cache is not None:
-            cache_age = time.time() - self._cache_time
-            if cache_age < self._cache_ttl:
-                logger.debug(f"📦 Используем кэш инбаундов (возраст: {cache_age:.1f}с)")
-                return self._inbounds_cache
-        
+            if time.monotonic() - self._cache_time < self._cache_ttl:
+                return deepcopy(self._inbounds_cache)
+
+        self._clear_cache()
         result = self._request('GET', '/panel/api/inbounds/list')
-        
-        if result and result.get('success'):
-            inbounds = inbound_list(result)
-            self._inbounds_cache = inbounds
-            self._cache_time = time.time()
-            logger.info(f"✅ Получено {len(inbounds)} инбаундов")
-            return inbounds
-        
-        logger.error("❌ Не удалось получить список инбаундов")
-        return []
-    
+        inbounds = inbound_snapshot(result, require_success=True)
+        if inbounds is None:
+            logger.warning("3x-ui inbound snapshot unavailable")
+            return []
+        self._inbounds_cache = deepcopy(inbounds)
+        self._cache_time = time.monotonic()
+        return inbounds
+
     def get_inbound(self, inbound_id: int) -> Optional[Dict]:
         """Получает информацию об инбаунде по ID"""
         result = self._request('GET', f'/panel/api/inbounds/get/{inbound_id}')
@@ -106,6 +107,7 @@ class XUIClient:
                 clients = settings.get('clients', [])
                 for client in clients:
                     if client.get('email') == email:
+                        client = deepcopy(client)
                         client['inbound_id'] = inbound.get('id')
                         client['subUrl'] = inbound.get('subUrl')
                         logger.info(f"✅ Найден клиент {email} в инбаунде {inbound.get('id')}")
@@ -137,7 +139,6 @@ class XUIClient:
         }
         
         logger.info(f"📤 Добавление клиента {email} в инбаунд {inbound_id}")
-        logger.debug(f"Данные клиента: {json.dumps(client_data, indent=2)}")
         
         result = self._request("POST", "/panel/api/clients/add", client_data)
         
@@ -166,7 +167,7 @@ class XUIClient:
                 "subUrl": sub_url
             }
         
-        logger.error(f"❌ Ошибка создания клиента {email}: {result}")
+        logger.error("3x-ui client creation was not confirmed")
         return None
     
     def attach_client_to_inbounds(self, email: str, inbound_ids: list) -> bool:

@@ -69,3 +69,53 @@ class PanelTransportTests(unittest.TestCase):
         session.request.side_effect = [requests.Timeout, response]
         self.assertEqual(request_json(session, "GET", "https://panel.invalid", None, timeout=1, attempts=2), {"success": True})
         self.assertEqual(session.request.call_count, 2)
+
+
+    def test_snapshot_normalization_preserves_empty_vs_error(self):
+        from panel_transport import inbound_snapshot, inbound_list
+        items = [{"id": 92}]
+        for response in (items, {"inbounds": items}, {"success": True, "obj": items},
+                         {"success": True, "obj": {"inbounds": items}}):
+            self.assertEqual(inbound_snapshot(response), items)
+            self.assertEqual(inbound_list(response), items)
+        self.assertEqual(inbound_snapshot({"success": True, "obj": []}, require_success=True), [])
+        for response in (None, {}, {"success": False, "obj": items}, {"success": "true", "obj": items},
+                         {"success": True, "obj": [None]}, {"success": True, "obj": {}}):
+            self.assertIsNone(inbound_snapshot(response))
+        self.assertIsNone(inbound_snapshot(items, require_success=True))
+
+    def test_root_cache_is_detached_and_fresh_failure_invalidates(self):
+        obj = RootClient("https://panel.invalid", "synthetic-token")
+        self.addCleanup(obj.session.close)
+        payload = {"success": True, "obj": [{"id": 92, "settings": {"clients": [{"email": "test"}]}}]}
+        with patch.object(obj, "_request", side_effect=[payload, None, payload]) as request:
+            first = obj.get_inbounds()
+            first[0]["settings"]["clients"][0]["email"] = "changed"
+            self.assertEqual(obj.get_inbounds()[0]["settings"]["clients"][0]["email"], "test")
+            self.assertEqual(obj.get_client_by_email("test")["inbound_id"], 92)
+            self.assertNotIn("inbound_id", obj.get_inbounds()[0]["settings"]["clients"][0])
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(obj.get_inbounds(use_cache=False), [])
+            self.assertEqual(obj.get_inbounds()[0]["id"], 92)
+            self.assertEqual(request.call_count, 3)
+
+    def test_unconfirmed_write_invalidates_root_cache(self):
+        obj = RootClient("https://panel.invalid", "synthetic-token")
+        self.addCleanup(obj.session.close)
+        with patch("xui_client.request_json", side_effect=[
+                {"success": True, "obj": [{"id": 92}]}, None,
+                {"success": True, "obj": [{"id": 93}]}]) as transport:
+            self.assertEqual(obj.get_inbounds()[0]["id"], 92)
+            self.assertIsNone(obj._request("POST", "/test", {}))
+            self.assertEqual(obj.get_inbounds()[0]["id"], 93)
+            self.assertEqual(transport.call_count, 3)
+
+    def test_compatibility_client_remains_uncached(self):
+        obj = ServiceClient("https://panel.invalid", "synthetic-token")
+        self.addCleanup(obj.session.close)
+        with patch.object(obj, "_request", side_effect=[
+                [{"id": 92}], {"inbounds": [{"id": 93}]}, {"success": False}]) as request:
+            self.assertEqual(obj.get_inbounds(), [{"id": 92}])
+            self.assertEqual(obj.get_inbounds(), [{"id": 93}])
+            self.assertEqual(obj.get_inbounds(), [])
+            self.assertEqual(request.call_count, 3)
