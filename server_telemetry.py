@@ -200,13 +200,14 @@ def save(path,row,result,now):
         db.execute("BEGIN IMMEDIATE")
         current=db.execute("SELECT url,api_token,is_active FROM servers WHERE id=?",(row["id"],)).fetchone()
         if not current or not current[2] or fingerprint({"url":current[0],"api_token":current[1]})!=fingerprint(row):
-            return
+            return False
         db.execute("""CREATE TABLE IF NOT EXISTS server_telemetry_v23(
             server_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,checked_at INTEGER NOT NULL,payload TEXT NOT NULL)""")
-        db.execute("""INSERT INTO server_telemetry_v23 VALUES(?,?,?,?) ON CONFLICT(server_id)
+        changed=db.execute("""INSERT INTO server_telemetry_v23 VALUES(?,?,?,?) ON CONFLICT(server_id)
             DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,payload=excluded.payload
             WHERE excluded.checked_at>=server_telemetry_v23.checked_at""",
-            (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False)))
+            (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False))).rowcount
+        return changed==1
 
 
 async def refresh(path,server_id=None):
@@ -219,10 +220,11 @@ async def refresh(path,server_id=None):
             async def one(row):
                 async with limit:
                     result,observation=await collect(client,row,key,monitor=True)
-                    await asyncio.to_thread(save,path,row,result,int(time.time()))
-                    return observation
+                    saved=await asyncio.to_thread(save,path,row,result,int(time.time()))
+                    return observation if saved else None
             observations=await asyncio.gather(*(one(row) for row in rows))
-        return {"panels":observations,"truncated":False}
+        return {"panels":[item for item in observations if item is not None],
+                "truncated":any(item is None for item in observations)}
 
 
 def snapshot(path,server_id=None,*,now=None):

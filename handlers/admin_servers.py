@@ -187,7 +187,7 @@ async def server_name(message: types.Message, state: FSMContext):
     except ValueError as exc:
         await form_retry(message,state,str(exc))
         return
-    await form_step(message,state,AddServer.url,"URL панели (https://):",name=name)
+    await form_step(message,state,AddServer.url,"URL панели (HTTPS; HTTP только для локального loopback):",name=name)
 
 
 def panel_url(value):

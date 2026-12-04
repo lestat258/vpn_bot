@@ -42,7 +42,8 @@ class TelemetryTests(unittest.TestCase):
 
     def test_snapshot_stale_and_changed_config(self):
         self.assertFalse(snapshot(self.path,now=1000)[0]["fresh"])
-        save(self.path,self.row,self.cards(),1000)
+        self.assertTrue(save(self.path,self.row,self.cards(),1000))
+        self.assertFalse(save(self.path,self.row,self.cards(),999))
         result=snapshot(self.path,now=1010)[0]
         self.assertTrue(result["fresh"])
         self.assertEqual(len(result["cards"]),3)

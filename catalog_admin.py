@@ -96,19 +96,12 @@ def server_name_value(name):
 
 
 def panel_url_value(value):
-    from urllib.parse import urlsplit
-    if not isinstance(value, str):
-        raise ValueError("Укажите HTTPS URL панели.")
-    value = value.strip()
-    try:
-        p = urlsplit(value)
-        if (len(value)>2048 or any(ord(c)<33 or ord(c)==127 for c in value) or
-                p.scheme!="https" or not p.hostname or p.username is not None or
-                p.password is not None or "?" in value or "#" in value or
-                "\\" in value or p.port==0):
-            raise ValueError
-    except ValueError:
-        raise ValueError("Введите HTTPS URL панели без учётных данных, параметров и фрагмента.") from None
+    from dashboard_metrics import panel_url_allowed
+    if not isinstance(value,str):
+        raise ValueError("Укажите URL панели.")
+    value=value.strip()
+    if len(value)>2048 or "?" in value or "#" in value or not panel_url_allowed(value):
+        raise ValueError("Введите HTTPS URL панели (HTTP только для 127.0.0.1 или ::1), без учётных данных, параметров и фрагмента.")
     return value.rstrip("/")
 
 

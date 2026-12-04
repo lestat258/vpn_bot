@@ -66,3 +66,11 @@ class ServerCatalogTests(unittest.TestCase):
     def test_unlinked_endpoint_can_change(self):
         self.update(self.snapshot()[1],url="https://other.invalid/")
         self.assertEqual(self.snapshot()[0]["url"],"https://other.invalid")
+
+    def test_isolated_loopback_allowed_but_remote_http_not_allowed(self):
+        for url in ("http://127.0.0.1:18253/panel/","http://[::1]:18253/panel/"):
+            tid=create_server(self.path,"Isolated",url,"token")
+            self.assertEqual(edit_server_snapshot(self.path,tid,self.secret)[0]["url"],url.rstrip("/"))
+        for url in ("http://localhost:18253/panel","http://127.0.0.2:18253/panel","http://example.invalid"):
+            with self.assertRaises(ValueError):
+                create_server(self.path,"Invalid",url,"token")
