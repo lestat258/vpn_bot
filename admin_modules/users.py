@@ -145,27 +145,17 @@ async def add_key_submit(request: Request, telegram_id: int):
 
 
 async def notify_key_recipient(telegram_id, plan, result):
-    from aiogram import Bot, types
+    from aiogram import Bot
     from database import get_setting
     from encryption import decrypt
-    from html import escape
+    from web_key_issue import notify_recipient
     bot = None
     try:
-        token = decrypt(get_setting("bot_token"))
+        if plan[0] != telegram_id:
+            return False
         from bot_icons import attach_icon_skin
-        bot = attach_icon_skin(Bot(token=token))
-        days = plan[2][0]
-        date = "Бессрочно" if days == 0 else result["end_date"].strftime("%d.%m.%Y")
-        await bot.send_message(
-            chat_id=telegram_id,
-            text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
-                 f"📦 Тариф: {escape(plan[1][1])}\n📅 Действует до: {date}\n\n"
-                 f"<code>{escape(result['link'])}</code>",
-            parse_mode="HTML",
-            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
-                types.InlineKeyboardButton(text="📥 Установить ключ",
-                                           callback_data=f"notice_install_key_{result['subscription_id']}")]]))
-        return True
+        bot = attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
+        return await notify_recipient(bot, plan, result)
     except Exception as exc:
         LOG.warning("Manual grant delivery unconfirmed: %s", type(exc).__name__)
         return False
@@ -201,11 +191,11 @@ async def add_key_confirm(request: Request, telegram_id: int):
         return key_issue_page(request, telegram_id,
                               error="Выдача не подтверждена. Проверьте журнал выдачи перед повтором.",
                               status=409)
-    log_admin_action(None, "add_key", f"Выдан ключ #{result['subscription_id']} пользователю {telegram_id}")
+    log_admin_action(None, "add_key", f"Выдан ключ {(result.get('email') or 'без имени').removeprefix('user_')} пользователю {telegram_id}")
     delivered = await notify_key_recipient(telegram_id, plan, result)
     message = "Ключ добавлен" if delivered else "Ключ добавлен; уведомление не подтверждено"
     from urllib.parse import urlencode
-    return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": message}), status_code=303)
+    return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": f"{message} · {(result.get('email') or 'без имени').removeprefix('user_')}"}), status_code=303)
 
 
 # ============ ИЗМЕНЕНИЕ ПАРАМЕТРОВ КЛЮЧА ============
@@ -275,7 +265,7 @@ async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
     if result=="review":
         return key_edit_page(request,telegram_id,sub_id,error="Изменение требует сверки. Повтор и продление заблокированы до проверки журнала.",status=409)
     if result=="done":
-        log_admin_action(None,"edit_key",f"Изменены параметры ключа #{sub_id} пользователя {telegram_id}")
+        log_admin_action(None,"edit_key",f"Изменены параметры ключа {plan['snapshot']['email'].removeprefix('user_')} пользователя {telegram_id}")
     from urllib.parse import urlencode
     return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Параметры сохранены" if result=="done" else "Изменений нет"}),status_code=303)
 

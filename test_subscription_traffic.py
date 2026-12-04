@@ -33,6 +33,19 @@ class TrafficTests(unittest.IsolatedAsyncioTestCase):
             db.execute("UPDATE servers SET url='http://panel.example' WHERE id=1")
         self.assertIsNone(traffic.target(self.path,1,42))
 
+    def test_http_test_exception_is_exact_and_test_only(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET url='http://127.0.0.1:18253/vpn4us-lab' WHERE id=1")
+        with patch.dict("os.environ", {"VPN4US_PAYMENT_MODE":"test"}):
+            self.assertIsNone(traffic.target(self.path,1,42))
+            lab="/var/lib/vpn4us-test/data/data.db"
+            url="http://127.0.0.1:18253/vpn4us-lab"
+            self.assertTrue(traffic.lab_http_allowed(lab,url))
+            self.assertFalse(traffic.lab_http_allowed(lab,"http://127.0.0.1:18254/vpn4us-lab"))
+            self.assertFalse(traffic.lab_http_allowed(lab,"http://panel.example"))
+        with patch.dict("os.environ", {"VPN4US_PAYMENT_MODE":"live"}):
+            self.assertFalse(traffic.lab_http_allowed(lab,url))
+
     @staticmethod
     def reply(used):
         return {"success":True,"obj":{"client":{"email":"client+one","uuid":"uuid-one","subId":"sub-one"},

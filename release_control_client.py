@@ -16,8 +16,8 @@ def revision(value):
 
 
 def request(action, target=None):
-    if action == "status" and target is None:
-        return b"STATUS\n"
+    if action in ("status","refresh") and target is None:
+        return action.upper().encode()+b"\n"
     if action not in ("install", "rollback"):
         raise ValueError("Invalid action")
     return (action.upper() + " " + revision(target) + "\n").encode()
@@ -40,6 +40,10 @@ def validate(data, action, target):
         raise ValueError("Invalid response")
     if data.get("state") in ("busy", "rejected"):
         return result(data)
+    if action == "refresh":
+        if data != {"state":"refresh_requested"}:
+            raise ValueError("Invalid refresh acknowledgment")
+        return data
     if action != "status":
         checked = result(data)
         if checked != {"action":action,"revision":target,"state":"accepted"}:

@@ -45,25 +45,56 @@ def get_device_keyboard():
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def get_tariffs_keyboard(subscription_id=None):
+def get_tariffs_keyboard(subscription_id=None, *, telegram_id=None):
     """Клавиатура выбора тарифа"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
-    if subscription_id is not None:
-        query += ' AND price_rub>0 AND duration_days>0'
-    if subscription_id is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
-        trial=c.execute("SELECT value FROM settings WHERE key='trial_tariff_id'").fetchone()
-        if trial:
-            query += " AND (price_rub>0 OR (id=CAST((SELECT value FROM settings WHERE key='trial_tariff_id') AS INTEGER) AND price_rub=0 AND duration_days=3 AND traffic_gb=20 AND ip_limit=10))"
-    c.execute(query + ' ORDER BY price_rub')
-    tariffs = c.fetchall()
-    conn.close()
+    from contextlib import closing
+    from vpn_issue_journal import trial_used, TRIAL_NAME, TRIAL_TERMS
+    # A missing identity or incomplete trial configuration never advertises
+    # free access. The issuance journal remains the final authority.
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute("BEGIN")
+        c = conn.cursor()
+        query = "SELECT id, name, price_rub, duration_days FROM tariffs WHERE is_active = 1 AND lower(trim(name)) <> 'admin tariff'"
+        args = ()
+        query += " AND (price_rub>0 AND duration_days>0"
+        if subscription_id is None and type(telegram_id) is int and telegram_id>0:
+            try:
+                trial=c.execute("""SELECT t.id FROM tariffs t JOIN settings s
+                    ON s.key='trial_tariff_id' AND s.value=CAST(t.id AS TEXT)
+                    WHERE t.is_active=1 AND t.name=? AND t.price_rub=? AND t.duration_days=?
+                    AND t.traffic_gb=? AND t.ip_limit=?""",(TRIAL_NAME,*TRIAL_TERMS)).fetchone()
+                user=c.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(telegram_id,)).fetchone()
+                if trial and user and not trial_used(conn,telegram_id):
+                    query += " OR id=?"
+                    args = (trial[0],)
+            except sqlite3.Error:
+                # A partial historical database cannot establish eligibility.
+                pass
+        query += ")"
+        c.execute(query + " ORDER BY price_rub,id",args)
+        tariffs = c.fetchall()
+        prices={}
+        if type(telegram_id) is int and telegram_id>0:
+            from promo_reservations import preview_price
+            conn.row_factory=sqlite3.Row
+            try:
+                for tid,_,price,_ in tariffs:
+                    if price>0:
+                        quote=preview_price(conn,telegram_id,tid,price)
+                        if quote is not None:
+                            prices[tid]=quote
+            except (sqlite3.Error,ValueError,TypeError,OverflowError):
+                prices={}
+
+    def money_label(value):
+        return f"{value:.2f}".rstrip("0").rstrip(".").replace(".",",")
 
     buttons = []
     for t in tariffs:
         buttons.append([InlineKeyboardButton(
-            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн."),
+            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else
+                f"📦 {t[1]} — {money_label(prices[t[0]]/100)} ₽ вместо {money_label(t[2])} ₽ / {t[3]} дн." if t[0] in prices else
+                f"📦 {t[1]} — {money_label(t[2])} ₽ / {t[3]} дн."),
             callback_data=(f"tariff_{t[0]}" if subscription_id is None
                            else f"extend_tariff_{t[0]}_{subscription_id}")
         )])
@@ -77,10 +108,14 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
         [InlineKeyboardButton(text="🔑 Ключи и серверы", callback_data="admin_section_keys")],
         [InlineKeyboardButton(text="🏷️ Промокоды", callback_data="admin_broadcast_promo")],
+        [InlineKeyboardButton(text="Рассылки", callback_data="bc23_start")],
         [InlineKeyboardButton(text="🔧 Обслуживание", callback_data="admin_section_service")],
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]
     ]
+    from runtime_config import admin_public_url
+    if url:=admin_public_url():
+        buttons.insert(-1,[InlineKeyboardButton(text="Веб-админка",url=url)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_keys_keyboard(telegram_id):
@@ -98,11 +133,9 @@ def get_keys_keyboard(telegram_id):
     buttons = []
     for sub in subs:
         sub_id, email, end_date, tariff_name = sub
-        current, date_label, _ = expiry_presentation(end_date)
-        status = "✅" if current else "❌"
-        term = f"{'до' if current else 'истёк'} {date_label}" if end_date else date_label
+        from subscription_renewal import key_button_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {tariff_name} ({term})",
+            text=key_button_label(email,end_date),
             callback_data=f"key_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")])
@@ -177,9 +210,8 @@ def get_user_keys_admin_keyboard(user_id):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''
-        SELECT s.id, t.name, s.end_date, s.is_active
+        SELECT s.id, s.xui_email, s.end_date, s.is_active
         FROM subscriptions s
-        JOIN tariffs t ON t.id = s.tariff_id
         WHERE s.telegram_id = ?
         ORDER BY s.end_date DESC
     ''', (user_id,))
@@ -188,11 +220,10 @@ def get_user_keys_admin_keyboard(user_id):
 
     buttons = []
     for s in subs:
-        sub_id, tariff_name, end_date, is_active = s
-        status = "✅" if is_active else "❌"
-        date_str = display_date(end_date, "∞")
+        sub_id, email, end_date, is_active = s
+        from subscription_renewal import key_button_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {tariff_name} (до {date_str})",
+            text=key_button_label(email,end_date,active=bool(is_active)),
             callback_data=f"admin_key_detail_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{user_id}")])

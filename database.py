@@ -52,13 +52,17 @@ class ConnectionPool:
                 return conn
             
             self._stats['misses'] += 1
-            self._stats['created'] += 1
             # A pooled connection can be checked out by another request thread.
-            conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")  # Улучшает производительность
-            conn.execute("PRAGMA synchronous = NORMAL")  # Баланс производительности и безопасности
+            conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=15)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+            except BaseException:
+                conn.close()
+                raise
+            self._stats['created'] += 1
             return conn
     
     def return_connection(self, conn):
@@ -66,12 +70,29 @@ class ConnectionPool:
         if conn is None:
             return
         
+        try:
+            # Never hand a pending transaction or a custom row factory to
+            # another request. A closed/broken connection is discarded.
+            conn.rollback()
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error:
+            self.discard(conn)
+            return
         with self._lock:
             if len(self._connections) < self.max_connections:
                 self._connections.append(conn)
             else:
                 conn.close()
                 self._stats['closed'] += 1
+
+    def discard(self, conn):
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+        with self._lock:
+            self._stats['closed'] += 1
     
     def get_stats(self) -> Dict:
         """Возвращает статистику пула"""
@@ -109,9 +130,15 @@ def get_db():
     try:
         yield conn
         conn.commit()
-    except Exception as e:
-        conn.rollback()
-        logger.error(f"Database error: {e}")
+    except BaseException as exc:
+        # Cancellation and interrupts must never leak uncommitted changes
+        # into the next checkout. Preserve the original failure.
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            _pool.discard(conn)
+            conn = None
+        logger.warning("Database operation failed: %s", type(exc).__name__)
         raise
     finally:
         _pool.return_connection(conn)
@@ -128,7 +155,10 @@ def get_db_cursor():
     """
     with get_db() as conn:
         cursor = conn.cursor()
-        yield cursor
+        try:
+            yield cursor
+        finally:
+            cursor.close()
 
 # ============================================================
 # МИГРАЦИИ
@@ -328,13 +358,10 @@ def init_db():
         # Заполняем настройки по умолчанию
         _init_default_settings()
         
-        # Создаем индексы
-        _create_indexes()
-        
-        # Запускаем миграции
+        # Миграции предшествуют индексам, чтобы новые колонки уже существовали.
         run_migrations()
-        
         _init_vpn_issue_schema()
+        _create_indexes()
         from payment_origin import ensure_schema as ensure_payment_origin
         with get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -357,6 +384,12 @@ def init_db():
             ensure_missing_restore(conn)
             from historical_key_attestation import ensure_schema as ensure_historical_attestation
             ensure_historical_attestation(conn)
+            from v23_defaults import apply as apply_v23_defaults
+            apply_v23_defaults(conn)
+            import order_terms
+            import admin_password
+            order_terms.ensure_schema(conn)
+            admin_password.migrate(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")
@@ -366,29 +399,33 @@ def init_db():
         logger.error(f"❌ Ошибка инициализации БД: {e}")
         raise
 
+def ensure_vpn_memberships_schema(conn):
+    """Add ownership/membership fields without adopting historical keys."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(subscriptions)")}
+    for name, definition in (
+        ("server_id", "INTEGER REFERENCES servers(id)"),
+        ("managed_by_vpn4us", "INTEGER NOT NULL DEFAULT 0"),
+        ("xui_subid", "TEXT"),
+    ):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE subscriptions ADD COLUMN {name} {definition}")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS subscription_inbound_memberships (
+            subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+            server_id INTEGER NOT NULL REFERENCES servers(id),
+            inbound_id INTEGER NOT NULL,
+            verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (subscription_id, server_id, inbound_id)
+        )
+    """)
+
+
+
 def _init_vpn_issue_schema():
     from vpn_issue_journal import ensure_schema
-
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(subscriptions)")}
-        for name, definition in (
-            ("server_id", "INTEGER REFERENCES servers(id)"),
-            ("managed_by_vpn4us", "INTEGER NOT NULL DEFAULT 0"),
-            ("xui_subid", "TEXT"),
-        ):
-            if name not in columns:
-                conn.execute(f"ALTER TABLE subscriptions ADD COLUMN {name} {definition}")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS subscription_inbound_memberships (
-                subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-                server_id INTEGER NOT NULL REFERENCES servers(id),
-                inbound_id INTEGER NOT NULL,
-                verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (subscription_id, server_id, inbound_id)
-            )
-        """)
-
+        ensure_vpn_memberships_schema(conn)
     with get_db() as conn:
         ensure_schema(conn)
 
@@ -634,6 +671,10 @@ def _create_indexes():
             ('idx_users_referrer_id', 'users', 'referrer_id'),
             ('idx_servers_status', 'servers', 'status'),
             ('idx_servers_is_active', 'servers', 'is_active'),
+            ('idx_v24_subscriptions_server', 'subscriptions', 'server_id'),
+            ('idx_v24_server_assignments_server', 'server_assignments', 'server_id'),
+            ('idx_v24_server_history_time', 'server_status_history', 'server_id, checked_at'),
+            ('idx_v24_subscriptions_owner_active', 'subscriptions', 'telegram_id, is_active'),
         ]
         
         for idx_name, table, columns in indexes:

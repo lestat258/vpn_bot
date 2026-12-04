@@ -295,6 +295,13 @@ class ReferralAccrualTests(unittest.TestCase):
         with self.ledger._tx() as db:
             self.assertEqual(record_completed_purchase(db,"first",30,"new_key"),"ineligible")
 
+    def test_referral_friend_count_uses_russian_plural_forms(self):
+        from referral_screen import paying_friends
+        for n,expected in ((1,"1 платящий друг"),(2,"2 платящих друга"),
+                           (5,"5 платящих друзей"),(11,"11 платящих друзей"),
+                           (21,"21 платящий друг"),(24,"24 платящих друга")):
+            self.assertEqual(paying_friends(n),expected)
+
     def test_main_screen_progress_and_navigation(self):
         self.finish()
         text,kb=screen(self.path,3,"example_bot","main")

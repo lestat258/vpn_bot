@@ -13,6 +13,14 @@ def days(n):
     return format(Decimal(n)/100,".2f").rstrip("0").rstrip(".").replace(".",",")
 
 
+def paying_friends(count):
+    tail=count%100
+    unit=count%10
+    noun=("платящий друг" if unit==1 and tail!=11 else
+          "платящих друга" if 2<=unit<=4 and not 12<=tail<=14 else "платящих друзей")
+    return f"{count} {noun}"
+
+
 def keyboard(*buttons):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=label,callback_data=action)] for label,action in buttons])
@@ -31,9 +39,11 @@ def screen(path,user_id,username,page):
         for i,(target,label,percent) in enumerate(s["levels"],1):
             mark="✅" if target<=s["paid"] else "🔒"
             suffix=" — ваш уровень" if target==threshold else ""
-            lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nОт {target} платящих друзей")
+            lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nПлатящих друзей: от {target}")
         lines.extend(["",render(path,"text_referral_terms")])
-        return "\n".join(lines)+policy_note,keyboard(back)
+        availability=("\n\nНачисление бонусов пока не активировано." if not s["enabled"] else
+                      "\n\nАвтоматическое применение бонусов пока не активировано." if not s["application_enabled"] else "")
+        return "\n".join(lines)+policy_note+availability,keyboard(back)
     if page=="history":
         lines=[]
         for date,action,duration,percent,units,valid in s["history"]:
@@ -51,35 +61,39 @@ def screen(path,user_id,username,page):
         if s["centidays"]<s["applied_centidays"]:
             text+=f"\n\nСледующие {days(s['applied_centidays']-s['centidays'])} бонусных дн. будут учтены в счёт ранее предоставленных дней по возвращённым платежам."
         if not s["application_enabled"]:
-            text+="\n\nАвтоматическое продление пока не активировано."
+            text+="\n\nАвтоматическое применение бонусов пока не активировано."
         else:
             text+="\n\nДни добавляются автоматически к действующему ключу."
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+            from subscription_renewal import owned_key_names, display_key_name
+            names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return spend_text(text+"\n\nВыбор ключа временно недоступен."),keyboard(back)
         if selected is not None:
-            text+=f"\n\nОсновной ключ: №{selected}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
+            text+=f"\n\nОсновной ключ: {escape(display_key_name(names.get(selected)))}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
         elif len(choices)==1:
-            text+=f"\n\nБонусы будут добавляться к ключу №{choices[0][0]}."
+            text+=f"\n\nБонусы будут добавляться к ключу {escape(display_key_name(names.get(choices[0][0])))}."
         elif len(choices)>1:
             text+="\n\nВыберите основной ключ для бонусов."
         else:
-            text+="\n\nНет действующего ключа. Бонусы сохраняются."
+            text+="\n\nНет доступного срочного ключа для бонусного продления. Бонусы сохраняются."
         buttons=[("🔑 Выбрать основной ключ","referral_primary")] if choices and (len(choices)>1 or selected is not None) else []
         return spend_text(text),keyboard(*buttons,back)
     if page=="primary":
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+            from subscription_renewal import owned_key_names, display_key_name
+            names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return "⚠️ Выбор ключа временно недоступен.",keyboard(("⬅️ Назад","referral_spend"))
         lines=[]
         buttons=[]
         for sid,end in choices:
             mark="✅ " if sid==selected else ""
-            buttons.append((f"{mark}Ключ №{sid} · до {display_date(end)}",f"referral_primary_set:{sid}"))
+            buttons.append((f"{mark}{display_key_name(names.get(sid))} · до {display_date(end)}",f"referral_primary_set:{sid}"))
         if not choices:
             lines.append("\n\nНет действующих ключей.")
         return render(path,"text_referral_primary",key_availability=Fragment("".join(lines))),keyboard(*buttons,("⬅️ Назад","referral_spend"))
@@ -89,7 +103,7 @@ def screen(path,user_id,username,page):
         filled=min(10,s["paid"]*10//target)
         lines.extend([f"Следующий уровень: <b>{escape(label)}</b> ({percent}%)",
                       "▓"*filled+"░"*(10-filled)+f" {s['paid']}/{target}",
-                      f"Ещё {target-s['paid']} платящих друзей до повышения."])
+                      f"Ещё {paying_friends(target-s['paid'])} до повышения."])
     else:
         lines.append("🏆 Достигнут максимальный уровень!")
     text=render(path,"text_referral_main",level=name,rate=rate,invited=s["invited"],paid=s["paid"],

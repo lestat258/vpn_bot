@@ -5,30 +5,22 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
-import hashlib
-from datetime import datetime
 
 from .auth import check_auth, log_admin_action
-from encryption import encrypt
-from server_manager import server_manager
+from admin_broadcast import Previews
+from urllib.parse import urlencode
+from fastapi.responses import PlainTextResponse
+server_csrf=Previews()
+import asyncio
+from server_telemetry import snapshot,refresh,time_label,metric_label,traffic_label
 
 servers_router = APIRouter(tags=["servers"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 from admin_number_format import register_number_filters
 register_number_filters(templates.env)
-
-def generate_short_email(telegram_id, username=None):
-    """Генерация email для клиента"""
-    if username:
-        name_part = username[:15]
-        name_part = ''.join(c for c in name_part if c.isalnum() or c == '_')
-    else:
-        name_part = str(telegram_id)
-    if not name_part:
-        name_part = str(telegram_id)
-    hash_input = f"{telegram_id}_{datetime.now().timestamp()}"
-    hash_short = hashlib.md5(hash_input.encode()).hexdigest()[:5]
-    return f"user_{name_part}_{hash_short}"
+templates.env.filters["telemetry_time"]=time_label
+templates.env.filters["telemetry_metric"]=metric_label
+templates.env.filters["telemetry_traffic"]=traffic_label
 
 @servers_router.get("/servers", response_class=HTMLResponse)
 async def servers_page(request: Request):
@@ -42,61 +34,68 @@ async def servers_page(request: Request):
     servers = c.fetchall()
     conn.close()
 
-    return templates.TemplateResponse("servers.html", {"request": request, "servers": servers})
+    telemetry=await asyncio.to_thread(snapshot,DB_PATH)
+    return templates.TemplateResponse("servers.html", {"request": request, "servers": servers,"telemetry":telemetry,"server_csrf":server_csrf.csrf(request.cookies["session_id"])},headers={"Cache-Control":"no-store"})
 
 @servers_router.get("/servers/add", response_class=HTMLResponse)
 async def add_server_page(request: Request):
     """Страница добавления сервера"""
     if not check_auth(request):
         return RedirectResponse("/")
-    return templates.TemplateResponse("add_server.html", {"request": request})
+    return templates.TemplateResponse("add_server.html", {"request": request,
+        "server_csrf":server_csrf.csrf(request.cookies["session_id"])},headers={"Cache-Control":"no-store"})
 
 @servers_router.post("/servers/add")
 async def add_server(request: Request,
                      name: str = Form(...),
                      url: str = Form(...),
                      api_token: str = Form(...),
-                     sub_url: str = Form("")):
+                     sub_url: str = Form(""), csrf: str = Form("")):
     """Добавление сервера"""
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    encrypted_token = encrypt(api_token)
-    c.execute('INSERT INTO servers (name, url, api_token, is_active, status, sub_url) VALUES (?,?,?,?,?,?)',
-              (name, url, encrypted_token, 1, 'pending', sub_url))
-    conn.commit()
-    conn.close()
+    if not server_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from catalog_admin import create_server
+    try:
+        await asyncio.to_thread(create_server,DB_PATH,name,url,api_token,sub_url)
+    except (ValueError,RuntimeError) as exc:
+        return RedirectResponse("/servers?"+urlencode({"error":str(exc)}),status_code=303)
 
     log_admin_action(None, 'add_server', f'Добавлен сервер: {name}')
     return RedirectResponse("/servers?added=1", status_code=302)
 
 @servers_router.post("/servers/check/{server_id}")
-async def check_server(request: Request, server_id: int):
+async def check_server(request: Request, server_id: int, csrf: str = Form("")):
     """Проверка сервера"""
     if not check_auth(request):
         return RedirectResponse("/")
-    result = server_manager.check_server_health(server_id)
-    log_admin_action(None, 'check_server', f'Проверка сервера ID: {server_id}, статус: {result["status"]}')
-    return RedirectResponse(f"/servers?checked={server_id}&status={result['status']}", status_code=302)
+    if not server_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    try:
+        await refresh(DB_PATH,server_id)
+        status="completed"
+    except Exception:
+        status="unavailable"
+    log_admin_action(None,'check_server',f'Проверка телеметрии #{server_id}: {status}')
+    return RedirectResponse(f"/servers?checked={server_id}&status={status}",status_code=303)
 
 @servers_router.post("/servers/delete/{server_id}")
-async def delete_server(request: Request, server_id: int):
+async def delete_server(request: Request, server_id: int, csrf: str = Form("")):
     """Удаление сервера"""
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT name FROM servers WHERE id = ?', (server_id,))
-    server = c.fetchone()
-    if server:
-        c.execute('DELETE FROM servers WHERE id = ?', (server_id,))
-        conn.commit()
-        log_admin_action(None, 'delete_server', f'Удалён сервер: {server[0]} (ID: {server_id})')
-    conn.close()
-    return RedirectResponse("/servers?deleted=1", status_code=302)
+    if not server_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from catalog_admin import remove_server
+    try:
+        await asyncio.to_thread(remove_server,DB_PATH,server_id)
+    except ValueError as exc:
+        return RedirectResponse("/servers?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"delete_server",f"Удалён сервер {server_id}")
+    return RedirectResponse("/servers?deleted=1",status_code=303)
 
 
 # vpn4us stage3: editor routes and protected token handling
@@ -109,24 +108,16 @@ async def edit_server_page(request: Request, server_id: int):
     if not check_auth(request):
         return RedirectResponse('/login', status_code=303)
 
-    database_file = Path(DB_PATH)
-    conn = sqlite3.connect(str(database_file))
+    from catalog_admin import edit_server_snapshot,CatalogConflict
     try:
-        conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            'SELECT id, name, url, sub_url FROM servers WHERE id=?',
-            (server_id,),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail='Server not found')
-        server = dict(row)
-    finally:
-        conn.close()
+        server,expected=await asyncio.to_thread(edit_server_snapshot,DB_PATH,server_id,server_csrf.secret)
+    except CatalogConflict:
+        raise HTTPException(status_code=404, detail='Server not found') from None
 
     csrf = secrets.token_urlsafe(32)
     response = templates.TemplateResponse(
         'edit_server_safe.html',
-        {'request': request, 'server': server, 'csrf': csrf},
+        {'request': request, 'server': server, 'csrf': csrf, 'expected':expected},
     )
     response.set_cookie(
         'vpn_bot_edit_csrf', csrf, httponly=True,
@@ -142,7 +133,7 @@ async def edit_server_page(request: Request, server_id: int):
 async def edit_server(
     request: Request, server_id: int, name: str=Form(...),
     url: str=Form(...), api_token: str=Form(''), sub_url: str=Form(''),
-    csrf: str=Form(...),
+    csrf: str=Form(...), expected: str=Form(""),
 ):
     """Update a server, preserving the previous token if field is empty."""
     import secrets
@@ -157,54 +148,12 @@ async def edit_server(
     if not cookie_csrf or not secrets.compare_digest(cookie_csrf, csrf):
         raise HTTPException(status_code=403, detail='CSRF validation failed')
 
-    name = name.strip()
-    url = url.strip().rstrip('/')
-    sub_url = sub_url.strip()
-    new_token = api_token.strip()
-    if new_token.lower().startswith('bearer '):
-        new_token = new_token[7:].strip()
-    if not name or len(name) > 120 or len(url) > 2048 or len(sub_url) > 2048:
-        raise HTTPException(status_code=400, detail='Invalid form fields')
-    if len(new_token) > 4096:
-        raise HTTPException(status_code=400, detail='Invalid token length')
-
-    def check_https(value):
-        try:
-            parsed = urlsplit(value)
-            # The server URL may contain a nonstandard panel base path.
-            return (
-                parsed.scheme == 'https' and bool(parsed.hostname)
-                and parsed.username is None and parsed.password is None
-                and not parsed.query and not parsed.fragment
-            )
-        except ValueError:
-            return False
-
-    if not check_https(url) or (sub_url and not check_https(sub_url)):
-        raise HTTPException(status_code=400, detail='Only HTTPS URLs are supported')
-
-    database_file = Path(DB_PATH)
-    conn = sqlite3.connect(str(database_file), timeout=15)
+    from catalog_admin import update_server
     try:
-        with conn:
-            exists = conn.execute(
-                'SELECT 1 FROM servers WHERE id=?', (server_id,)
-            ).fetchone()
-            if exists is None:
-                raise HTTPException(status_code=404, detail='Server not found')
-            if new_token:
-                encrypted_token = encrypt(new_token)
-                conn.execute(
-                    "UPDATE servers SET name=?, url=?, sub_url=?, api_token=?, status='unknown' WHERE id=?",
-                    (name, url, sub_url, encrypted_token, server_id),
-                )
-            else:
-                conn.execute(
-                    "UPDATE servers SET name=?, url=?, sub_url=?, status='unknown' WHERE id=?",
-                    (name, url, sub_url, server_id),
-                )
-    finally:
-        conn.close()
+        await asyncio.to_thread(update_server,DB_PATH,server_id,name,url,api_token,sub_url,
+                                expected=expected,secret=server_csrf.secret)
+    except (ValueError,RuntimeError) as exc:
+        return RedirectResponse("/servers?"+urlencode({"error":str(exc)}),status_code=303)
 
     # No credentials or URLs in admin audit log.
     try:

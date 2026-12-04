@@ -5,6 +5,7 @@ Webhook сервер для обработки платежей ЮKassa
 from runtime_config import DB_PATH
 from balance_ledger import is_registered, credit_verified, record_deposit_change, metadata_matches, kopecks, rubles
 import logging
+import time
 import os
 import json
 import sqlite3
@@ -365,6 +366,9 @@ async def tax_worker_context(app):
     from refund_fulfillment import drain_refunds
     from refund_access import drain as drain_access_refunds
     from payment_admin_alerts import alert_worker
+    from purchase_admin_notifications import worker as purchase_notice_worker
+    from tariff_schedule import worker as tariff_price_worker
+    from server_telemetry import refresh as refresh_telemetry
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
     from lifecycle_sync import worker as lifecycle_worker
@@ -374,6 +378,7 @@ async def tax_worker_context(app):
 
     async def worker():
         while True:
+            started = time.monotonic()
             try:
                 count = await asyncio.to_thread(interrupted_count, DB_PATH)
                 if count:
@@ -382,20 +387,30 @@ async def tax_worker_context(app):
                 await drain_refunds(DB_PATH, verify_full_refund)
             except Exception as exc:
                 logger.error("Fiscal queue unavailable: %s", type(exc).__name__)
+            elapsed = time.monotonic() - started
+            if elapsed >= 15:
+                logger.warning("Fiscal queue cycle took %.2fs", elapsed)
             await asyncio.sleep(15)
 
     async def access_worker():
         while True:
+            started = time.monotonic()
             try:
                 await drain_access_refunds(DB_PATH, verify_access_refund)
             except Exception as exc:
                 logger.error("Refund access queue unavailable: %s", type(exc).__name__)
+            elapsed = time.monotonic() - started
+            if elapsed >= 15:
+                logger.warning("Refund access queue cycle took %.2fs", elapsed)
             await asyncio.sleep(15)
 
     task = asyncio.create_task(worker())
     access = asyncio.create_task(access_worker())
     alerts = asyncio.create_task(alert_worker(DB_PATH))
-    monitoring = asyncio.create_task(monitor_worker(DB_PATH))
+    purchase_notices = asyncio.create_task(purchase_notice_worker(DB_PATH))
+    tariff_prices = asyncio.create_task(tariff_price_worker(DB_PATH))
+    # The same bounded read cycle feeds both the server cards and incidents.
+    monitoring = asyncio.create_task(monitor_worker(DB_PATH,panel_probe=refresh_telemetry))
     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
     lifecycle = asyncio.create_task(lifecycle_worker(DB_PATH))
@@ -408,6 +423,8 @@ async def tax_worker_context(app):
         task.cancel()
         access.cancel()
         alerts.cancel()
+        purchase_notices.cancel()
+        tariff_prices.cancel()
         monitoring.cancel()
         monitor_delivery.cancel()
         renewal.cancel()
@@ -415,7 +432,7 @@ async def tax_worker_context(app):
         expiry_archive.cancel()
         referral_delivery.cancel()
         referral_application.cancel()
-        for pending in (task, access, alerts, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
+        for pending in (task, access, alerts, purchase_notices, tariff_prices, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
             with suppress(asyncio.CancelledError):
                 await pending
 

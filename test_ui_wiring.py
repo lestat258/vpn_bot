@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 HANDLERS = ('handlers/users.py', 'handlers/profile.py',
-            'handlers/payments.py', 'handlers/admin.py')
+            'handlers/payments.py', 'handlers/admin.py', 'admin_broadcast_flow.py') + tuple(str(p.relative_to(ROOT)) for p in (ROOT / 'handlers').glob('admin_*.py'))
 BUTTON_FILES = ('keyboards/keyboards.py',) + HANDLERS
 
 
@@ -48,7 +48,7 @@ def handler_rules(kind):
     exact, prefix = set(), set()
     for path in HANDLERS:
         tree = source_tree(path)
-        for node in tree.body:
+        for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for decorator in node.decorator_list:
@@ -109,7 +109,7 @@ def handled_commands():
     result = set()
     for path in HANDLERS:
         tree = source_tree(path)
-        for node in tree.body:
+        for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for dec in node.decorator_list:
@@ -155,6 +155,12 @@ class TelegramUiWiring(unittest.TestCase):
             if not found:
                 missing.append(f'{path}:{line} {kind} {value}')
         self.assertEqual(missing, [], 'Inline callbacks have no handlers')
+
+    def test_broadcast_flow_is_registered_in_admin_router(self):
+        tree=source_tree("handlers/admin.py")
+        calls=[node for node in tree.body if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call)]
+        self.assertTrue(any(call_name(n.value.func)=="register_broadcast_flow"
+                            and [ast.unparse(arg) for arg in n.value.args]==["router","ADMIN_ID"] for n in calls))
 
     def test_reply_buttons_have_message_handlers(self):
         exact, prefix = handler_rules('message')

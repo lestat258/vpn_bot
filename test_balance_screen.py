@@ -30,7 +30,7 @@ class BalanceScreenTests(unittest.IsolatedAsyncioTestCase):
             with patch("customer_texts.render",side_effect=lambda path,key,**kw:str(kw["subscriptions"])):
                 await env["balance_auto_renew_menu"](callback)
             text=renderer.await_args.args[1]
-            for label in ("Aware","Naive","Unlimited","бессрочно"):
-                self.assertIn(label,text)
-            self.assertNotIn("Expired",text)
+            self.assertIn("Автопродление:",text)
+            for label in ("Aware","Naive","Unlimited","Expired"):
+                self.assertNotIn(label,text)
             callback.answer.assert_awaited_once()

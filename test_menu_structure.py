@@ -16,7 +16,7 @@ class MenuTests(unittest.IsolatedAsyncioTestCase):
         env=load_functions("keyboards/keyboards.py",{"get_admin_keyboard"},dict(
             InlineKeyboardButton=types.InlineKeyboardButton,InlineKeyboardMarkup=types.InlineKeyboardMarkup))
         self.assertEqual(callbacks(env["get_admin_keyboard"]()),[
-            "admin_users","admin_section_keys","admin_broadcast_promo","admin_section_service",
+            "admin_users","admin_section_keys","admin_broadcast_promo","bc23_start","admin_section_service",
             "admin_settings_menu","back_to_main"])
         render=AsyncMock()
         env=load_functions("handlers/admin.py",{"admin_group_menu"},dict(types=types,ADMIN_ID=42,

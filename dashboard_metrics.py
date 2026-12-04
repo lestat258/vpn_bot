@@ -90,8 +90,6 @@ def local_metrics(proc="/proc", disk_path=DATA_DIR):
 def dashboard_data(path, now=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(MSK).date()
-    def date_ago(n):
-        return (today-timedelta(days=n)).isoformat()
     with closing(read_db(path)) as db:
         db.execute("BEGIN")
         def count(sql, args=()):
@@ -99,38 +97,12 @@ def dashboard_data(path, now=None):
         result = {
             "users_count": count("SELECT COUNT(*) FROM users"),
             "active_subs": count("SELECT COUNT(*) FROM subscriptions WHERE is_active=1 AND (end_date = '' OR datetime(end_date)>datetime(?))",(now.isoformat(),)),
-            "payments_count": count("SELECT COUNT(*) FROM payments WHERE status='paid' AND amount_rub>0"),
+            "payments_count": count("SELECT COUNT(*) FROM payments p LEFT JOIN payment_processing j USING(payment_id) WHERE p.status='paid' AND p.amount_rub>0 AND COALESCE(j.refund_state,'none')='none'"),
             "servers_count": count("SELECT COUNT(*) FROM servers"),
             "enabled_servers": count("SELECT COUNT(*) FROM servers WHERE is_active=1"),
             "pending_count": count("SELECT COUNT(*) FROM payments WHERE status='pending'"),
             "new_users_today": count("SELECT COUNT(*) FROM users WHERE date(created_at,'+3 hours')=?",(today.isoformat(),)),
         }
-        # Cohorts by order creation date, not bank settlement or refund date.
-        result["finance"] = []
-        for label, days in (("Сегодня",0),("7 дней",6),("30 дней",29)):
-            row = db.execute("""
-                SELECT COALESCE(SUM(CASE WHEN p.status='paid' THEN p.amount_rub ELSE 0 END),0) AS gross,
-                       COALESCE(SUM(CASE WHEN j.refund_state='full_done' THEN p.amount_rub ELSE 0 END),0) AS refunded
-                FROM payments p LEFT JOIN payment_processing j USING(payment_id)
-                WHERE p.amount_rub>0 AND date(p.created_at,'+3 hours') BETWEEN ? AND ?
-            """,(date_ago(days),today.isoformat())).fetchone()
-            result["finance"].append({"label":label,"gross":f"{row['gross']:.2f}","refunded":f"{row['refunded']:.2f}"})
-        counts = dict(db.execute("""
-            SELECT date(created_at,'+3 hours'), COUNT(*) FROM payments
-            WHERE status='paid' AND amount_rub>0 AND date(created_at,'+3 hours') BETWEEN ? AND ?
-            GROUP BY date(created_at,'+3 hours')
-        """,(date_ago(6),today.isoformat())).fetchall())
-        daily = [{"date":date_ago(i),"count":counts.get(date_ago(i),0)} for i in range(6,-1,-1)]
-        peak = max(1,max(i["count"] for i in daily))
-        for item in daily:
-            item["height"] = round(100*item["count"]/peak)
-        result["payments_daily"] = daily
-        result["top_tariffs"] = [dict(row) for row in db.execute("""
-            SELECT COALESCE(t.name,'Удалённый тариф') AS name, COUNT(*) AS count
-            FROM subscriptions s LEFT JOIN tariffs t ON s.tariff_id=t.id
-            WHERE s.is_active=1 AND (s.end_date = '' OR datetime(s.end_date)>datetime(?))
-            GROUP BY s.tariff_id,t.name ORDER BY count DESC,s.tariff_id LIMIT 10
-        """,(now.isoformat(),))]
     return result
 
 
@@ -164,11 +136,32 @@ def token_clear(raw,key):
     return raw
 
 
+def panel_url_allowed(url):
+    """External panels require verified HTTPS. Plain HTTP is permitted only
+    for literal loopback IPs, not hostnames, DNS aliases or remote addresses.
+    Callers retain TLS verification, disabled redirects and trust_env=False.
+    """
+    if not isinstance(url,str) or not url or any(
+        c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\" for c in url
+    ):
+        return False
+    try:
+        p=urlsplit(url)
+        port=p.port
+        if not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment:
+            return False
+        if port is not None and not 1<=port<=65535:
+            return False
+        if p.scheme=="https":
+            return True
+        return p.scheme=="http" and bool(re.fullmatch(r"(?:127\.0\.0\.1|\[::1\])(?::[0-9]+)?",p.netloc))
+    except ValueError:
+        return False
+
+
 async def probe_panel(client, row, key):
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme!="https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return "Не проверен"
         token = token_clear(row["api_token"],key)
         async def fetch():
@@ -194,9 +187,7 @@ async def probe_panel(client, row, key):
 async def probe_panel_metrics(client, row, key):
     """Read CPU, memory and disk for the host running this 3x-ui panel."""
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return {"cpu": None, "memory": None, "disk": None}
         token = token_clear(row["api_token"], key)
 
@@ -249,9 +240,7 @@ async def probe_panel_metrics(client, row, key):
 async def probe_linked_nodes(client, row, key):
     """Read the central panel's own heartbeat data for its attached nodes."""
     try:
-        parsed = urlsplit(row["url"])
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                or parsed.password is not None or parsed.query or parsed.fragment):
+        if not panel_url_allowed(row["url"]):
             return None
         token = token_clear(row["api_token"], key)
 

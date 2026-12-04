@@ -5,15 +5,16 @@
     <h1><i class="fas fa-ticket"></i> Промокоды</h1>
 </div>
 
+{% if request.query_params.get('error') %}<div class="alert alert-danger">{{ request.query_params.get('error') }}</div>{% endif %}
 {% if request.query_params.get('saved') %}
-<div class="alert alert-success">✅ Промокод создан!</div>
+<div class="alert alert-success">Промокод создан!</div>
 {% endif %}
 {% if request.query_params.get('deleted') %}
-<div class="alert alert-success">✅ Промокод удалён!</div>
+<div class="alert alert-success">Промокод удалён!</div>
 {% endif %}
 
 <div class="card">
-    <div class="card-header">➕ Создать промокод</div>
+    <div class="card-header">Создать промокод</div>
     <div class="card-body">
         <form method="POST" action="/promocodes/add">
             <div class="row">
@@ -46,14 +47,35 @@
                 </div>
             </div>
 
-            <button type="submit" class="btn btn-primary">✅ Создать промокод</button>
+            <button type="submit" class="btn btn-primary">Создать промокод</button>
         </form>
     </div>
 </div>
 
 <div class="card">
+  <div class="card-header">Промокод первой платной покупки</div>
+  <div class="card-body">
+    <p class="text-muted">Только для пользователей без оплаченных подписок и незавершённых платных счетов. Пробный доступ и пополнения баланса не считаются покупкой. Скидки не складываются.</p>
+    {% if monthly_tariffs %}
+    <form method="post" action="/promocodes/first-purchase/add">
+      <input type="hidden" name="csrf" value="{{ promo_csrf }}">
+      <div class="form-group"><label>Код</label><input class="form-control" name="code" maxlength="32" required></div>
+      <div class="form-group"><label>Месячный тариф</label><select class="form-control" name="tariff_id" required>
+      {% for tarif in monthly_tariffs %}<option value="{{ tarif[0] }}">{{ tarif[1] }} · {{ tarif[2]|ru_money }} ₽</option>{% endfor %}
+      </select></div>
+      <div class="row"><div class="form-group"><label>Скидка (%)</label><input type="number" class="form-control" name="discount_percent" min="0" max="99" value="0"></div>
+      <div class="form-group"><label>Скидка (₽)</label><input type="number" class="form-control" name="discount_amount" min="0" step="0.01" value="0"></div></div>
+      <div class="row"><div class="form-group"><label>Лимит активаций</label><input type="number" class="form-control" name="max_uses" min="1" max="100000" value="100" required></div>
+      <div class="form-group"><label>Действителен до (МСК, UTC+3)</label><input type="datetime-local" class="form-control" name="valid_until" required></div></div>
+      <button class="btn btn-primary" type="submit">Создать неактивный промокод</button>
+    </form>
+    {% else %}<p>Нет доступного месячного тарифа.</p>{% endif %}
+  </div>
+</div>
+
+<div class="card">
     <div class="card-header">
-        <span>📋 Список промокодов</span>
+        <span>Список промокодов</span>
         <span class="text-muted">Всего: {{ promocodes|length|ru_number }}</span>
     </div>
     <div class="card-body">
@@ -63,6 +85,8 @@
                     <tr>
                         <th>Код</th>
                         <th>Скидка</th>
+                        <th>Цена со скидкой</th>
+                        <th>Действует до</th>
                         <th>Тип</th>
                         <th>Использовано</th>
                         <th>Статус</th>
@@ -78,36 +102,47 @@
                             {% if promo[3] > 0 %}{{ promo[3]|ru_money }}₽{% endif %}
                             {% if promo[2] == 0 and promo[3] == 0 %}0{% endif %}
                         </td>
+                        <td data-label="Цена со скидкой">{% if first_purchase and promo[0] in first_purchase and first_purchase[promo[0]].price is not none %}{{ first_purchase[promo[0]].price|ru_money }} ₽{% else %}—{% endif %}</td>
+                        <td data-label="Действует до">{% if not promo[4] %}Без срока{% elif first_purchase and promo[0] in first_purchase %}{{ promo[4]|display_utc_msk }}{% else %}{{ promo[4]|display_date(with_time=true) }}{% endif %}</td>
                         <td data-label="Тип">
-                            {% if promo[7] == 'manual' %}
-                            <span class="badge badge-secondary">✋ Ручной</span>
+                            {% if first_purchase and promo[0] in first_purchase %}
+                            <span class="badge badge-secondary">Первая покупка</span><br>Оплатили: {{ first_purchase[promo[0]].paid|ru_number }}
+                            {% elif promo[7] == 'manual' %}
+                            <span class="badge badge-secondary">Ручной</span>
                             {% elif promo[7] == 'referrals' %}
-                            <span class="badge badge-info">👥 Рефералы</span>
+                            <span class="badge badge-info">Рефералы</span>
                             {% elif promo[7] == 'purchases' %}
-                            <span class="badge badge-warning">🛒 Покупки</span>
+                            <span class="badge badge-warning">Покупки</span>
                             {% elif promo[7] == 'subscription_days' %}
-                            <span class="badge badge-info">📅 Дни подписки</span>
+                            <span class="badge badge-info">Дни подписки</span>
                             {% elif promo[7] == 'first_payment' %}
-                            <span class="badge badge-success">💳 Первая оплата</span>
+                            <span class="badge badge-success">Первая оплата</span>
                             {% else %}
                             <span class="badge badge-secondary">{{ promo[7] }}</span>
                             {% endif %}
                         </td>
                         <td data-label="Использовано">{{ promo[6]|ru_number }}/{{ promo[5]|ru_number }}</td>
                         <td data-label="Статус">
-                            {% if promo[8] == 1 %}
-                            <span class="badge badge-success">✅ Активен</span>
+                            {% if promo[8] == 1 and promo[5] is not none and promo[5] > 0 and promo[6] >= promo[5] %}
+                            <span class="badge badge-secondary">Лимит исчерпан</span>
+                            {% elif promo[8] == 1 %}
+                            <span class="badge badge-success">Активен</span>
                             {% else %}
-                            <span class="badge badge-danger">❌ Неактивен</span>
+                            <span class="badge badge-danger">Неактивен</span>
                             {% endif %}
                         </td>
                         <td data-label="Действия">
-                            <div class="btn-group">
+                            {% if first_purchase and promo[0] in first_purchase %}
+                            <form method="post" action="/promocodes/first-purchase/{{ promo[0] }}/status" onsubmit="return confirm('Изменить статус промокода? Уже выданные скидки сохраняют свои условия.')">
+                              <input type="hidden" name="csrf" value="{{ promo_csrf }}"><input type="hidden" name="enabled" value="{{ 0 if promo[8] else 1 }}">
+                              <button type="submit" class="btn btn-outline-primary btn-sm">{{ 'Отключить' if promo[8] else 'Активировать' }}</button>
+                            </form>
+                            {% else %}<div class="btn-group">
                                 <a href="/promocodes/edit/{{ promo[0] }}" class="btn btn-primary btn-sm"><i class="fas fa-pen"></i></a>
                                 <form method="POST" action="/promocodes/delete/{{ promo[0] }}" style="display:inline;">
                                     <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('Удалить промокод?')"><i class="fas fa-trash"></i></button>
                                 </form>
-                            </div>
+                            </div>{% endif %}
                         </td>
                     </tr>
                     {% endfor %}

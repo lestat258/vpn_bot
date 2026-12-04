@@ -49,6 +49,7 @@ class InstallNavigationTests(unittest.IsolatedAsyncioTestCase):
         await self.env["install_key_platforms"](self.callback)
         self.assertEqual([b["callback_data"] for b in self.buttons()],
             ["install_platform_android_2","install_platform_ios_2","install_platform_windows_2","install_platform_macos_2","key_2"])
+        self.assertIn("Ключ: b",self.screen.await_args.args[1])
         self.vpn.get_subscription_link.assert_not_awaited()
         for device in ("android","ios","windows","macos"):
             self.callback.data=f"install_platform_{device}_2"

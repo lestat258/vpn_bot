@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-header">
-    <h2>Параметры ключа №{{ sub_id }}</h2>
+    <h2>Параметры ключа{% if snapshot %} {{ (snapshot.email or 'Имя не указано').removeprefix('user_') }}{% endif %}</h2>
     <a class="btn btn-secondary" href="/users/{{ telegram_id }}">← Назад</a>
 </div>
 {% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}

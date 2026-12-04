@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock,Mock
+from unittest.mock import AsyncMock,Mock,patch
 from html import escape
 from subscription_renewal import renewable_subscriptions,renewal_tariff,expiry_presentation
 
@@ -17,6 +17,9 @@ def load_functions(path,names,env):
     from date_display import display_date
     env.setdefault("display_date",display_date)
     tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
+    if path == "handlers/admin.py":
+        for module in sorted((ROOT/"handlers").glob("admin_*.py")):
+            tree.body.extend(ast.parse(module.read_text()).body)
     nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
         node.decorator_list=[]
@@ -37,7 +40,11 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE subscriptions(id INTEGER,telegram_id INTEGER,server_id INTEGER,tariff_id INTEGER,end_date TEXT,is_active INTEGER,managed_by_vpn4us INTEGER);
                 INSERT INTO users VALUES(42,0),(43,0);
                 INSERT INTO servers VALUES(1,1);
-                INSERT INTO tariffs VALUES(1,'Test',1,3,0,3,1),(2,'Free',0,3,0,3,1),(3,'Hidden',1,3,0,3,0);
+                INSERT INTO tariffs VALUES(1,'Test',1,3,0,3,1),(2,'Пробный доступ',0,3,20,10,1),(3,'Hidden',1,3,0,3,0);
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('trial_tariff_id','2');
+                CREATE TABLE payments(telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
+                CREATE TABLE trial_claims(telegram_id INTEGER PRIMARY KEY,tariff_id INTEGER,state TEXT);
                 INSERT INTO subscriptions VALUES(1,42,1,1,'2099-01-01',1,1),(2,42,1,1,'2000-01-01',1,1),(3,43,1,1,'2000-01-01',1,1);
             """)
         self.pay=AsyncMock()
@@ -75,20 +82,112 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                  expiry_presentation=expiry_presentation,escape=escape,get_tariffs_keyboard=kb,
                  render_screen=AsyncMock(),
                  types=SimpleNamespace(CallbackQuery=object)))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='user_key-two' WHERE id=2")
         self.callback.data="renew_from_key_2"
         await env["renew_from_key"](self.callback)
-        kb.assert_called_once_with(subscription_id=2)
-        self.assertIn("№2",env["render_screen"].await_args.args[1])
+        kb.assert_called_once_with(subscription_id=2,telegram_id=42)
+        self.assertIn("key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("user_key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("Test",env["render_screen"].await_args.args[1])
 
     async def test_keyboards_keep_target_and_buy_separate(self):
         env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
             dict(DB_PATH=self.path,sqlite3=sqlite3,
                  InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
         direct=env["get_tariffs_keyboard"](subscription_id=2)["inline_keyboard"]
-        buy=env["get_tariffs_keyboard"]()["inline_keyboard"]
+        buy=env["get_tariffs_keyboard"](telegram_id=42)["inline_keyboard"]
         self.assertEqual([r[0]["callback_data"] for r in direct],["extend_tariff_1_2","key_2"])
         self.assertIn("tariff_1",[r[0]["callback_data"] for r in buy])
         self.assertIn("tariff_2",[r[0]["callback_data"] for r in buy])
+
+    async def test_admin_card_reuses_owner_context_and_has_no_customer_actions(self):
+        import asyncio
+        from aiogram import types
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0")
+            db.execute("UPDATE subscriptions SET end_date='2099-01-01' WHERE id=3")
+        vpn=SimpleNamespace(get_subscription_link=AsyncMock(return_value="https://example.invalid/sub/test"))
+        usage=AsyncMock(return_value=None)
+        lookup=Mock(return_value=(3,"example","2099-01-01","Test","uid",0,1,"2026-01-01",43))
+        photo=AsyncMock()
+        render=Mock(return_value="Card")
+        env=load_functions("handlers/profile.py",{"render_key_detail"},
+            dict(DB_PATH=self.path,ADMIN_ID=42,sqlite3=sqlite3,asyncio=asyncio,
+                types=types,escape=escape,expiry_presentation=expiry_presentation,
+                get_subscription_details=lookup,get_tariff_by_id=lambda _: (1,"Test",1,3,0,3),
+                live_subscription_usage=usage,usage_label=lambda _:"0",
+                vpn_service=vpn,get_user_balance=lambda _:0,render_screen=AsyncMock(),
+                render_photo_screen=photo,_subscription_qr=lambda _:b"synthetic"))
+        with patch("admin_form_navigation.private_admin",return_value=False):
+            await env["render_key_detail"](self.callback,3,admin_view=True)
+        lookup.assert_not_called()
+        vpn.get_subscription_link.assert_not_awaited()
+        with patch("admin_form_navigation.private_admin",return_value=True),\
+             patch("admin_form_navigation.callback_is_current",return_value=True),\
+             patch("admin_key_removal.status",return_value=None),\
+             patch("manual_key_terms.effective_limits",return_value=(0,3)),\
+             patch("customer_texts.render",render):
+            await env["render_key_detail"](self.callback,3,admin_view=True)
+        vpn.get_subscription_link.assert_awaited_once_with(3)
+        usage.assert_awaited_once_with(self.path,3,43)
+        self.assertEqual(render.call_args.kwargs["subscription_url"],"https://example.invalid/sub/test")
+        kb=photo.await_args.kwargs["reply_markup"]
+        self.assertEqual([b.callback_data for row in kb.inline_keyboard for b in row],["admin_key_detail_3"])
+
+    async def test_web_admin_link_uses_separate_optional_https_setting(self):
+        import os
+        from runtime_config import admin_public_url
+        env=load_functions("keyboards/keyboards.py",{"get_admin_keyboard"},
+            dict(InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        with patch.dict(os.environ,{"VPN4US_ADMIN_PUBLIC_URL":"https://bot-test.vpn4us.ru:8446"}):
+            self.assertEqual(admin_public_url(),"https://bot-test.vpn4us.ru:8446")
+            rows=env["get_admin_keyboard"]()["inline_keyboard"]
+            self.assertEqual([b["url"] for row in rows for b in row if "url" in b],
+                ["https://bot-test.vpn4us.ru:8446"])
+        for value in ("","http://example.invalid","https://u:p@example.invalid","https://example.invalid/hook"):
+            with patch.dict(os.environ,{"VPN4US_ADMIN_PUBLIC_URL":value}):
+                self.assertIsNone(admin_public_url())
+
+    async def test_tariff_list_indicates_actual_promo_without_reservation(self):
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.executescript("""
+                CREATE TABLE user_promocodes(id INTEGER,user_id INTEGER,promocode_id INTEGER,
+                    discount_percent INTEGER,discount_amount REAL,expires_at TEXT,is_used INTEGER);
+                INSERT INTO settings VALUES('promocode_user_42','50|0');
+                UPDATE tariffs SET price_rub=222 WHERE id=1;
+            """)
+        env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,
+                InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        buttons=env["get_tariffs_keyboard"](telegram_id=42)["inline_keyboard"]
+        selected=next(r[0] for r in buttons if r[0]["callback_data"]=="tariff_1")
+        self.assertIn("111 ₽ вместо 222 ₽",selected["text"])
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='promo_reservations'").fetchone())
+
+    async def test_trial_visibility_uses_history_not_active_key(self):
+        env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,
+                 InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        def offered(owner):
+            kb=env["get_tariffs_keyboard"](telegram_id=owner)
+            return "tariff_2" in [r[0]["callback_data"] for r in kb["inline_keyboard"]]
+        self.assertTrue(offered(42))
+        self.assertTrue(offered(43))
+        self.assertFalse(offered(None))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO trial_claims VALUES(42,2,'done')")
+        self.assertFalse(offered(42))
+        self.assertTrue(offered(43))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO subscriptions VALUES(4,43,1,2,'2000-01-01',0,1)")
+        self.assertFalse(offered(43))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM subscriptions WHERE id=4")
+            db.execute("INSERT INTO payments VALUES(43,2,0,'paid')")
+        self.assertFalse(offered(43))
 
     async def test_reminder_selects_only_own_renewable_keys_and_existing_checkout(self):
         import asyncio
@@ -100,6 +199,9 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO subscriptions VALUES(6,42,1,1,'2099-04-01',1,0);
                 INSERT INTO subscriptions VALUES(7,42,1,3,'2099-05-01',1,1);
             """)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='key-' || id")
         render=AsyncMock()
         env=load_functions("handlers/profile.py",{"expiry_renewal_choices","expiry_renew_select"},
             dict(DB_PATH=self.path,sqlite3=sqlite3,asyncio=asyncio,
@@ -112,8 +214,8 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actions,["renew_from_key_7","renew_from_key_4","extend_tariff_1_1",
                                   "extend_tariff_1_2","back_to_profile"])
         self.assertEqual([row[0].text for row in buttons[:-1]],[
-            "🔑 №7 · до 01.05.2099","🔑 №4 · до 01.02.2099",
-            "🔑 №1 · до 01.01.2099","🔑 №2 · истёк 01.01.2000"])
+            "✅ key-7 · до 01.05.2099","✅ key-4 · до 01.02.2099",
+            "✅ key-1 · до 01.01.2099","❌ key-2 · истёк 01.01.2000"])
         self.pay.assert_not_awaited()
         self.callback.data=actions[3]
         await self.env["handle_direct_renewal"](self.callback)
@@ -193,7 +295,12 @@ class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0")
             db.execute("INSERT INTO subscriptions VALUES(4,42,1,2,'2099-01-01',1,1,0)")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='key-' || id")
         text,kb=env["autorenew_content"](42)
+        self.assertIn("key-1",kb["inline_keyboard"][0][0]["text"])
+        self.assertIn("недоступно",text)
         actions=[r[0]["callback_data"] for r in kb["inline_keyboard"]]
         self.assertEqual(actions,["autorenew_set:1:1","autorenew_set:2:1","balance_auto_renew"])
         self.assertTrue(env["set_autorenew_preference"](42,1,1))
@@ -371,6 +478,6 @@ class AdminUiCleanupTests(unittest.TestCase):
         base=(ROOT/"templates/base.html").read_text(encoding="utf-8")
         referral=(ROOT/"templates/referral_settings.html").read_text(encoding="utf-8")
         self.assertIn('class="fas fa-gift"',base)
-        self.assertIn('href="/referral-settings"',base)
+        self.assertIn('href="/referral-settings"',(ROOT/'templates/referrals.html').read_text())
         self.assertIn(".referral-tier-grid",referral)
         self.assertIn(".main-content .table-responsive",base)

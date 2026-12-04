@@ -114,6 +114,16 @@ def overview(path):
             journal.extend({"kind":"Лишний ключ","subscription_id":r[0],"state":r[1],"updated_at":r[2]}
                 for r in db.execute("SELECT fingerprint,state,updated_at FROM orphan_key_removals ORDER BY updated_at DESC LIMIT 50"))
         journal.sort(key=lambda r:r["updated_at"],reverse=True)
+        key_rows = journal[:50] + [row for report in reports.values() if report
+                                   for row in report.get("subscriptions", [])]
+        ids = sorted({row["subscription_id"] for row in key_rows if type(row.get("subscription_id")) is int})
+        emails = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            emails.update(db.execute(f"SELECT id,xui_email FROM subscriptions WHERE id IN ({marks})", chunk))
+        for row in key_rows:
+            row["email"] = emails.get(row["subscription_id"]) or row.get("email") or "Имя не сохранено"
         return {"config":config(db),"repair_active":repairs_enabled(db),"archive_active":activated(db),
                 "repair_gate":os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1",
                 "archive_gate":os.environ.get("VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED")=="1",
@@ -123,21 +133,25 @@ def overview(path):
                 "reports":reports,"journal":journal[:50]}
 
 
-def owner_for(path,sid):
+def key_identity(path,sid):
     if type(sid) is not int or sid<=0:
         raise ValueError("Неверный номер ключа")
     with closing(sqlite3.connect(path)) as db:
-        row=db.execute("SELECT telegram_id FROM subscriptions WHERE id=?",(sid,)).fetchone()
+        row=db.execute("SELECT telegram_id,xui_email FROM subscriptions WHERE id=?",(sid,)).fetchone()
         if not row:
             raise ValueError("Ключ не найден")
-        return row[0]
+        return row
+
+
+def owner_for(path,sid):
+    return key_identity(path,sid)[0]
 
 
 def preview(path,action,sid,api_factory=None):
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
-    owner=owner_for(path,sid)
+    owner,email=key_identity(path,sid)
     if action=="repair":
         from lifecycle_sync import reconcile_one
         receipt=reconcile_one(path,sid,owner,api_factory,preview=True)
@@ -149,7 +163,7 @@ def preview(path,action,sid,api_factory=None):
         receipt=recover(path,sid,owner,api_factory,preview=True)
     else:
         raise ValueError("Неизвестная операция")
-    return {"action":action,"owner":owner,"sid":sid,"receipt":receipt}
+    return {"action":action,"owner":owner,"email":email,"sid":sid,"receipt":receipt}
 
 
 def apply(path,plan,api_factory=None):
@@ -197,20 +211,20 @@ def describe(plan):
     r=plan["receipt"]
     if plan["action"]=="orphan":
         expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return (f"Удалить клиент {r['email']} из панели №{r['server_id']}? "
+        return (f"Удалить клиент {r['email'].removeprefix('user_')} из панели №{r['server_id']}? "
                 f"Inbound: {', '.join(map(str,r['inbounds']))}. "
                 f"Срок: {expiry}. {'Включён' if r['enabled'] else 'Отключён'}. "
                 "Связь с БД не найдена. Подтверждайте только если уверены, что это лишний ключ. Доступ будет прекращён.")
     if plan["action"]=="recover":
         expiry="Бессрочно" if not r["expiry_ms"] else datetime.fromtimestamp(r["expiry_ms"]/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return (f"Восстановить ключ №{plan['sid']} на сервере №{r['server_id']}? Inbound: {', '.join(map(str,r['inbounds']))}. "
+        return (f"Восстановить ключ {(plan.get('email') or 'без имени').removeprefix('user_')} на сервере №{r['server_id']}? Inbound: {', '.join(map(str,r['inbounds']))}. "
                 f"Срок: {expiry}. UUID, SubID и исходная ссылка сохраняются. "
                 "Доступ будет включён. Подтверждайте только если ключ удалён случайно, а не отключён намеренно.")
     if plan["action"]=="repair":
         def date(ms):
             return datetime.fromtimestamp(ms/1000,timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
-        return f"Ключ №{plan['sid']}: срок в панели {date(r['before_ms'])} → {date(r['desired_ms'])} из БД."
-    return f"Ключ №{plan['sid']}: истёк {r['end']}; ожидание {r['grace_days']} дн. Удаление только из панели с сохранением подписки и трафика."
+        return f"Ключ {(plan.get('email') or 'без имени').removeprefix('user_')}: срок в панели {date(r['before_ms'])} → {date(r['desired_ms'])} из БД."
+    return f"Ключ {(plan.get('email') or 'без имени').removeprefix('user_')}: истёк {r['end']}; ожидание {r['grace_days']} дн. Удаление только из панели с сохранением подписки и трафика."
 
 
 def scan(path,kind):

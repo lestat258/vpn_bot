@@ -5,6 +5,7 @@ client. Unknown and zero are different states.
 """
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -15,6 +16,12 @@ from dashboard_metrics import token_clear
 MAX_BYTES = 1024 * 1024
 MAX_COUNTER = (1 << 63) - 1
 _LIMIT = asyncio.Semaphore(8)
+
+
+def lab_http_allowed(path, url):
+    return (os.environ.get("VPN4US_PAYMENT_MODE") == "test"
+            and Path(path).resolve() == Path("/var/lib/vpn4us-test/data/data.db")
+            and url.rstrip("/") == "http://127.0.0.1:18253/vpn4us-lab")
 
 
 def target(path, subscription_id, owner):
@@ -35,7 +42,8 @@ def target(path, subscription_id, owner):
     if not all(isinstance(v, str) and v for v in (email, uid, subid, url, token)):
         return None
     parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+    lab = lab_http_allowed(path, url)
+    if ((parsed.scheme != "https" and not lab) or not parsed.hostname or parsed.username is not None
             or parsed.password is not None or parsed.query or parsed.fragment):
         return None
     return (email, uid, subid, url.rstrip("/"), token_clear(token, key[0] if key else None))

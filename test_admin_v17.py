@@ -11,7 +11,7 @@ from admin_broadcast import select_audience, Previews, validate_message
 from test_renewal_checkout import load_functions
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from admin_number_format import register_number_filters
-from date_display import display_date
+from date_display import display_date,display_utc_msk
 
 class AdminV17(unittest.TestCase):
     def setUp(self):
@@ -22,6 +22,8 @@ class AdminV17(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER,referrer_id INTEGER);
                 INSERT INTO users VALUES(1,0,0),(2,0,1),(3,0,1),(4,0,0),(5,1,1),(6,0,0);
+                ALTER TABLE users ADD COLUMN created_at TEXT;
+                UPDATE users SET created_at=CURRENT_TIMESTAMP;
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,is_active INTEGER,end_date TEXT,tariff_id INTEGER);
                 INSERT INTO subscriptions VALUES(1,1,1,'2099-01-01',1),(2,1,0,'2000-01-01',1),
                     (3,3,0,'2000-01-01',1),(4,5,1,'2099-01-01',1),(5,6,1,datetime('now','+1 day'),2);
@@ -62,8 +64,13 @@ class AdminV17(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_message(value)
     def test_analytics_current_and_period(self):
+        from marketing_analytics import acquisition
         env=load_functions("admin_modules/analytics.py",{"analytics_data"},
-            dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90}))
+            dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90},acquisition=acquisition))
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE payments ADD COLUMN payment_id TEXT")
+            db.execute("UPDATE payments SET payment_id=CAST(rowid AS TEXT)")
+            db.execute("CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,refund_state TEXT)")
         data=env["analytics_data"](self.path,"30")
         self.assertEqual(data["active_users"],2)
         self.assertEqual(data["unblocked_users"],5)
@@ -72,10 +79,25 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["total_revenue"],480)
         self.assertEqual(data["total_payments"],4)
         self.assertEqual(data["free_activations"],1)
-        self.assertEqual(len(env["analytics_data"](self.path,"bad")["payments_daily"]),7)
+        self.assertEqual(data["marketing"]["registered"],6)
+        self.assertEqual(data["marketing"]["first_buyers"],3)
+        self.assertIsNone(data["marketing"]["trials"])
+        today=datetime.now(timezone(timedelta(hours=3))).date()
+        self.assertEqual(len(env["analytics_data"](self.path,"bad",today=today)["payments_daily"]),today.day)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing VALUES('1','full_done'),('2','partial_review')")
+        data=env["analytics_data"](self.path,today=today)
+        self.assertEqual(data["period"],"month")
+        self.assertEqual(data["total_revenue"],240)
+        self.assertEqual(data["total_refunds"],120)
+        self.assertEqual(data["total_payments"],2)
+        self.assertEqual(sum(v for _,v in data["payments_daily"]),240)
+        self.assertEqual(data["active_keys"],3)
+        self.assertEqual(data["payments_daily"][-1][0],today.isoformat())
     def test_delivery_counters(self):
-        env=load_functions("admin_modules/broadcast.py",{"create_broadcast","record_delivery","history"},
+        env=load_functions("broadcast_delivery.py",{"create_broadcast","record_delivery"},
             dict(sqlite3=sqlite3,closing=closing,DB_PATH=self.path))
+        load_functions("admin_modules/broadcast.py",{"history"},env)
         bid=env["create_broadcast"]("Hi","active",(1,6))
         env["record_delivery"](bid,True)
         env["record_delivery"](bid,False)
@@ -85,6 +107,9 @@ class AdminV17(unittest.TestCase):
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
         register_number_filters(env)
         env.filters["display_date"]=display_date
+        env.filters["display_utc_msk"]=display_utc_msk
+        from broadcast_schedule import schedule_label
+        env.filters["schedule_label"]=schedule_label
         req=SimpleNamespace(url=SimpleNamespace(path="/broadcast"),query_params={})
         html=env.get_template("broadcast.html").render(request=req,broadcasts=[(1,"test","active","partial",1,"2026-12-01",2,1)],
             audiences={"active":"Активные"},message="test",kind="active",ids="",csrf="test",

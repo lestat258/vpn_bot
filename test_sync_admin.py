@@ -13,7 +13,7 @@ class SyncAdminTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path=Path(tmp.name)/"db"
         with sqlite3.connect(self.path) as db:
-            db.executescript("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER);INSERT INTO subscriptions VALUES(1,42);")
+            db.executescript("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,xui_email TEXT);INSERT INTO subscriptions VALUES(1,42,'user_demo');")
 
     def test_defaults_and_settings_cas(self):
         before=current(self.path)
@@ -32,6 +32,7 @@ class SyncAdminTests(unittest.TestCase):
         receipt={"fingerprint":"test","subscription_id":1,"before_ms":100,"desired_ms":200}
         with patch("lifecycle_sync.reconcile_one",return_value=receipt) as fn:
             plan=preview(self.path,"repair",1,factory)
+            self.assertEqual(plan["email"],"user_demo")
             fn.assert_called_once_with(self.path,1,42,factory,preview=True)
         with patch("lifecycle_sync.reconcile_one",return_value="EXPIRY_REPAIRED") as fn:
             self.assertEqual(apply(self.path,plan,factory),"EXPIRY_REPAIRED")

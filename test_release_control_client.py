@@ -33,6 +33,15 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             client.validate({"state":"accepted","action":"rollback","revision":TARGET},"install",TARGET)
 
+    def test_refresh_protocol_is_argument_free(self):
+        self.assertEqual(client.request("refresh"),b"REFRESH\n")
+        self.assertEqual(client.validate({"state":"refresh_requested"},"refresh",None),{"state":"refresh_requested"})
+        for value in ({"state":"accepted"},{"state":"refresh_requested","revision":TARGET}):
+            with self.assertRaises(ValueError):
+                client.validate(value,"refresh",None)
+        with self.assertRaises(ValueError):
+            client.request("refresh",TARGET)
+
     async def test_unix_socket_exchange(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=str(Path(tmp)/"control.sock")
@@ -56,13 +65,52 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(notes.stop)
         self.render=AsyncMock()
         self.promote=AsyncMock()
+        registration=patch("release_screen.register",return_value=None)
+        self.register=registration.start()
+        self.addCleanup(registration.stop)
         self.cb=SimpleNamespace(data="upd_ask_i_"+TARGET,message=object(),answer=AsyncMock())
         self.allowed=True
         self.current=True
         self.env=load_functions("handlers/admin.py",{"release_buttons","release_action","release_action_allowed",
-            "release_confirm","release_execute","release_status_text","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
+            "release_confirm","release_execute","release_status_text","admin_check_updates","render_release_confirmation","release_notice_confirm","release_dismiss_notice"},dict(types=types,ADMIN_ID=42,TelegramAPIError=__import__("aiogram.exceptions",fromlist=["TelegramAPIError"]).TelegramAPIError,
             private_admin=lambda *args:self.allowed,callback_is_current=lambda *args:self.current,
             render_screen=self.render,render_update_notice=self.promote))
+
+    async def test_manual_check_requests_refresh_not_install(self):
+        discovery={"channel":"stable","installed":BASE,"candidate":TARGET}
+        waiting=ready(candidate=BASE,installable=False)
+        with patch("release_check.query",AsyncMock(return_value=discovery)), \
+             patch.object(client,"query",AsyncMock(side_effect=[waiting,{"state":"refresh_requested"}])) as query:
+            await self.env["admin_check_updates"](self.cb)
+            self.assertEqual([x.args for x in query.await_args_list],[(),("refresh",)])
+        self.assertIn("Загрузка подписанного пакета запрошена",self.render.await_args.args[1])
+        self.assertNotIn("актуальная одобренная версия",self.render.await_args.args[1])
+        self.render.reset_mock()
+        with patch("release_check.query",AsyncMock(return_value=discovery)), \
+             patch.object(client,"query",AsyncMock(return_value=ready())) as query:
+            await self.env["admin_check_updates"](self.cb)
+            query.assert_awaited_once_with()
+
+    async def test_current_version_never_requests_download(self):
+        for candidate in (BASE, None):
+            with self.subTest(candidate=candidate):
+                discovery={"channel":"test","installed":BASE,"candidate":candidate}
+                current=ready(candidate=BASE,installable=False)
+                with patch("release_check.query",AsyncMock(return_value=discovery)), \
+                     patch.object(client,"query",AsyncMock(return_value=current)) as query:
+                    await self.env["admin_check_updates"](self.cb)
+                    query.assert_awaited_once_with()
+                self.assertNotIn("Загрузка подписанного пакета",self.render.await_args.args[1])
+                self.assertNotIn("Загрузчик занят",self.render.await_args.args[1])
+
+    async def test_discovery_unavailable_keeps_refresh_fallback(self):
+        current=ready(candidate=BASE,installable=False)
+        with patch("release_check.query",AsyncMock(side_effect=OSError)), \
+             patch.object(client,"query",AsyncMock(side_effect=[current,{"state":"refresh_requested"}])) as query:
+            await self.env["admin_check_updates"](self.cb)
+            self.assertEqual([x.args for x in query.await_args_list],[(),("refresh",)])
+        self.assertIn("Канал: не подтверждён",self.render.await_args.args[1])
+        self.assertIn("Канал GitHub недоступен",self.render.await_args.args[1])
 
     async def test_confirmation_does_not_install(self):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
@@ -79,8 +127,32 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
         self.render.assert_awaited_once()
-        self.assertIn("отдельным уведомлением",self.render.await_args.args[1])
+        self.assertIn("По завершении здесь появится результат",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
+
+    async def test_registered_screen_precedes_request_and_survives_lost_ack(self):
+        self.cb.data="upd_do_i_"+TARGET
+        self.register.return_value=(100,42,123.0)
+        async def lost(action,target):
+            self.register.assert_called_once_with(self.render.return_value,"install",TARGET)
+            raise TimeoutError
+        with patch.object(client,"query",AsyncMock(side_effect=lost)) as query, \
+             patch("release_screen.forget") as forget:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+            forget.assert_not_called()
+        self.render.assert_awaited_once()
+
+    async def test_progress_uses_advisory_version_not_raw_commit(self):
+        self.cb.data="upd_do_i_"+TARGET
+        self.cb.message=SimpleNamespace(text="Что нового в V23:\n• Изменения")
+        with patch.object(client,"query",AsyncMock(return_value={"state":"accepted"})) as query:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+        rendered=self.render.await_args.args[1]
+        self.assertIn("Установка обновления V23",rendered)
+        self.assertNotIn(TARGET[:12],rendered)
+        self.assertIn("Бот может быть временно недоступен",rendered)
 
     async def test_non_admin_and_stale_rejected(self):
         self.cb.data="upd_do_i_"+TARGET
@@ -111,7 +183,7 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не является одобренным пакетом",text)
         self.assertIn("Обновление доступно",text)
         text=self.env["release_status_text"](discovery,ready(candidate=BASE,installable=False))
-        self.assertIn("актуальная одобренная версия",text)
+        self.assertIn("новая версия в GitHub ещё не допущена",text)
         self.assertNotIn("Обновление доступно",text)
 
     async def test_notice_opens_confirmation_not_install(self):
@@ -160,14 +232,14 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
         self.assertEqual(self.render.await_count,2)
         self.assertIs(self.render.await_args.args[0],rendered)
-        self.assertIn("Операция не принята",self.render.await_args.args[1])
+        self.assertIn("Не удалось начать операцию",self.render.await_args.args[1])
 
     async def test_ambiguous_request_never_retried(self):
         self.cb.data="upd_do_i_"+TARGET
         with patch.object(client,"query",AsyncMock(side_effect=TimeoutError)) as query:
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
-        self.assertIn("Результат запроса неизвестен",self.render.await_args.args[1])
+        self.assertIn("Не удалось подтвердить начало операции",self.render.await_args.args[1])
 
     def test_removed_test_label(self):
         self.assertNotIn("Тестовый пакет",client.describe(ready()))

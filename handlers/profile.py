@@ -105,41 +105,19 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
     telegram_id = callback.from_user.id
     balance = get_user_balance(telegram_id)
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT s.id, t.name, s.end_date, s.auto_renew, t.price_rub
-        FROM subscriptions s
-        JOIN tariffs t ON t.id = s.tariff_id
-        WHERE s.telegram_id = ? AND s.is_active = 1
-        ORDER BY s.end_date ASC
-    ''', (telegram_id,))
-    subscriptions = c.fetchall()
-    conn.close()
-
     from customer_texts import render, Fragment
-    rows=[]
-    for sub in subscriptions:
-        sub_id, tariff_name, end_date, auto_renew, price = sub
-        try:
-            current, date, remaining = expiry_presentation(end_date)
-        except (ValueError,TypeError):
-            continue
-        if not current:
-            continue
-        if not end_date:
-            rows.append(f"\n📦 {escape(tariff_name)} — бессрочно")
-            continue
-        status = "✅" if auto_renew else "❌"
-        rows.append(f"\n📦 {escape(tariff_name)} (до {date}, {remaining}) — {status} автопродление")
-    if not rows:
-        rows.append("\n❌ У вас нет активных подписок")
-    text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",subscriptions=Fragment("".join(rows)))
+    from auto_renewal import enabled
+    from contextlib import closing
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        available=enabled(db)
+    status="доступно" if available else "временно недоступно"
+    text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",
+        subscriptions=Fragment(f"<b>Автопродление:</b> {status}"))
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="💰 Пополнить баланс", callback_data="deposit")],
         [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="autorenew_menu")],
-        [types.InlineKeyboardButton(text="ℹ️ Как это работает", callback_data="balance_help")],
+        [types.InlineKeyboardButton(text="Как это работает", callback_data="balance_help")],
         [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
     ])
 
@@ -189,10 +167,18 @@ async def show_key_detail(callback: types.CallbackQuery):
     await render_key_detail(callback, sub_id)
 
 
-async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
+async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin_view=False):
+    if admin_view:
+        from admin_form_navigation import private_admin, callback_is_current
+        from admin_key_removal import status as removal_status
+        if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+            return
+        if await asyncio.to_thread(removal_status,DB_PATH,sub_id):
+            await render_screen(callback.message,"Карточка недоступна.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]))
+            return
     sub = get_subscription_details(sub_id)
 
-    if not sub or sub[8] != callback.from_user.id:
+    if not sub or (not admin_view and sub[8] != callback.from_user.id):
         await render_screen(callback.message, "❌ Подписка не найдена", parse_mode="HTML")
         return
 
@@ -203,7 +189,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     ip_limit = tariff[5] if tariff else 3
     from manual_key_terms import effective_limits
     traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
-    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, callback.from_user.id))
+    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -214,12 +200,12 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT auto_renew,is_active FROM subscriptions WHERE id = ? AND telegram_id=?', (sub_id,callback.from_user.id))
+    c.execute('SELECT auto_renew,is_active FROM subscriptions WHERE id = ? AND telegram_id=?', (sub_id,user_id))
     auto_renew_row = c.fetchone()
     conn.close()
     auto_renew_enabled = auto_renew_row[0] == 1 if auto_renew_row else False
     auto_renew_text = "✅" if auto_renew_enabled else "❌"
-    user_balance = get_user_balance(callback.from_user.id)
+    user_balance = get_user_balance(user_id)
 
     available = bool(auto_renew_row and auto_renew_row[1] == 1)
     current = current and available
@@ -233,6 +219,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data="my_keys")],
         [types.InlineKeyboardButton(text="🏠 На главную", callback_data="back_to_main")]
     ])
+    if admin_view:
+        buttons = [[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
     status_label = ("Истекает" if current else "Истёк" if available else "Окончание")
     remaining_label = ("Осталось: " + remaining if current else
@@ -242,7 +230,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
         if current:
             remaining_label = remaining
 
-    key_name_line = f"🔑 Имя ключа: <code>{escape(email)}</code>\n\n" if email else ""
+    from subscription_renewal import display_key_name
+    key_name_line = f"🔑 Имя ключа: <code>{escape(display_key_name(email))}</code>\n\n" if email else ""
     from customer_texts import render, Fragment
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
@@ -267,6 +256,8 @@ def expiry_renewal_choices(path, owner):
     from contextlib import closing
     with closing(sqlite3.connect(path)) as db:
         tariffs = dict(db.execute("SELECT id,tariff_id FROM subscriptions WHERE telegram_id=?", (owner,)))
+    from subscription_renewal import owned_key_names
+    names = owned_key_names(path, owner)
     buttons = []
     for sid, end, name in renewable_subscriptions(path, owner):
         try:
@@ -274,7 +265,8 @@ def expiry_renewal_choices(path, owner):
         except (ValueError, TypeError):
             continue
         tariff = renewal_tariff(path, tariffs.get(sid))
-        caption = f"🔑 №{sid} · {'до' if current else 'истёк'} {label}"
+        from subscription_renewal import key_button_label
+        caption = key_button_label(names.get(sid),end)
         if tariff:
             action = f"extend_tariff_{tariff[0]}_{sid}"
         else:
@@ -311,9 +303,12 @@ async def renew_from_key(callback: types.CallbackQuery):
     current, date_label, _ = expiry_presentation(end_date)
     status = "до" if current else "истёк"
     from customer_texts import render
+    from subscription_renewal import owned_key_names
+    from subscription_renewal import display_key_name
+    key_name=display_key_name(owned_key_names(DB_PATH,callback.from_user.id).get(sub_id))
     await render_screen(callback.message,
-        render(DB_PATH,"text_renew_tariff",key_id=sub_id,key_name=name,status=status,end_date=date_label),
-        reply_markup=get_tariffs_keyboard(subscription_id=sub_id),
+        render(DB_PATH,"text_renew_tariff",key_id=key_name,status=status,end_date=date_label),
+        reply_markup=get_tariffs_keyboard(subscription_id=sub_id,telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -432,7 +427,7 @@ async def create_deposit_payment(bot, owner, amount, request_key):
     return types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text=f"💳 Оплатить {value:.2f} ₽",url=url)],
         [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="deposit")]
-    ])
+    ]), payment_id
 
 
 @router.message(CustomDeposit.amount)
@@ -466,7 +461,7 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
     # must never cause a second automatic payment creation.
     await state.clear()
     try:
-        kb = await create_deposit_payment(message.bot, message.from_user.id, amount,
+        kb, payment_id = await create_deposit_payment(message.bot, message.from_user.id, amount,
                                            f"message:{message.chat.id}:{message.message_id}")
     except Exception:
         logging.error("Deposit creation failed")
@@ -474,7 +469,7 @@ async def deposit_custom_amount(message: types.Message, state: FSMContext):
                              reply_markup=get_back_keyboard("deposit"))
         return
     await render_command(message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",
-                         reply_markup=kb)
+                         reply_markup=kb,checkout_payment_id=payment_id)
 
 
 @router.callback_query(F.data.startswith("deposit_"))
@@ -483,8 +478,8 @@ async def deposit_process(callback: types.CallbackQuery):
         return
     try:
         amount=validate_deposit_amount(callback.data.removeprefix("deposit_"))
-        kb=await create_deposit_payment(callback.bot,callback.from_user.id,amount,f"callback:{callback.id}")
-        await render_screen(callback.message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",reply_markup=kb)
+        kb,payment_id=await create_deposit_payment(callback.bot,callback.from_user.id,amount,f"callback:{callback.id}")
+        await render_screen(callback.message, f"💳 Пополнение баланса: {rubles(amount):.2f} ₽\nНажмите кнопку для оплаты.",reply_markup=kb,checkout_payment_id=payment_id)
     except Exception:
         logging.error("Deposit creation failed")
         await render_screen(callback.message, "Не удалось подготовить платёж. Обратитесь в поддержку.")
@@ -496,19 +491,21 @@ async def deposit_process(callback: types.CallbackQuery):
 def autorenew_content(owner):
     from contextlib import closing
     with closing(sqlite3.connect(DB_PATH)) as db:
-        rows=db.execute("""SELECT s.id,t.name,s.end_date,s.auto_renew,t.price_rub
+        rows=db.execute("""SELECT s.id,t.name,s.end_date,s.auto_renew,t.price_rub,s.xui_email
             FROM subscriptions s JOIN tariffs t ON t.id=s.tariff_id
             JOIN servers v ON v.id=s.server_id JOIN users u ON u.telegram_id=s.telegram_id
             WHERE s.telegram_id=? AND s.is_active=1 AND s.managed_by_vpn4us=1
             AND v.is_active=1 AND u.is_blocked=0 AND t.is_active=1 AND t.price_rub>0
             ORDER BY s.id""",(owner,)).fetchall()
-    lines=[]
+        from auto_renewal import enabled
+        available=enabled(db)
+    lines=["\nАвтопродление доступно." if available else "\nАвтопродление пока недоступно. Настройки сохраняются, списаний не будет."]
     buttons=[]
-    for sid,name,end,optin,price in rows:
+    for sid,name,end,optin,price,email in rows:
+        from subscription_renewal import display_key_name
         _,date,_=expiry_presentation(end)
-        lines.append(f"\n№{sid} {escape(name)} · до {date} · {price:.2f} ₽")
         buttons.append([types.InlineKeyboardButton(
-            text=f"{'✅' if optin else '❌'} №{sid} {name}",
+            text=f"{'✅' if optin else '❌'} {display_key_name(email)} · {date} · {price:.2f} ₽",
             callback_data=f"autorenew_set:{sid}:{0 if optin else 1}")])
     if not rows:
         lines.append("\nНет подписок с доступным автопродлением.")

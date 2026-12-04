@@ -12,7 +12,7 @@ import uuid
 from sync_guarded import (ensure_journal, select_one, SyncSafetyError, validate_effect,
     memberships, begin_action, confirm_action, mark_review, journal_unresolved, api_change,
     run_one, JOURNAL_DDL)
-from apply_stage6a import migrate
+from database import ensure_vpn_memberships_schema as migrate
 from inbound_policy import save_policy
 
 UID='00000000-0000-4000-8000-000000000123'

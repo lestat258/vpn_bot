@@ -120,6 +120,16 @@ def render(path,key,*,db=None,use_default=False,**values):
     def apply(source):
         from bot_emoji_style import normalize_template
         source=normalize_template(source)
+        # Adapt known legacy saved templates at render time, not in the database.
+        if key=="text_renew_tariff":
+            source=source.replace("Ключ №{key_id}: {key_name} ({status} {end_date})",
+                                  "Ключ: {key_id} · {status} {end_date}").replace(
+                                  "Ключ {key_id}: {key_name} ({status} {end_date})",
+                                  "Ключ: {key_id} · {status} {end_date}")
+        if key.startswith("text_expiry_"):
+            source=source.replace("Ключ №{key_id}","Ключ: {key_id}")
+        if key=="text_auto_renew_success":
+            source=source.replace("Подписка №{key_id} автоматически продлена!","Ключ {key_id} автоматически продлён!")
         validate(key,source)
         def sub(m):
             name=m.group(1)

@@ -28,6 +28,9 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.path=Path(tmp.name)/"db.sqlite"
         with closing(sqlite3.connect(self.path)) as db,db:
             db.executescript("""
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,
+                    traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                INSERT INTO tariffs VALUES(1,'Test',100,30,0,3,1);
                 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE user_promocodes(id INTEGER PRIMARY KEY,user_id INTEGER,promocode_id INTEGER,
                     code TEXT,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,
@@ -73,7 +76,9 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
 
     def test_pending_reopened_without_creating(self):
         self.checkout()
-        self.assertEqual(check_open_checkout(self.path,self.provider,42),("pending",8500,"https://example.invalid/pay"))
+        result=check_open_checkout(self.path,self.provider,42)
+        self.assertEqual(result,("pending",8500,"https://example.invalid/pay"))
+        self.assertTrue(result.payment_id)
         self.provider.create.assert_called_once()
         self.provider.find_one.assert_called_once_with("pay")
         self.assertEqual(check_open_checkout(self.path,self.provider,43),("none",None,None))
