@@ -57,6 +57,9 @@ async def synchronization_action(request:Request):
         elif action=="orphan":
             plan=await asyncio.to_thread(service.orphan_preview,DB_PATH,str(form.get("fingerprint","")))
             summary=service.describe(plan)
+            from orphan_key_removal import activated
+            if not activated():
+                return page(request,message=summary+"\n\nРучное удаление не разрешено на сервере. Ключ не удалён.")
         elif action=="batch_recover":
             plan=await asyncio.to_thread(service.batch_preview,DB_PATH)
             summary=service.describe(plan)

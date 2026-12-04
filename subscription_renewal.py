@@ -160,6 +160,29 @@ def expiry_presentation(end_date, *, now=None):
     return True,end.strftime("%d.%m.%Y"),("Менее суток" if seconds<86400 else f"{int(seconds//86400)} дн.")
 
 
+def display_key_name(email):
+    """Display only: retain exact 3x-ui identity in storage and API calls."""
+    if not email:
+        return "Без имени"
+    return email[5:] if email.startswith("user_") and len(email)>5 else email
+
+
+def key_button_label(email, end_date, *, active=True):
+    try:
+        current, date, _ = expiry_presentation(end_date)
+        term = ("до " if current else "истёк ") + date if end_date else date
+    except (ValueError, TypeError):
+        current, term = False, "срок неизвестен"
+    return f"{'✅' if current and active else '❌'} {display_key_name(email)} · {term}"
+
+
+def owned_key_names(path, owner):
+    """Presentation only: never expose another owner's panel names."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        return {sid: email or "Без имени" for sid,email in db.execute(
+            "SELECT id,xui_email FROM subscriptions WHERE telegram_id=?", (owner,))}
+
+
 def renewable_subscriptions(path, owner, subscription_id=None):
     """Only locally managed, unblocked keys; expiration is not a block."""
     sql="""SELECT s.id,s.end_date,t.name FROM subscriptions s

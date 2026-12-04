@@ -1,0 +1,94 @@
+"""V23 Telegram composer safety tests: mocks only, no live Telegram."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from aiogram import Router
+from states import AdminBroadcast
+from admin_broadcast_flow import register
+from admin_broadcast_flow import LimitedBuffer, read_content, draft_fresh, summary
+from broadcast_media import MAX_PHOTO_BYTES
+
+
+class BroadcastFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_text_is_escaped(self):
+        message=SimpleNamespace(photo=None,document=None,text="<b>& hello")
+        self.assertEqual(await read_content(message),("&lt;b&gt;&amp; hello",None))
+
+    async def test_reject_command_or_empty_input(self):
+        for text in ("/start",None,"   "):
+            with self.assertRaises(ValueError):
+                await read_content(SimpleNamespace(photo=None,document=None,text=text))
+
+    async def test_reject_oversized_before_download(self):
+        bot=SimpleNamespace(download=AsyncMock())
+        msg=SimpleNamespace(photo=[SimpleNamespace(file_size=MAX_PHOTO_BYTES+1)],document=None,bot=bot)
+        with self.assertRaises(ValueError):
+            await read_content(msg)
+        bot.download.assert_not_awaited()
+
+    def test_buffer_limit(self):
+        with LimitedBuffer() as buf:
+            buf.write(b"x"*MAX_PHOTO_BYTES)
+            with self.assertRaises(ValueError):
+                buf.write(b"x")
+
+    def test_expiry(self):
+        with patch("admin_broadcast_flow.time.monotonic",return_value=2000):
+            self.assertTrue(draft_fresh({"started":1999}))
+            self.assertFalse(draft_fresh({"started":0}))
+            self.assertFalse(draft_fresh({}))
+
+    def test_summary_does_not_render_admin_supplied_html(self):
+        out=summary({"message":"&lt;script&gt;","photo":None,"kind":"active","targets":(1,2),
+                     "button":("Сайт < test","https://vpn4us.ru/?a=1&b=2")})
+        self.assertIn("&lt;script&gt;",out)
+        self.assertIn("· 2",out)
+        self.assertIn("&amp;b=2",out)
+
+
+class TelegramConfirmTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        router=Router()
+        register(router,42)
+        self.action=router.callback_query.handlers[0].callback
+        self.fields={"message":"test","photo":None,"button":None,"kind":"active",
+                     "ids":"","targets":(1,2)}
+        self.state=SimpleNamespace(get_state=AsyncMock(return_value=AdminBroadcast.confirm.state),
+                                   get_data=AsyncMock(return_value=self.fields),
+                                   clear=AsyncMock(),set_data=AsyncMock())
+        self.callback=SimpleNamespace(data="bc23_send",answer=AsyncMock(),bot=object())
+
+    async def test_changed_audience_does_not_send(self):
+        with patch("admin_broadcast_flow.private_admin",return_value=True), \
+             patch("admin_broadcast_flow.callback_is_current",return_value=True), \
+             patch("admin_broadcast_flow.draft_fresh",return_value=True), \
+             patch("admin_broadcast_flow.recipients",return_value=(1,3)), \
+             patch("admin_broadcast_flow.show",new_callable=AsyncMock) as show, \
+             patch("admin_broadcast_flow.enqueue_broadcast") as enqueue:
+            await self.action(self.callback,self.state)
+            enqueue.assert_not_called()
+            self.assertEqual(show.await_args.args[2],AdminBroadcast.audience)
+
+    async def test_test_only_sends_to_configured_admin(self):
+        self.callback.data="bc23_test"
+        with patch("admin_broadcast_flow.private_admin",return_value=True), \
+             patch("admin_broadcast_flow.callback_is_current",return_value=True), \
+             patch("admin_broadcast_flow.draft_fresh",return_value=True), \
+             patch("admin_broadcast_flow.deliver_content",new_callable=AsyncMock) as deliver, \
+             patch("admin_broadcast_flow.show",new_callable=AsyncMock), \
+             patch("admin_broadcast_flow.enqueue_broadcast") as enqueue:
+            await self.action(self.callback,self.state)
+            deliver.assert_awaited_once_with(self.callback.bot,42,"test",None,None)
+            enqueue.assert_not_called()
+            self.state.clear.assert_not_awaited()
+
+    async def test_unauthorized_callback_does_not_send(self):
+        with patch("admin_broadcast_flow.private_admin",return_value=False), \
+             patch("admin_broadcast_flow.enqueue_broadcast") as enqueue:
+            await self.action(self.callback,self.state)
+            enqueue.assert_not_called()
+            self.state.get_state.assert_not_awaited()
+
+
+if __name__=="__main__":
+    unittest.main()

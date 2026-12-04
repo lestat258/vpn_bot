@@ -71,7 +71,7 @@
   .payment-filter select { flex:1;min-width:0; }
 }
 </style>
-<div class="page-header">
+<div class="page-header" data-filter-region="payment-heading">
     <h1><i class="fas fa-credit-card"></i> Оплаты и возвраты</h1>
     <div>
         {% if payment_mode == "test" %}
@@ -85,9 +85,9 @@
     </div>
 </div>
 {% if start %}<p style="color:var(--text-secondary);margin:0 0 12px">Период: {{ start[8:] }}.{{ start[5:7] }}.{{ start[:4] }} — {{ end[8:] }}.{{ end[5:7] }}.{{ end[:4] }} (включительно)</p>{% endif %}
-<div class="payment-summary">
+<div class="payment-summary" data-filter-region="payment-summary">
     {% for value,label in [
-      ((stats.gross|ru_money) ~ ' ₽',('Оплачено без возвратов в журнале' if selected=='no_refund' else 'Оплачено · до возвратов')),
+      ((paid_without_refunds|default(0)|ru_money) ~ ' ₽','Оплачено без возвратов'),
       ((stats.completed_refunds|ru_money) ~ ' ₽','Полные возвраты · завершены'),
       (stats.pending|ru_number,'Ожидают оплаты'),(stats.canceled|ru_number,'Отменены'),
       (stats.review|ru_number,'Новые · требуют проверки')] %}
@@ -95,11 +95,11 @@
     {% endfor %}
 </div>
 <details style="color:var(--text-secondary);font-size:13px;margin-bottom:16px"><summary>Как учитываются платежи</summary><p>
-    Фильтр «Оплачены без возвратов» исключает все заказы с зафиксированным полным или частичным возвратом, включая незавершённые. Отсутствие записи о возврате не гарантирует его отсутствие в ЮKassa. Дата — создание заказа, не дата зачисления. Старые возвраты могут быть не учтены.
+    Сумма «Оплачено без возвратов» включает только положительные оплаченные заказы без записи о возврате, независимо от выбранного фильтра. Заказы с любым зарегистрированным возвратом (включая частичный и находящийся на сверке) исключены из этой суммы; точный остаток частичного возврата в журнале не хранится. Полные завершённые возвраты показаны отдельно. Отсутствие записи о возврате не гарантирует его отсутствие в ЮKassa. Дата — создание заказа, не дата зачисления. Старые возвраты могут быть не учтены.
     Режим ЮKassa относится к текущим запросам. Показатели выше учитывают все записи, соответствующие выбранным фильтрам, независимо от страницы, и могут включать операции другого режима.
     Импортированные исторические заказы доступны только для просмотра. Новые заказы определяются по признаку происхождения платежа, независимо от даты и номера.
 </p></details>
-{% if check_result %}
+<div data-filter-region="payment-action-result">{% if check_result %}
 <section class="card payment-result" role="status">
     <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
     {% if check_result.summary %}<p><strong class="badge badge-{{ 'success' if check_result.ok else 'warning' }}">{{ check_result.summary }}</strong></p>{% endif %}
@@ -110,11 +110,11 @@
     {% endfor %}
     </dl>
 </section>
-{% endif %}
+{% endif %}</div>
 <div class="card">
     <div class="card-header" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
-        <form method="get" action="/payments" class="payment-filter">
+        <form method="get" action="/payments" class="payment-filter" data-auto-filter>
             <label for="filter">Фильтр</label>
             <select id="filter" class="form-control" name="filter">
                 {% for key,label in filters.items() %}
@@ -123,7 +123,7 @@
             </select>
             <label for="payment-period">Период заказа</label>
             <select id="payment-period" name="period" class="form-control">
-                {% for key,label in periods.items() %}<option value="{{ key }}"{% if period==key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                {% for key,label in periods.items() %}<option value="{{ key }}"{% if period==key %} selected{% endif %}>{{ "За всё время" if key=="all" else label }}</option>{% endfor %}
             </select>
             <label for="payment-month" data-month>Месяц заказа</label>
             <select id="payment-month" data-month name="month" class="form-control">
@@ -135,14 +135,14 @@
             <label data-custom for="date-start">С</label><input data-custom type="date" id="date-start" name="start" value="{{ start }}" class="form-control">
             <label data-custom for="date-end">По</label><input data-custom type="date" id="date-end" name="end" value="{{ end }}" class="form-control">
             <label for="payment-search">Заказ или покупатель</label>
-            <input id="payment-search" name="q" value="{{ q }}" maxlength="100" class="form-control">
-            <button class="btn btn-primary btn-sm" type="submit">Применить</button>
+            <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control">
+            <button data-filter-fallback class="btn btn-primary btn-sm" type="submit">Применить</button>
             <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
-            <a href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
+            <a data-filter-region="payment-export" href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
             <a href="/export/payments" class="btn btn-secondary btn-sm">Excel · все оплаты</a>
         </form>
     </div>
-    <div class="card-body" style="padding:0">
+    <div class="card-body" data-filter-region="payment-results" style="padding:0">
         <div class="table-wrapper payment-desktop" style="overflow-x:auto">
             <table class="table" style="min-width:940px">
                 <thead><tr><th>Заказ</th><th>Пользователь / тариф</th><th>Сумма</th>
@@ -153,10 +153,10 @@
                     <td><strong>#{{ p.id }}</strong><br>
                         {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                     </td>
-                    <td>{{ p.customer or 'Неизвестно' }}<br><small>{{ p.tariff or '—' }}</small></td>
+                    <td>{{ p.customer or 'Неизвестно' }}<br><small>{{ p.operation_label }}{% if p.tariff_id %} · {{ p.tariff or '—' }}{% endif %}</small></td>
                     <td><strong>{{ p.amount_rub|ru_money }} ₽</strong></td>
                     <td>{{ state(p.payment_display) }}<br>{{ state(p.provider_display) }}</td>
-                    <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Подписка #{{ p.subscription_id }}</small>{% endif %}</td>
+                    <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
                     <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
                     <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}</td>
@@ -171,11 +171,11 @@
         {% for p in payments %}
             <article>
                 <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ p.amount_rub|ru_money }} ₽</strong></header>
-                <p>{{ p.customer or 'Неизвестно' }} · {{ p.tariff or '—' }}</p>
+                <p>{{ p.customer or 'Неизвестно' }} · {{ p.operation_label }}{% if p.tariff_id %} · {{ p.tariff or '—' }}{% endif %}</p>
                 {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                 <dl>
                     <div><dt>ЮKassa</dt><dd>{{ state(p.provider_display) }}</dd></div>
-                    <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Подписка #{{ p.subscription_id }}{% endif %}</dd></div>
+                    <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}{% endif %}</dd></div>
                     <div><dt>Чек ФНС</dt><dd>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</dd></div>
                     <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
                 </dl>
@@ -202,8 +202,12 @@
                 if(el.matches("input,select")){el.disabled=!visible;el.required=visible;}
             });
         }
+        const start=document.getElementById("date-start"),end=document.getElementById("date-end");
+        end.min=select.value==="custom"?start.value:"";
     }
-    select.addEventListener("change",refresh);refresh();
+    select.addEventListener("change",refresh);
+    document.getElementById("date-start").addEventListener("change",refresh);
+    refresh();
 })();
 </script>
 {% endblock %}

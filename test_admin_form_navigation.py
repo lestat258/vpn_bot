@@ -62,12 +62,12 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,
                   duration_days INTEGER,traffic_gb REAL,ip_limit INTEGER,is_active INTEGER DEFAULT 1);
                 INSERT INTO tariffs VALUES(1,'Existing',150,30,0,3,1);
-                CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER,status TEXT);
+                CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER,status TEXT,sub_url TEXT DEFAULT '');
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,
-                    end_date TEXT,server_id INTEGER,xui_client_uid TEXT,xui_subid TEXT,is_active INTEGER,managed_by_vpn4us INTEGER);
+                    end_date TEXT,server_id INTEGER,xui_client_uid TEXT,xui_subid TEXT,is_active INTEGER,managed_by_vpn4us INTEGER,xui_email TEXT);
                 INSERT INTO users VALUES(43,0),(44,1);
-                INSERT INTO subscriptions VALUES(9,43,1,'2099-01-01',1,'uid','subid',1,1);
+                INSERT INTO subscriptions VALUES(9,43,1,'2099-01-01',1,'uid','subid',1,1,'user_demo');
             """)
         self.bot=SimpleNamespace(id=100,send_message=AsyncMock())
         self.vpn=SimpleNamespace(
@@ -91,7 +91,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.env=load_functions("handlers/admin.py",{
             "admin_add_tariff_start","tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip",
             "tariff_number","admin_edit_tariff_select","admin_edit_tariff_start","edit_tariff_field",
-            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit",
+            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_skip",
             "edit_text_start","edit_text_save","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
             "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip",
@@ -109,7 +109,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                  AdminAddKey=AdminAddKey,AdminExtendKey=AdminExtendKey,AdminEditKeyTerms=AdminEditKeyTerms,
                  asyncio=asyncio,XUIClient=Mock(),vpn_service=self.vpn,escape=escape,
                  parent_for=form.parent_for,back_keyboard=form.back_keyboard,CONFIRM_TOKEN=form.CONFIRM_TOKEN,
-                 callback_is_current=form.callback_is_current,private_admin=form.private_admin,FORM_SCREEN=form.FORM_SCREEN,
+                 callback_is_current=form.callback_is_current,private_admin=form.private_admin,FORM_SCREEN=form.FORM_SCREEN,SKIP_TOKEN=form.SKIP_TOKEN,
                  render_screen=form.render_screen))
 
     def set_buttons(self,*values):
@@ -265,6 +265,22 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.call(self.callback)
         self.next.assert_not_awaited()
 
+    async def test_skip_button_preserves_values_and_rejects_replayed_step(self):
+        await self.edit()
+        old=self.state.data[form.SKIP_TOKEN]
+        self.callback.data=old
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.state.current,EditTariff.price.state)
+        self.callback.data=old
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.state.current,EditTariff.price.state)
+        await self.enter("90","edit_tariff_price")
+        for _ in range(3):
+            self.callback.data=self.state.data[form.SKIP_TOKEN]
+            await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertIsNone(self.state.current)
+        self.assertEqual(self.rows(),[(1,"Existing",90.0,30,0.0,3,1)])
+
     async def test_edit_skip_preserves_values_and_saves_last_ip(self):
         await self.edit()
         for name in ("edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic"):
@@ -382,7 +398,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_duplicate_url_does_not_overwrite(self):
         await self.server_to_token()
         with closing(sqlite3.connect(self.db)) as db,db:
-            db.execute("INSERT INTO servers VALUES(1,'Old','https://example.invalid/panel/','old',1,'online')")
+            db.execute("INSERT INTO servers(id,name,url,api_token,is_active,status) VALUES(1,'Old','https://example.invalid/panel/','old',1,'online')")
         await self.enter("fake-token","server_token")
         self.assertEqual(self.servers(),[("Old","https://example.invalid/panel/","old",1,"online")])
 
@@ -506,6 +522,56 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.state.current)
         self.assertEqual(self.servers(),[])
 
+    async def test_edit_tariff_card_accumulates_input_skip_retry_and_back(self):
+        await self.edit()
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Шаг 1 из 5",card)
+        self.assertIn("Название: —",card)
+        self.assertIn("Текущее значение: Existing",card)
+        await self.enter("Новый <тариф>","edit_tariff_name")
+        card=form.render_command.await_args.args[1]
+        self.assertIn("Название: Новый &lt;тариф&gt;",card)
+        self.assertIn("Текущее значение: 150.00 ₽",card)
+        self.callback.data=self.state.data[form.SKIP_TOKEN]
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Цена: 150.00 ₽",card)
+        self.assertIn("Шаг 3 из 5",card)
+        await self.enter("bad","edit_tariff_days")
+        card=form.render_command.await_args.args[1]
+        self.assertIn("Цена: 150.00 ₽",card)
+        self.assertIn("Введите допустимое число",card)
+        await self.enter("40","edit_tariff_days")
+        self.assertIn("Дней: 40",form.render_command.await_args.args[1])
+        await self.press_previous()
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Дней: —",card)
+        self.assertIn("Ранее введено: 40",card)
+        self.assertIn("Текущее значение: 30",card)
+        await self.enter("45","edit_tariff_days")
+        self.assertIn("Дней: 45",form.render_command.await_args.args[1])
+        self.assertEqual(self.rows()[0][3],30)
+        for _ in range(2):
+            self.callback.data=self.state.data[form.SKIP_TOKEN]
+            await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.rows()[0],(1,"Новый <тариф>",150.0,45,0.0,3,1))
+        self.assertIn("Новый &lt;тариф&gt;",form.render_screen.await_args.args[1])
+
+    async def test_add_tariff_card_accumulates_values_without_writing_until_end(self):
+        await self.start()
+        self.assertIn("Шаг 1 из 5",form.render_screen.await_args.args[1])
+        await self.enter("New","tariff_name")
+        self.assertIn("Название: New",form.render_command.await_args.args[1])
+        await self.enter("25.5","tariff_price")
+        self.assertIn("Цена: 25.50 ₽",form.render_command.await_args.args[1])
+        await self.enter("3","tariff_days")
+        await self.enter("0","tariff_traffic")
+        self.assertIn("Трафик: ∞ ГБ",form.render_command.await_args.args[1])
+        self.assertEqual(len(self.rows()),1)
+        await self.enter("0","tariff_ip")
+        self.assertEqual(self.rows()[1],(2,"New",25.5,3,0.0,0,1))
+        self.assertIn("IP: Без ограничений",form.render_command.await_args.args[1])
+
     async def test_add_tariff_back_revises_price(self):
         await self.start()
         await self.enter("New","tariff_name")
@@ -564,7 +630,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.key_callback(self.state.data[form.CONFIRM_TOKEN],"admin_apply_key_operation")
 
     async def test_edit_key_zero_terms_requires_confirm(self):
-        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+        snap=dict(subscription_id=9,owner=43,email="user_demo",fingerprint="hash",end="2099-01-01",
                   traffic_gb=30.0,ip_limit=3,used_bytes=0)
         with patch("admin_key_edit.read",return_value=snap) as read, \
              patch("admin_key_edit.apply",return_value="done") as apply:
@@ -584,7 +650,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
             apply.assert_called_once()
 
     async def test_edit_key_back_and_cancel(self):
-        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+        snap=dict(subscription_id=9,owner=43,email="user_demo",fingerprint="hash",end="2099-01-01",
                   traffic_gb=30.0,ip_limit=3,used_bytes=0)
         with patch("admin_key_edit.read",return_value=snap), \
              patch("admin_key_edit.apply") as apply:
@@ -600,7 +666,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def start_renew(self):
         with closing(sqlite3.connect(self.db)) as db,db:
-            db.execute("INSERT OR IGNORE INTO servers VALUES(1,'Test','https://example.invalid','fake',1,'online')")
+            db.execute("INSERT OR IGNORE INTO servers(id,name,url,api_token,is_active,status) VALUES(1,'Test','https://example.invalid','fake',1,'online')")
         await self.key_callback("admin_extend_key_9","admin_extend_key_start",start=True)
 
     async def renew_confirmation(self):

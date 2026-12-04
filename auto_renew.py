@@ -104,13 +104,15 @@ class AutoRenewManager:
             renewed += 1
             try:
                 from customer_texts import render
+                from subscription_renewal import owned_key_names, display_key_name
+                names=await asyncio.to_thread(owned_key_names,self.db_path,candidate.owner)
                 await self.bot.send_message(
                     chat_id=candidate.owner,
-                    text=render(self.db_path,"text_auto_renew_success",key_id=candidate.subscription_id,
+                    text=render(self.db_path,"text_auto_renew_success",key_id=display_key_name(names.get(candidate.subscription_id)),
                         amount=f"{rubles(candidate.price):.2f}",end_date=new_end.strftime("%d.%m.%Y %H:%M")),
                     parse_mode="HTML",
                      reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"install_key_{candidate.subscription_id}")]])
+                         InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{candidate.subscription_id}")]])
                 )
             except Exception as exc:
                 # Notification failures must never repeat the renewal.

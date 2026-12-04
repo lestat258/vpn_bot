@@ -25,7 +25,7 @@ from callback_navigation import CurrentCallbackNavigation
 from telegram_rate_limit import TelegramRateLimit
 from form_navigation import UserFormNavigation
 from admin_form_navigation import AdminFormNavigation
-from aiogram.types import BotCommand, BotCommandScopeDefault
+from aiogram.types import BotCommand, BotCommandScopeDefault, BotCommandScopeChat
 
 
 from database import init_db, get_setting, get_all_settings
@@ -166,6 +166,9 @@ dp.callback_query.outer_middleware(CurrentCallbackNavigation())
 dp.callback_query.outer_middleware(UserFormNavigation())
 dp.message.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
+from admin_broadcast_flow import BroadcastNavigation
+dp.message.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
+dp.callback_query.outer_middleware(BroadcastNavigation(admin.ADMIN_ID))
 
 # ============================================================
 # КОМАНДЫ БОТА
@@ -174,20 +177,20 @@ dp.callback_query.outer_middleware(AdminFormNavigation(admin.ADMIN_ID))
 async def set_commands():
     """Устанавливает команды для меню бота"""
     commands = [
-        BotCommand(command="start", description="🚀 Запустить бота"),
-        BotCommand(command="menu", description="📋 Показать меню"),
-        BotCommand(command="profile", description="👤 Мой профиль"),
-        BotCommand(command="buy", description="💳 Купить ключ"),
-        BotCommand(command="install", description="📥 Установить VPN"),
-        BotCommand(command="faq", description="❓ Вопросы"),
-        BotCommand(command="referral", description="🎁 Пригласить друга"),
-        BotCommand(command="help", description="🆘 Помощь"),
+        BotCommand(command="start", description="Запустить бота"),
+        BotCommand(command="menu", description="Показать меню"),
+        BotCommand(command="profile", description="Мой профиль"),
+        BotCommand(command="buy", description="Купить ключ"),
+        BotCommand(command="install", description="Установить VPN"),
+        BotCommand(command="faq", description="Вопросы"),
+        BotCommand(command="referral", description="Пригласить друга"),
+        BotCommand(command="help", description="Помощь"),
     ]
     
-    if ADMIN_ID:
-        commands.append(BotCommand(command="admin", description="⚙️ Админ-панель"))
-    
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+    if ADMIN_ID:
+        admin_commands = [*commands, BotCommand(command="admin", description="Админ-панель")]
+        await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=ADMIN_ID))
     logger.info("✅ Команды бота установлены")
 
 # ============================================================
@@ -217,7 +220,7 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-async def on_startup():
+async def on_startup(release_restart_requested=False):
     """Действия при запуске бота"""
     logger.info("=" * 50)
     logger.info("🚀 VPN Bot starting...")
@@ -226,13 +229,21 @@ async def on_startup():
     logger.info("=" * 50)
     
     # Устанавливаем команды
-    await set_commands()
+    try:
+        await set_commands()
+    except Exception as exc:
+        logger.warning("Telegram command registration failed: %s",type(exc).__name__)
     
+    # Routine lifecycle notices are redundant during a locally requested release.
+    from release_screen import planned_restart
+    if release_restart_requested or planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine startup notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о запуске
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🤖 <b>VPN Bot запущен!</b>\n\n"
+            text=f"🤖 <b>VPN4US запущен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n"
                  f"📊 Статус: ✅ Работает",
             parse_mode="HTML"
@@ -245,25 +256,22 @@ async def on_shutdown():
     """Действия при завершении работы бота"""
     logger.info("🛑 VPN Bot shutting down...")
     
+    from release_screen import planned_restart
+    if planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine shutdown notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о остановке
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🛑 <b>VPN Bot остановлен</b>\n\n"
+            text=f"🛑 <b>VPN4US остановлен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
             parse_mode="HTML"
         )
     except Exception:
         pass
     
-    # Закрываем сессию бота
-    await bot.session.close()
-    logger.info("✅ Сессия бота закрыта")
-    
-    # Очищаем временные файлы
-    Config.cleanup()
-    logger.info("✅ Временные файлы очищены")
-    logger.info("👋 Бот остановлен")
+    # Dispatcher closes the network session after all shutdown observers finish.
 
 # ============================================================
 # ЗАПУСК С ПЕРЕЗАПУСКАМИ
@@ -277,18 +285,25 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
         try:
             # The worker is tied to this polling attempt; its queue survives restart.
             from screen_navigation import technical_notice_worker
+            from broadcast_delivery import broadcast_worker
+            from release_screen import worker as release_screen_worker, planned_restart
+            # Snapshot before starting reconciliation: completion can clear the
+            # handoff before aiogram invokes its startup observer.
+            release_restart_requested=planned_restart(bot.id,ADMIN_ID)
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
+            broadcast_task=asyncio.create_task(broadcast_worker(bot))
+            release_task=asyncio.create_task(release_screen_worker(bot,ADMIN_ID))
             try:
                 await dp.start_polling(
                     bot,
-                    on_startup=on_startup,
-                    on_shutdown=on_shutdown,
-                    skip_updates=True,  # Пропускаем старые обновления
                     allowed_updates=["message", "callback_query", "inline_query"],
+                    release_restart_requested=release_restart_requested,
                 )
             finally:
                 cleanup_task.cancel()
-                await asyncio.gather(cleanup_task,return_exceptions=True)
+                broadcast_task.cancel()
+                release_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,release_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:
@@ -327,6 +342,8 @@ def main():
     """Главная функция"""
     try:
         register_handlers()
+        dp.startup.register(on_startup)
+        dp.shutdown.register(on_shutdown)
         
         # Запускаем бота с перезапусками
         asyncio.run(run_bot_with_retry())

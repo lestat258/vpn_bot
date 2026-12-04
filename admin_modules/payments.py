@@ -34,6 +34,9 @@ def csrf_token(request):
 
 
 async def render_journal(request, selected="all", page="1", result=None, *, month="", query="", period="", start="", end=""):
+    # Default only the interactive journal. Explicit filters and legacy
+    # month links retain their meaning; full Excel export stays unfiltered.
+    period = period or ("archive" if month else "month")
     try:
         context = await asyncio.to_thread(load_journal, DB, selected, page, month=month, query=query,period=period,start=start,end=end)
     except ValueError as exc:

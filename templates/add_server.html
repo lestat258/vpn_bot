@@ -11,7 +11,8 @@
         ➕ Новый сервер
     </div>
     <div class="card-body">
-        <form method="POST" action="/servers/add">
+        <form method="POST" action="/servers/add" autocomplete="off">
+            <input type="hidden" name="csrf" value="{{ server_csrf }}">
             <div class="mb-3">
                 <label class="form-label fw-semibold">📛 Название сервера</label>
                 <input type="text" name="name" class="form-control form-control-lg" 
@@ -27,7 +28,7 @@
 
             <div class="mb-3">
                 <label class="form-label fw-semibold">🔑 API Token</label>
-                <input type="text" name="api_token" class="form-control form-control-lg" 
+                <input type="password" autocomplete="new-password" name="api_token" class="form-control form-control-lg" 
                        placeholder="Введите API токен" required>
                 <div class="text-muted small">Токен для доступа к API 3X-UI</div>
             </div>

@@ -41,7 +41,6 @@ from utils import (
     find_subid_by_email,
     has_used_trial,
     get_active_subscriptions,
-    create_vpn_client,
     get_server_link,
     get_user_balance,
     get_tariff_by_id,
@@ -158,7 +157,7 @@ async def install_vpn(message: types.Message):
 @router.message(F.text == "📋 Купить ключ")
 async def buy_key(message: types.Message):
     """Кнопка 'Купить ключ' — показывает тарифы"""
-    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(), parse_mode="HTML")
+    await render_command(message,customer_text(DB_PATH,"text_choose_tariff"), keyboard=get_main_keyboard(message.from_user.id), reply_markup=get_tariffs_keyboard(telegram_id=message.from_user.id), parse_mode="HTML")
 
 @router.message(Command("help"))
 @router.message(Command("faq"))
@@ -276,7 +275,7 @@ async def render_install_choices(callback, device, *, force_select=False):
     if not subs:
         await render_screen(callback.message, 
             customer_text(DB_PATH,"text_install_no_key"),
-            reply_markup=get_tariffs_keyboard(),
+            reply_markup=get_tariffs_keyboard(telegram_id=callback.from_user.id),
             parse_mode="HTML"
         )
         await callback.answer()
@@ -292,10 +291,9 @@ async def render_install_choices(callback, device, *, force_select=False):
     buttons = []
     for sub in subs:
         sub_id, email, end_date, tariff_name, xui_client_uid = sub
-        _, date_label, remaining = expiry_presentation(end_date)
-        term = f"до {date_label}, {remaining.lower()}" if end_date else date_label
+        from subscription_renewal import key_button_label
         buttons.append([types.InlineKeyboardButton(
-            text=f"📦 {tariff_name} ({term})",
+            text=key_button_label(email,end_date),
             callback_data=f"select_device_{device}_{sub_id}"
         )])
 
@@ -340,7 +338,9 @@ async def install_key_platforms(callback: types.CallbackQuery):
     buttons=[[types.InlineKeyboardButton(text=label,callback_data=f"install_platform_{device}_{sid}")]
              for device,label in (("android","🤖 Android"),("ios","🍎 iOS"),("windows","💻 Windows"),("macos","🍎 macOS"))]
     buttons.append([types.InlineKeyboardButton(text="⬅️ К карточке ключа",callback_data=f"key_{sid}")])
-    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nТариф: {escape(sub[2])}\nВыберите платформу:",
+    from subscription_renewal import display_key_name
+    _, expiry, _ = expiry_presentation(sub[1])
+    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nКлюч: {escape(display_key_name(sub[0]))}\nСрок: {expiry}\nВыберите платформу:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
 
@@ -542,6 +542,7 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
     with closing(sqlite3.connect(DB_PATH)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         from promo_reservations import has_open, expire_manual_grant, save_manual_grant, _unexpired
+        from promo_first_purchase import policy_for, first_purchase_reason
         expire_manual_grant(conn,owner)
         c = conn.cursor()
         if has_open(conn,owner):
@@ -561,6 +562,10 @@ async def process_promocode_input(message: types.Message, state: FSMContext):
             pid, percent, amount, valid_until, max_uses, used_count = promo
             if valid_until and not _unexpired(valid_until):
                 error = "❌ Срок действия промокода истёк"
+            elif policy_for(conn,pid) is not None and (reason:=first_purchase_reason(conn,owner)):
+                error = ("Этот промокод действует только на первую покупку."
+                         if reason=="paid" else
+                         "Для применения промокода завершите или отмените предыдущий заказ. Если его состояние неизвестно, обратитесь в поддержку.")
             elif used_count >= max_uses:
                 error = "❌ Промокод уже использован максимальное количество раз"
             elif c.execute("SELECT id FROM promocode_uses WHERE promocode_id=? AND user_id=?", (pid, owner)).fetchone():

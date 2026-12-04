@@ -126,6 +126,9 @@ class ArchiveTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT id,is_active,sub_url,end_date FROM subscriptions").fetchone(),
                              (1,1,"https://sub.invalid/old-sub",self.end))
+            from order_terms import ensure_schema as ensure_order_terms
+            ensure_order_terms(db)
+            db.execute("INSERT INTO checkout_terms VALUES('checkout','pay',10,1,'Paid',30,0,3)")
             db.execute("INSERT INTO payments VALUES('pay',10,1,'pending',120,'native')")
             db.execute("INSERT INTO payment_processing VALUES('pay','processing','verified','none',0)")
         end=restore(self.path,1,10,"pay",1,30,self.factory,clock=lambda:NOW)

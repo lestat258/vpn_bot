@@ -6,7 +6,8 @@
     <a href="/servers/add" class="btn btn-primary">➕ Добавить сервер</a>
 </div>
 
-{% if deleted %}
+{% if request.query_params.get("error") %}<div class="alert alert-danger">{{ request.query_params.get("error") }}</div>{% endif %}
+{% if request.query_params.get("deleted") %}
 <div class="alert alert-success">✅ Сервер удалён</div>
 {% endif %}
 
@@ -14,9 +15,27 @@
 <div class="alert alert-info">🔄 Сервер проверен. Статус: <strong>{{ request.query_params.get('status') }}</strong></div>
 {% endif %}
 
+{% for panel in telemetry|default([]) %}
+<div class="card"><div class="card-header"><strong>{{ panel.name }}</strong> · {{ panel.checked_at|telemetry_time }}</div>
+<div class="card-body">
+  {% for node in panel.cards %}
+  <div class="mb-3">{% if node.name != panel.name %}<strong>{{ node.name }}</strong> · {{ node.role }}{% endif %}<p>{{ node.state }}</p>
+    {% if node.reason %}<p class="text-muted">{{ node.reason }}</p>{% endif %}
+    {% for k,label in [('cpu','CPU'),('memory','RAM'),('disk','Диск')] %}
+    <div class="mb-2">{{ label }}: {{ node[k]|telemetry_metric('%') }}
+    {% if node[k] is not none %}<progress value="{{ node[k] }}" max="100" style="width:100%" aria-label="{{ label }}"></progress>{% endif %}</div>
+    {% endfor %}
+    <p>Онлайн: {{ node.online|telemetry_metric }} · Зарегистрировано: {{ node.registered|telemetry_metric }}</p>
+    <p>Счётчики inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
+  </div>
+  {% endfor %}
+  {% if not panel.nodes_known %}<p>Список подключённых нод не подтверждён.</p>{% elif panel.cards|length == 1 %}<p>Подключённых нод нет.</p>{% endif %}
+  <p class="text-muted">Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3X-UI. Ноды не суммируются.</p>
+</div></div>
+{% endfor %}
 <div class="card">
     <div class="card-header">
-        <b>📋 Список серверов</b>
+        <b>Список настроенных панелей</b>
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
@@ -27,7 +46,7 @@
                         <th style="min-width: 120px;">Название</th>
                         <th style="min-width: 180px;">URL</th>
                         <th style="min-width: 120px;">Статус</th>
-                        <th style="width: 70px;">Онлайн</th>
+                        <th style="width: 70px;">Телеметрия</th>
                         <th style="min-width: 200px;">Действия</th>
                     </tr>
                 </thead>
@@ -42,27 +61,19 @@
                             </span>
                         </td>
                         <td data-label="Статус">
-                            {% if server[4] == 0 %}
-                                <span class="badge bg-secondary">⛔ Отключён</span>
-                            {% elif server[5] == 'online' %}
-                                <span class="badge bg-success">🟢 Работает</span>
-                            {% elif server[5] == 'pending' %}
-                                <span class="badge bg-warning text-dark">⏳ В ожидании</span>
-                            {% elif server[5] == 'timeout' %}
-                                <span class="badge bg-warning text-dark">🟡 Таймаут</span>
-                            {% else %}
-                                <span class="badge bg-danger">🔴 Недоступен</span>
-                            {% endif %}
+                            {{ 'Включена' if server[4] else 'Отключена' }}
                         </td>
-                        <td data-label="Онлайн" class="text-center">{{ (server[6] or 0)|ru_number }}</td>
+                        <td data-label="Телеметрия">См. карточку выше</td>
                         <td data-label="Действия">
                             <form method="POST" action="/servers/check/{{ server[0] }}" style="display:inline;">
+                                <input type="hidden" name="csrf" value="{{ server_csrf }}">
                                 <button type="submit" class="btn btn-sm btn-info">🔄 Проверить</button>
                             </form>
                             <a href="/servers/edit/{{ server[0] }}" class="btn btn-sm btn-warning" aria-label="Редактировать сервер" title="Редактировать сервер">✏️</a>
                             <form method="POST" action="/servers/delete/{{ server[0] }}"
                                   onsubmit="return confirm('Удалить сервер «{{ server[1] }}»?');"
                                   style="display:inline;">
+                                <input type="hidden" name="csrf" value="{{ server_csrf }}">
                                 <button type="submit" class="btn btn-sm btn-danger">🗑</button>
                             </form>
                         </td>

@@ -130,6 +130,15 @@ class RenewalTests(unittest.TestCase):
         self.assertEqual(self.end(),(self.original,3))
         self.assertEqual(len(self.panel.writes),1)
 
+    def test_compact_key_display_keeps_panel_identity(self):
+        from subscription_renewal import display_key_name,key_button_label
+        self.assertEqual(display_key_name("user_alex_a1b2"),"alex_a1b2")
+        self.assertEqual(display_key_name("legacy_user_alex"),"legacy_user_alex")
+        self.assertEqual(key_button_label("user_alex_a1b2","2099-12-31"),"✅ alex_a1b2 · до 31.12.2099")
+        self.assertEqual(key_button_label("user_alex_a1b2",""),"✅ alex_a1b2 · Бессрочно")
+        self.assertIn("истёк 01.01.2000",key_button_label("user_alex_a1b2","2000-01-01"))
+        self.assertTrue(key_button_label("user_alex_a1b2","2099-12-31",active=False).startswith("❌"))
+
     def test_expiry_display(self):
         now=datetime(2026,11,27,12,0,tzinfo=timezone.utc)
         self.assertEqual(expiry_presentation((now-timedelta(minutes=1)).isoformat(),now=now),

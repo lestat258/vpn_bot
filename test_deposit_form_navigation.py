@@ -29,7 +29,7 @@ class DepositFormTests(unittest.IsolatedAsyncioTestCase):
         nav._save((100,42),7,"text")
         self.render=AsyncMock(return_value=self.screen)
         self.command=AsyncMock(return_value=self.screen)
-        self.pay=AsyncMock(return_value="payment keyboard")
+        self.pay=AsyncMock(return_value=("payment keyboard","payment-1"))
         self.next=AsyncMock(return_value="handled")
         self.env=load_functions("handlers/profile.py",
             {"deposit_custom","cancel_custom_deposit","deposit_custom_amount"},

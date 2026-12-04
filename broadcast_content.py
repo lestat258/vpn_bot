@@ -1,0 +1,46 @@
+"""Shared content delivery for text/photo broadcasts and admin-only test sends."""
+from urllib.parse import urlsplit
+
+
+def validate_button(label, url):
+    if not isinstance(label,str) or not isinstance(url,str):
+        raise ValueError("Некорректная кнопка")
+    if len(label)>128 or len(url)>2048:
+        raise ValueError("Слишком длинная кнопка")
+    label,url=label.strip(),url.strip()
+    if not label and not url:
+        return None
+    if not label or not url or len(label.encode("utf-16-le"))//2>64:
+        raise ValueError("Укажите текст кнопки (до 64 символов) и ссылку")
+    if any(ord(c)<32 or ord(c)==127 for c in label+url) or any(c.isspace() for c in url) or "\\" in url:
+        raise ValueError("Некорректный текст или ссылка")
+    try:
+        parts=urlsplit(url)
+        port=parts.port
+        if (parts.scheme!="https" or not parts.hostname or parts.username is not None
+                or parts.password is not None or port not in (None,443)):
+            raise ValueError()
+    except ValueError:
+        raise ValueError("Для кнопки нужна корректная HTTPS-ссылка без логина и пароля") from None
+    return label,url
+
+
+def configured_admin_id(value):
+    """Fail closed: only the configured positive Telegram user ID."""
+    raw=str(value)
+    if not raw.isascii() or not raw.isdigit() or len(raw)>19 or not 0<int(raw)<2**63:
+        raise ValueError("Telegram ID администратора не настроен")
+    return int(raw)
+
+
+async def deliver_content(bot, uid, message, photo=None, button=None):
+    from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+    kwargs={"chat_id":uid,"parse_mode":"HTML"}
+    if button is not None:
+        label,url=validate_button(*button)
+        kwargs["reply_markup"]=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=label,url=url)]])
+    if photo is None:
+        return await bot.send_message(text=message,**kwargs)
+    return await bot.send_photo(photo=BufferedInputFile(photo,filename="broadcast.jpg"),
+                                caption=message or None,**kwargs)

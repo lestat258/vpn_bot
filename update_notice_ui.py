@@ -8,5 +8,5 @@ def update_keyboard(revision=None):
     if revision is not None:
         target=validate_revision(revision)
         rows.append([InlineKeyboardButton(text="🔄 Обновить",callback_data="upd_notice_"+target)])
-    rows.append([InlineKeyboardButton(text="✅ ОК",callback_data="upd_dismiss")])
+    rows.append([InlineKeyboardButton(text="ОК",callback_data="upd_dismiss")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

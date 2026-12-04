@@ -61,12 +61,13 @@ def tx(path):
 def paid_claim(db,payment_id,owner,tariff_id,days):
     row=db.execute("""SELECT p.telegram_id,p.tariff_id,p.amount_rub,p.status,p.origin,
             j.payment_state,j.vpn_state,j.refund_state,j.is_legacy,
-            t.duration_days,t.price_rub,lower(trim(t.name))
+            t.duration_days,lower(trim(t.name))
         FROM payments p JOIN payment_processing j USING(payment_id)
-        JOIN tariffs t ON t.id=p.tariff_id WHERE p.payment_id=?""",(payment_id,)).fetchone()
+        JOIN checkout_terms t ON t.payment_id=p.payment_id AND t.tariff_id=p.tariff_id
+            AND t.telegram_id=p.telegram_id WHERE p.payment_id=?""",(payment_id,)).fetchone()
     if (not row or tuple(row[:2])!=(owner,tariff_id) or row[2]<=0
         or tuple(row[3:9])!=("pending","native","verified","processing","none",0)
-        or row[9]!=days or row[10]<=0 or row[11]=="admin tariff"):
+        or row[9]!=days or row[10]=="admin tariff"):
         raise ValueError("Verified paid renewal claim required")
 
 

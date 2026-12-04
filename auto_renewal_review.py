@@ -45,8 +45,16 @@ def _facts(db, operation_id):
         v.is_active AS server_active,u.is_blocked
         FROM subscriptions s JOIN servers v ON v.id=s.server_id
         JOIN users u ON u.telegram_id=s.telegram_id WHERE s.id=?""",(op["subscription_id"],)).fetchone()
-    if not sub or tuple(sub[k] for k in ("telegram_id","tariff_id","end_date","server_id","xui_client_uid","xui_subid")) != tuple(
-        op[k] for k in ("telegram_id","tariff_id","original_end","server_id","client_uid","client_subid")):
+    original_tariff=op["tariff_id"]
+    if operation_id.startswith("balance-renew:"):
+        if not _exists(db,"manual_balance_renewals"):
+            raise ValueError("Manual balance evidence missing")
+        old=db.execute("SELECT original_tariff_id FROM manual_balance_renewals WHERE operation_id=?",(operation_id,)).fetchone()
+        if not old:
+            raise ValueError("Original tariff missing")
+        original_tariff=old[0]
+    if not sub or tuple(sub[k] for k in ("telegram_id","tariff_id","end_date","server_id","xui_client_uid","xui_subid")) != (
+        op["telegram_id"],original_tariff,op["original_end"],op["server_id"],op["client_uid"],op["client_subid"]):
         raise ValueError("Local subscription differs")
     if (sub["is_active"],sub["managed_by_vpn4us"],sub["server_active"],sub["is_blocked"])!=(1,1,1,0):
         raise ValueError("Administrative state changed")
@@ -130,7 +138,9 @@ def resolve(path, operation_id, outcome, actor, evidence, api_factory, *, verifi
             if outcome=="confirmed":
                 local_end=datetime.fromisoformat(op["original_end"])
                 new_end=datetime.fromtimestamp(op["target_ms"]/1000,tz=local_end.tzinfo).isoformat()
-                db.execute("UPDATE subscriptions SET end_date=? WHERE id=?",(new_end,sid))
+                db.execute("UPDATE subscriptions SET end_date=?,tariff_id=? WHERE id=?",(new_end,op["tariff_id"],sid))
+                from subscription_expiry_evidence import record
+                record(db,sid,new_end,op["target_ms"],"renewal")
                 db.execute("UPDATE auto_renewal_operations SET state='done',updated_at=CURRENT_TIMESTAMP WHERE operation_id=?",
                            (operation_id,))
                 from referral_accrual import record_completed_auto, record_safely
@@ -141,7 +151,8 @@ def resolve(path, operation_id, outcome, actor, evidence, api_factory, *, verifi
                 if not changed:
                     raise ValueError("Duplicate refund")
                 # Do not retry the same cycle or silently re-enable spending.
-                db.execute("UPDATE subscriptions SET auto_renew=0 WHERE id=?",(sid,))
+                if not operation_id.startswith("balance-renew:"):
+                    db.execute("UPDATE subscriptions SET auto_renew=0 WHERE id=?",(sid,))
                 db.execute("UPDATE auto_renewal_operations SET state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE operation_id=?",
                            (operation_id,))
             db.execute("""INSERT INTO auto_renewal_resolutions(operation_id,outcome,actor_id,evidence,observed_ms)

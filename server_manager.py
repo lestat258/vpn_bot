@@ -4,13 +4,12 @@
 
 from runtime_config import DB_PATH
 import sqlite3
+from contextlib import closing
 import logging
 import json
-import requests
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 import re
-from encryption import decrypt
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger('ServerManager')
@@ -22,20 +21,24 @@ class ServerManager:
 
     def get_active_servers(self) -> List[Dict]:
         """Получает список активных серверов"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        c.execute('''
-            SELECT id, name, url, api_token, status, online_count, load_cpu, load_memory, total_traffic_gb, sub_url
-            FROM servers
-            WHERE is_active = 1
-        ''')
-        rows = c.fetchall()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            c = conn.cursor()
+            c.execute('''
+                SELECT id, name, url, api_token, status, online_count, load_cpu, load_memory, total_traffic_gb, sub_url
+                FROM servers
+                WHERE is_active = 1
+            ''')
+            rows = c.fetchall()
+
 
         servers = []
         for row in rows:
-            # Расшифровываем API токен
-            api_token = decrypt(row[3]) if row[3] else None
+            from panel_transport import normalize_api_token
+            try:
+                api_token=normalize_api_token(row[3])
+            except ValueError:
+                logger.warning("Skipping server with unavailable credentials (id=%s)",row[0])
+                continue
             servers.append({
                 'id': row[0],
                 'name': row[1],
@@ -68,20 +71,20 @@ class ServerManager:
 
     def get_server_sub_url(self, server_id):
         """Возвращает URL для подписки сервера из БД"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        c.execute('SELECT sub_url FROM servers WHERE id = ?', (server_id,))
-        row = c.fetchone()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            c = conn.cursor()
+            c.execute('SELECT sub_url FROM servers WHERE id = ?', (server_id,))
+            row = c.fetchone()
+
         return row[0] if row and row[0] else None
 
     def get_sub_url_for_server(self, server_id):
         """Автоматически формирует URL для подписки на основе данных сервера"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        c.execute('SELECT url FROM servers WHERE id = ?', (server_id,))
-        row = c.fetchone()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            c = conn.cursor()
+            c.execute('SELECT url FROM servers WHERE id = ?', (server_id,))
+            row = c.fetchone()
+
 
         if not row:
             return None
@@ -96,137 +99,81 @@ class ServerManager:
 
     def get_sub_url_for_email(self, email):
         """Возвращает URL для подписки по email клиента"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        c.execute('''
-            SELECT s.sub_url
-            FROM servers s
-            JOIN subscriptions sub ON sub.xui_email = ?
-            WHERE s.id = (
-                SELECT sa.server_id
-                FROM server_assignments sa
-                WHERE sa.subscription_id = sub.id
-                LIMIT 1
-            )
-        ''', (email,))
-        row = c.fetchone()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            c = conn.cursor()
+            c.execute('''
+                SELECT s.sub_url
+                FROM servers s
+                JOIN subscriptions sub ON sub.xui_email = ?
+                WHERE s.id = (
+                    SELECT sa.server_id
+                    FROM server_assignments sa
+                    WHERE sa.subscription_id = sub.id
+                    LIMIT 1
+                )
+            ''', (email,))
+            row = c.fetchone()
+
         return row[0] if row and row[0] else None
 
     def check_server_health(self, server_id: int) -> Dict:
-        """Проверяет состояние сервера с таймаутом"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
-        c.execute('SELECT url, api_token, name, sub_url FROM servers WHERE id = ?', (server_id,))
-        server = c.fetchone()
-        conn.close()
-
+        """Legacy health entry point using the shared verified read boundary."""
+        from dashboard_metrics import panel_url_allowed
+        from panel_transport import inbound_snapshot
+        from xui_client import XUIClient
+        with closing(sqlite3.connect(self.db_path)) as db:
+            server=db.execute("SELECT url,api_token,name FROM servers WHERE id=?",(server_id,)).fetchone()
         if not server:
-            return {'status': 'error', 'message': 'Сервер не найден'}
-
-        url, api_token, name, sub_url = server
-
-        # Расшифровываем токен
-        api_token = decrypt(api_token) if api_token else None
-
+            return {"status":"error","message":"Сервер не найден"}
+        url,token,_=server
+        status="error"
+        count=None
+        api=None
         try:
-            session = requests.Session()
-            session.verify = False
-            session.headers.update({
-                'Authorization': f'Bearer {api_token}',
-                'Content-Type': 'application/json'
-            })
-
-            resp = session.get(f"{url}/panel/api/inbounds/list", timeout=3)
-
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get('success'):
-                    total_clients = 0
-                    for inbound in data.get('obj', []):
-                        settings = inbound.get('settings')
-                        if isinstance(settings, str):
-                            settings = json.loads(settings)
-                        clients = settings.get('clients', [])
-                        total_clients += len(clients)
-
-                    conn = sqlite3.connect(self.db_path)
-                    c = conn.cursor()
-                    c.execute('''
-                        UPDATE servers
-                        SET status = 'online',
-                            online_count = ?,
-                            last_check = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                    ''', (total_clients, server_id))
-                    conn.commit()
-                    conn.close()
-
-                    self.save_status_history(server_id, 'online', total_clients, 0, 0)
-
-                    return {
-                        'status': 'online',
-                        'online_count': total_clients,
-                        'message': '✅ Сервер работает'
-                    }
-
-            conn = sqlite3.connect(self.db_path)
-            c = conn.cursor()
-            c.execute('UPDATE servers SET status = "offline", last_check = CURRENT_TIMESTAMP WHERE id = ?', (server_id,))
-            conn.commit()
-            conn.close()
-
-            self.save_status_history(server_id, 'offline', 0, 0, 0)
-
-            return {
-                'status': 'offline',
-                'message': '❌ Сервер не отвечает'
-            }
-
-        except requests.exceptions.Timeout:
-            logger.warning(f"⏱️ Таймаут при проверке сервера {name}")
-            conn = sqlite3.connect(self.db_path)
-            c = conn.cursor()
-            c.execute('UPDATE servers SET status = "timeout", last_check = CURRENT_TIMESTAMP WHERE id = ?', (server_id,))
-            conn.commit()
-            conn.close()
-
-            self.save_status_history(server_id, 'timeout', 0, 0, 0)
-
-            return {
-                'status': 'timeout',
-                'message': '⏱️ Сервер не отвечает (таймаут)'
-            }
-
-        except requests.exceptions.ConnectionError:
-            logger.error(f"🔌 Ошибка соединения с сервером {name}")
-            conn = sqlite3.connect(self.db_path)
-            c = conn.cursor()
-            c.execute('UPDATE servers SET status = "offline", last_check = CURRENT_TIMESTAMP WHERE id = ?', (server_id,))
-            conn.commit()
-            conn.close()
-
-            self.save_status_history(server_id, 'offline', 0, 0, 0)
-
-            return {
-                'status': 'offline',
-                'message': '🔌 Сервер недоступен'
-            }
-
-        except Exception as e:
-            logger.error(f"❌ Ошибка проверки сервера {name}: {e}")
-            conn = sqlite3.connect(self.db_path)
-            c = conn.cursor()
-            c.execute('UPDATE servers SET status = "error", last_check = CURRENT_TIMESTAMP WHERE id = ?', (server_id,))
-            conn.commit()
-            conn.close()
-
-            self.save_status_history(server_id, 'error', 0, 0, 0)
-
-            return {
-                'status': 'error',
-                'message': f'❌ Ошибка: {str(e)[:50]}'
-            }
+            if not panel_url_allowed(url) or not token:
+                raise ValueError("Invalid panel settings")
+            api=XUIClient(url,token,timeout=3,max_retries=1)
+            api.session.trust_env=False
+            rows=inbound_snapshot(api._request("GET","/panel/api/inbounds/list"),require_success=True)
+            if rows is None:
+                status="offline"
+            else:
+                # The historical count is registered clients, NOT live sessions.
+                emails=set()
+                for inbound in rows:
+                    settings=inbound.get("settings")
+                    settings=json.loads(settings) if isinstance(settings,str) else settings
+                    clients=settings.get("clients") if isinstance(settings,dict) else None
+                    if not isinstance(clients,list):
+                        raise ValueError("Invalid client inventory")
+                    for client in clients:
+                        email=client.get("email") if isinstance(client,dict) else None
+                        if not isinstance(email,str) or not email:
+                            raise ValueError("Invalid client identity")
+                        emails.add(email)
+                count=len(emails)
+                status="online"
+        except Exception as exc:
+            logger.warning("Legacy server health check failed: %s",type(exc).__name__)
+        finally:
+            if api is not None:
+                api.session.close()
+        # Do not publish a result for a server edited during the network call.
+        # Status and history are committed together; no network under write lock.
+        with closing(sqlite3.connect(self.db_path,timeout=15)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            current=db.execute("SELECT url,api_token FROM servers WHERE id=?",(server_id,)).fetchone()
+            if current!=(url,token):
+                return {"status":"error","message":"Настройки сервера изменились"}
+            db.execute("""UPDATE servers SET status=?,last_check=CURRENT_TIMESTAMP,
+                          online_count=COALESCE(?,online_count) WHERE id=?""",(status,count,server_id))
+            db.execute("""INSERT INTO server_status_history(server_id,status,online_count,load_cpu,load_memory)
+                          VALUES(?,?,?,?,?)""",(server_id,status,count or 0,0,0))
+        result={"status":status,"message":"API доступен" if status=="online" else "Доступность не подтверждена"}
+        if count is not None:
+            result["online_count"]=count  # compatibility only
+            result["registered_count"]=count
+        return result
 
     def save_status_history(self, server_id: int, status: str, online_count: int, load_cpu: float, load_memory: float):
         """Сохраняет историю статусов сервера"""
@@ -261,25 +208,25 @@ class ServerManager:
 
     def get_server_stats(self, server_id: int) -> Dict:
         """Получает статистику сервера"""
-        conn = sqlite3.connect(self.db_path)
-        c = conn.cursor()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            c = conn.cursor()
 
-        c.execute('''
-            SELECT status, online_count, load_cpu, load_memory, total_traffic_gb, last_check
-            FROM servers WHERE id = ?
-        ''', (server_id,))
-        server = c.fetchone()
+            c.execute('''
+                SELECT status, online_count, load_cpu, load_memory, total_traffic_gb, last_check
+                FROM servers WHERE id = ?
+            ''', (server_id,))
+            server = c.fetchone()
 
-        c.execute('''
-            SELECT status, online_count, load_cpu, load_memory, checked_at
-            FROM server_status_history
-            WHERE server_id = ? AND checked_at > datetime('now', '-24 hours')
-            ORDER BY checked_at DESC
-            LIMIT 24
-        ''', (server_id,))
-        history = c.fetchall()
+            c.execute('''
+                SELECT status, online_count, load_cpu, load_memory, checked_at
+                FROM server_status_history
+                WHERE server_id = ? AND checked_at > datetime('now', '-24 hours')
+                ORDER BY checked_at DESC
+                LIMIT 24
+            ''', (server_id,))
+            history = c.fetchall()
 
-        conn.close()
+
 
         return {
             'current': {

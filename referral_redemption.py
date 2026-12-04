@@ -114,6 +114,9 @@ def active_keys(db,owner,now):
     # Do not select a different key simply because one is under review.
     active=[]
     for sid,end in rows:
+        # A lifetime key cannot benefit from adding days. Do not hide finite keys.
+        if end == "":
+            continue
         try:
             if int(datetime.fromisoformat(end).timestamp()*1000)>now:
                 active.append((sid,end))

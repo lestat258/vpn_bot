@@ -274,6 +274,57 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertEqual(len(self.panel.writes),1)
         self.assertEqual(self.state(),[("done",)])
 
+    def test_renewal_notice_uses_owned_panel_name(self):
+        from auto_renew import AutoRenewManager
+        bot=Mock()
+        bot.send_message=AsyncMock()
+        manager=AutoRenewManager(self.path,bot=bot)
+        with patch("auto_renew.time.time_ns",return_value=NOW*1000000), \
+             patch("auto_renew.XUIClient",self.factory), \
+             patch("auto_renew.get_setting",return_value="42"):
+            asyncio.run(manager.process_renewals())
+        notice=bot.send_message.await_args_list[0].kwargs
+        self.assertEqual(notice["chat_id"],42)
+        self.assertIn("test@example.invalid",notice["text"])
+        self.assertEqual(notice["reply_markup"].inline_keyboard[0][0].callback_data,"notice_install_key_1")
+        self.assertNotIn("№1",notice["text"])
+        self.assertEqual(self.state(),[("done",)])
+
+    def test_balance_payment_button_quote_requires_full_available_amount(self):
+        from manual_balance_renewal import quote, expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        for balance, available in ((0,False),(1,False),(150.24,False),(150.25,True),(200,True)):
+            with self.subTest(balance=balance):
+                self.sql("UPDATE users SET balance=? WHERE telegram_id=42",(balance,))
+                result=quote(self.path,42,1,3,15025,3)
+                self.assertEqual(result,expiry_token(self.end) if available else None)
+        self.assertEqual(self.panel.writes,[])
+        self.assertEqual(self.state(),[])
+        self.assertEqual(self.sql("SELECT count(*) FROM balance_operations"),[(0,)])
+
+    def test_explicit_balance_renewal_and_stale_confirmation(self):
+        from manual_balance_renewal import pay,expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        self.sql("UPDATE settings SET value='false' WHERE key='auto_renew_enabled'")
+        self.sql("UPDATE subscriptions SET auto_renew=0 WHERE id=1")
+        token=expiry_token(self.end)
+        end=pay(self.path,42,1,3,15025,3,token,self.factory,clock=lambda:NOW)
+        self.assertEqual(self.balance(),49.75)
+        self.assertEqual(self.state(),[("done",)])
+        self.assertEqual(len(self.panel.writes),1)
+        with self.assertRaises(ValueError):
+            pay(self.path,42,1,3,15025,3,token,self.factory,clock=lambda:NOW)
+        self.assertEqual(self.balance(),49.75)
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_balance_renewal_rejects_pending_invoice(self):
+        from manual_balance_renewal import pay,expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        self.sql("INSERT INTO payments VALUES('pending-invoice',42,3,'pending')")
+        with self.assertRaises(ValueError):
+            pay(self.path,42,1,3,15025,3,expiry_token(self.end),self.factory,clock=lambda:NOW)
+        self.assert_untouched()
+
     def enable_referral_cash_proof(self):
         self.sql("INSERT INTO settings VALUES('referral_accrual_enabled','true')")
         self.sql("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")

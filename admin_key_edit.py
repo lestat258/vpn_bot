@@ -114,7 +114,7 @@ def read(path, sid, owner, api_factory):
         with closing(sqlite3.connect(path,timeout=15)) as db:
             if not matches(db,sid,key["end_date"],client["expiryTime"],allow_legacy=True):
                 raise ValueError("Local expiry differs from panel")
-        return {"subscription_id": sid, "owner": owner,
+        return {"subscription_id": sid, "owner": owner, "email": key["xui_email"],
                 "fingerprint": fingerprint(key, ids, client),
                 "end": key["end_date"], "expiry_ms":client["expiryTime"],
                 "traffic_gb": client["totalGB"]/(1024**3),

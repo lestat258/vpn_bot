@@ -74,10 +74,10 @@ def preview(path,api_factory):
 
 
 def describe(plan):
-    ids=[p["sid"] for p in plan["plans"]]
-    shown=(", ".join("#"+str(x) for x in ids) if ids else "нет")
+    emails=[p.get("email") or "без имени" for p in plan["plans"]]
+    shown=(", ".join(emails) if emails else "нет")
     return (f"Массовое восстановление\n\n"
-            f"Подтверждённых ключей: {len(ids)}\nКлючи: {shown}\n"
+            f"Подтверждённых ключей: {len(emails)}\nКлючи: {shown}\n"
             f"Исключено из операции: {len(plan['excluded'])}\n"
             f"Отложено до следующей партии: {plan['remaining']}\n\n"
             "Восстанавливайте только случайно удалённые ключи. "
@@ -121,7 +121,7 @@ def apply(path,plan,api_factory):
                 result="MISSING_RESTORE_REVIEW"
             if result!="MISSING_RESTORED":
                 return (f"Восстановлено: {len(done)} из {len(plans)}. "
-                        f"Остановка на ключе №{p['sid']}: проверьте журнал. "
+                        f"Остановка на ключе {p.get('email') or 'без имени'}: проверьте журнал. "
                         f"Не начато: {len(plans)-i-1}. Не повторяйте неподтверждённую операцию.")
-            done.append(p["sid"])
-        return f"Восстановлено: {len(done)} из {len(plans)}. Ключи: "+", ".join("#"+str(s) for s in done)
+            done.append(p.get("email") or "без имени")
+        return f"Восстановлено: {len(done)} из {len(plans)}. Ключи: "+", ".join(done)

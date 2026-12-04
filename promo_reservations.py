@@ -119,7 +119,7 @@ def expire_manual_grant(db,owner):
     return True
 
 
-def _select(db,owner,price):
+def _select(db,owner,price,tariff_id=None,*,expired_manual_value=None):
     """Retain prior policy: first valid reward versus manual, larger wins.
     Equal discounts prefer the reward. Never combine discounts."""
     manual=db.execute("SELECT value FROM settings WHERE key=?",
@@ -133,7 +133,11 @@ def _select(db,owner,price):
         if discount:
             candidate=(discount,"reward",None,row["id"],row["promocode_id"])
             break
-    if manual and manual[0]:
+    if manual and manual[0] and manual[0]!=expired_manual_value:
+        from promo_first_purchase import restricted_grant, first_paid_eligible
+        restricted=restricted_grant(db,owner,manual[0])
+        if restricted is not None and (restricted[1]!=tariff_id or not first_paid_eligible(db,owner)):
+            return candidate
         parts=manual[0].split("|")
         if len(parts)!=2:
             raise ValueError("Invalid manual discount")
@@ -141,6 +145,27 @@ def _select(db,owner,price):
         if discount and (candidate is None or discount>candidate[0]):
             candidate=(discount,"manual",manual[0],None,None)
     return candidate
+
+
+def preview_price(db,owner,tariff_id,price):
+    """Read-only indicative price; never reserve, expire or consume a discount.
+    Caller uses a consistent SQLite snapshot with sqlite3.Row.
+    An outstanding reservation or unsupported zero-price checkout suppresses the quote.
+    """
+    if not _positive_id(owner) or not _positive_id(tariff_id):
+        return None
+    original=kopecks(price,positive=True)
+    if has_open(db,owner):
+        return None
+    expired=None
+    if _table_exists(db,"manual_promo_grants"):
+        grant=db.execute("SELECT value,valid_until FROM manual_promo_grants WHERE telegram_id=?",(owner,)).fetchone()
+        if grant and grant[1] is not None and not _unexpired(grant[1]):
+            expired=grant[0]
+    candidate=_select(db,owner,original,tariff_id,expired_manual_value=expired)
+    if candidate is None or not 0<candidate[0]<original:
+        return None
+    return original-candidate[0]
 
 
 def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscription_id=None,full_price_token=None):
@@ -163,13 +188,21 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
             if tuple(existing[k] for k in ("telegram_id","tariff_id","original_kopecks","action","subscription_id"))!=(owner,tariff_id,original,action,subscription_id):
                 raise ReservationConflict("Checkout identity mismatch")
             return dict(existing),False
+        from tariff_schedule import check_checkout
+        check_checkout(db,tariff_id,original)
+        from order_terms import capture
         if full_price_token is not None:
+            from promo_first_purchase import open_restricted
+            if open_restricted(db,owner):
+                raise ReservationBusy("First-purchase checkout must be reconciled before another payment")
             claim_full_price(db,full_price_token,owner,tariff_id,original,action,subscription_id)
+            capture(db,checkout_id,owner,tariff_id,original)
             return None,False
         if has_open(db,owner):
             raise ReservationBusy("Previous discounted checkout is unresolved")
+        capture(db,checkout_id,owner,tariff_id,original)
         expire_manual_grant(db,owner)
-        candidate=_select(db,owner,original)
+        candidate=_select(db,owner,original,tariff_id)
         if candidate is None:
             return None,False
         discount,kind,manual,reward,promo=candidate
@@ -180,6 +213,11 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
              discount_kopecks,kind,manual_value,reward_id,promocode_id,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')""",
             (checkout_id,owner,tariff_id,action,subscription_id,original,discount,kind,manual,reward,promo))
+        if kind=="manual":
+            from promo_first_purchase import restricted_grant,bind_restricted
+            restricted=restricted_grant(db,owner,manual)
+            if restricted is not None:
+                bind_restricted(db,checkout_id,owner,restricted[0])
         return dict(db.execute("SELECT * FROM promo_reservations WHERE checkout_id=?",(checkout_id,)).fetchone()),True
 
 
@@ -230,6 +268,8 @@ def attach(path,checkout_id,payment_id,metadata,amount):
             raise ReservationConflict("Checkout already bound")
         db.execute("INSERT INTO payments(payment_id,telegram_id,tariff_id,amount_rub,status) VALUES(?,?,?,?,'pending')",
                    (payment_id,row["telegram_id"],row["tariff_id"],str(rubles(payable(row)))))
+        from order_terms import bind
+        bind(db,checkout_id,payment_id)
         db.execute("UPDATE promo_reservations SET payment_id=?,state='attached',updated_at=CURRENT_TIMESTAMP WHERE checkout_id=?",
                    (payment_id,checkout_id))
         return True
@@ -346,6 +386,10 @@ def manual_discount_status(path,owner):
     with closing(sqlite3.connect(path,timeout=15)) as db:
         value=db.execute("SELECT value FROM settings WHERE key=?",(f"promocode_user_{owner}",)).fetchone()
         if not value or not value[0]:
+            return None
+        from promo_first_purchase import restricted_grant,first_paid_eligible
+        restricted=restricted_grant(db,owner,value[0])
+        if restricted is not None and not has_open(db,owner) and not first_paid_eligible(db,owner):
             return None
         deadline=None
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_promo_grants'").fetchone():

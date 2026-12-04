@@ -30,6 +30,77 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
             edit_reply_markup=AsyncMock(),edit_media=AsyncMock(return_value=SimpleNamespace(message_id=mid)),
             answer_photo=AsyncMock(return_value=result))
 
+    def payment_db(self):
+        import sqlite3
+        path=nav.NAV_DB_PATH.parent/"payments.db"
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,status TEXT)")
+            db.executemany("INSERT INTO payments VALUES(?,?,?)",
+                           [("paid",42,"paid"),("pending",42,"pending"),
+                            ("foreign",43,"paid"),("canceled",42,"canceled")])
+        return path
+
+    async def test_checkout_cleanup_is_exact_and_preserves_pending_orders(self):
+        path=self.payment_db()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="pending")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_not_awaited()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="foreign")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_not_awaited()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
+        self.assertIsNone(nav._read(self.key))
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_awaited_once()
+
+    async def test_navigation_reusing_message_cannot_be_deleted_by_old_payment(self):
+        path=self.payment_db()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
+        await nav.render_command(self.message(command=True),"Profile")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_not_awaited()
+        self.assertEqual(nav._read(self.key),(7,"text"))
+
+    async def test_command_checkout_cancellation_removes_only_current_screen(self):
+        path=self.payment_db()
+        await nav.render_command(self.message(command=True,result_id=7),"Checkout",
+                                 checkout_payment_id="canceled")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
+
+    async def test_checkout_cleanup_removes_link_if_telegram_refuses_deletion(self):
+        path=self.payment_db()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
+        self.bot.delete_message.side_effect=TelegramBadRequest(method=None,message="message can't be deleted")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.edit_message_reply_markup.assert_awaited_once_with(chat_id=42,message_id=7,reply_markup=None)
+        self.assertIsNone(nav._read(self.key))
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_awaited_once()
+
+    async def test_checkout_cleanup_retries_after_network_failure(self):
+        path=self.payment_db()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
+        error=TelegramNetworkError(method=None,message="timeout")
+        self.bot.delete_message.side_effect=error
+        self.bot.edit_message_reply_markup.side_effect=error
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.assertEqual(nav._read(self.key),(7,"text"))
+        self.bot.delete_message.side_effect=None
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.assertIsNone(nav._read(self.key))
+        self.assertEqual(self.bot.delete_message.await_count,2)
+
+    async def test_checkout_cleanup_does_not_touch_keyboard_anchor(self):
+        path=self.payment_db()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
+        nav._save_anchor(self.key,7)
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_not_awaited()
+        self.bot.edit_message_reply_markup.assert_not_awaited()
+
     async def test_technical_notice_deleted_after_delay_not_active_screen(self):
         user=self.message(command=True,text="unknown",result_id=9)
         with patch.object(nav.time,"time",return_value=1000):

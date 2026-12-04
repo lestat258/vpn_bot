@@ -16,6 +16,9 @@ class PromoReservationTests(unittest.TestCase):
         self.path=Path(tmp.name)/"db.sqlite"
         with closing(sqlite3.connect(self.path)) as db,db:
             db.executescript("""
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,
+                    traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                INSERT INTO tariffs VALUES(1,'Test',100,30,0,3,1);
                 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE user_promocodes(id INTEGER PRIMARY KEY,user_id INTEGER,promocode_id INTEGER,
                     discount_percent INTEGER,discount_amount REAL,expires_at TEXT,is_used INTEGER,used_at TEXT);
@@ -54,6 +57,32 @@ class PromoReservationTests(unittest.TestCase):
             if status=="canceled" and result in ("released","done"):
                 db.execute("UPDATE payments SET status='canceled' WHERE payment_id=?",(payment,))
             return result
+
+    def preview(self):
+        from promo_reservations import preview_price
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True)) as db:
+            db.row_factory=sqlite3.Row
+            return preview_price(db,42,1,100)
+
+    def test_preview_matches_reservation_without_writing(self):
+        self.reward()
+        self.assertEqual(self.preview(),8000)
+        self.assertEqual(self.query("SELECT name FROM sqlite_master WHERE name='promo_reservations'"),[])
+        self.assertEqual(self.query("SELECT value FROM settings"),[("15|0",)])
+        row,_=self.reserve()
+        self.assertEqual(payable(row),8000)
+        self.assertIsNone(self.preview())
+
+    def test_expired_manual_preview_ignores_only_stale_grant(self):
+        from promo_reservations import ensure_manual_schema,save_manual_grant
+        with closing(sqlite3.connect(self.path)) as db,db:
+            ensure_manual_schema(db)
+            save_manual_grant(db,42,9,"15|0","2000-01-01")
+        self.assertIsNone(self.preview())
+        self.assertEqual(self.query("SELECT value FROM settings"),[("15|0",)])
+        self.reward(percent=10)
+        self.assertEqual(self.preview(),9000)
+        self.assertEqual(payable(self.reserve()[0]),9000)
 
     def test_manual_reserved_not_consumed(self):
         row,new=self.reserve()
@@ -109,6 +138,7 @@ class PromoReservationTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT payment_id FROM payments"),[("old",)])
 
     def test_rounding_to_kopecks(self):
+        self.execute("UPDATE tariffs SET price_rub=10.03 WHERE id=1")
         row,_=reserve(self.path,"fraction",42,1,"10.03")
         self.assertEqual((row["discount_kopecks"],payable(row)),(150,853))
 
