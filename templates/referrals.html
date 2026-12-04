@@ -24,15 +24,16 @@
     <small class="ref-note">Фактическая работа также зависит от защитных переключателей служб.</small>
 </div></div>
 <div class="card">
-<form action="/referrals" method="get" class="ref-filters">
+<form action="/referrals" method="get" class="ref-filters" data-auto-filter>
 <label>Месяц (МСК)<select name="month" class="form-control"><option value="">Всё время</option>{% for m in months %}<option value="{{ m }}"{% if m==month %} selected{% endif %}>{{ m[5:] }}.{{ m[:4] }}</option>{% endfor %}</select></label>
-<label>Имя / username / ID<input name="q" value="{{ q }}" maxlength="100" class="form-control"></label>
+<label>Имя / username / ID<input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control"></label>
 <label>Уровень<select name="level" class="form-control"><option value="">Все</option><option value="0"{% if level=='0' %} selected{% endif %}>Без уровня</option>{% for l in levels %}<option value="{{ l[0] }}"{% if level==l[0]|string %} selected{% endif %}>{{ l[1] }} ({{ l[2] }}%)</option>{% endfor %}</select></label>
 <label>Статус<select name="status" class="form-control">{% for k,v in statuses.items() %}<option value="{{ k }}"{% if k==status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
 {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
-<button class="btn btn-primary" type="submit">Применить</button><a class="btn btn-secondary" href="/referrals">Сбросить</a>
+<button data-filter-fallback class="btn btn-primary" type="submit">Применить</button><a class="btn btn-secondary" href="/referrals">Сбросить</a>
 </form>
 </div>
+<div data-filter-region="referral-results">
 <div class="stats-grid ref-stats">
 {% for n,label in [(totals.owners,'Приглашающих'),(totals.invited,'Приглашено · всего'),(totals.paid,'Действующих платящих' if active_tiers else 'Платящих · всего'),(totals.historical,'Оплачивали ранее'),(totals.legacy,'Импортировано из истории'),(totals.period_earned,'Начислено дней · период'),(totals.period_applied,'Применено дней · период'),(totals.available,'Доступно дней · всего'),(totals.pending,'В обработке · дней')] %}
 <div class="stat-card"><div class="number">{{ n|ru_number }}</div><div class="label">{{ label }}</div></div>
@@ -72,4 +73,5 @@
 {% endif %}</div>
 {% else %}<p class="ref-note">Операций за выбранный период нет.</p>{% endfor %}</div>
 <nav class="ref-pager">Страница {{ event_page }} из {{ event_pages }} {% if event_page>1 %}<a class="btn btn-secondary btn-sm" href="{{ events_previous }}">Назад</a>{% endif %}{% if event_page<event_pages %}<a class="btn btn-secondary btn-sm" href="{{ events_next }}">Далее</a>{% endif %}</nav></div>
+</div>
 {% endblock %}

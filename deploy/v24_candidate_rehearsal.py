@@ -12,7 +12,7 @@ from contextlib import closing
 
 ROOT=Path.cwd()
 BASE="ee5cb83d2d8e387d4556105c9cfb71dd21242cb5"
-TARGET="05c85bbb85c833eb1505fa8faf7a0cfc38793109"
+TARGET="f71cf45c8214294cbaf77d03286dfc648bd41554"
 TRUSTED="b2d98fd0dbc69c0bcd91dcb3e87003ea51a81df4"
 sys.path.insert(0,str(ROOT/"trusted"))
 from release_manifest import source_path,verify_signature

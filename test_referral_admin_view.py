@@ -65,6 +65,14 @@ class ReferralAdminTests(unittest.TestCase):
         self.assertEqual(load_referrals(self.path,month="2026-11",status="activity")["totals"]["owners"],1)
         self.assertEqual(load_referrals(self.path,month="2026-12",status="review")["totals"]["owners"],1)
         self.assertEqual(load_referrals(self.path,query="@other",level="1")["totals"]["owners"],1)
+    def test_referral_owner_id_substring(self):
+        with sqlite3.connect(self.path) as db,db:
+            db.execute("INSERT INTO users VALUES(835903009,'partial','Имя',0,0,'2026-11-01')")
+            db.execute("INSERT INTO users VALUES(900,'child','Friend',0,835903009,'2026-11-01')")
+        data=load_referrals(self.path,query="3009")
+        self.assertEqual([r["id"] for r in data["rows"]],[835903009])
+        self.assertEqual(load_referrals(self.path,query="30%9")["totals"]["owners"],0)
+
     def test_active_tier_separates_history_and_current_clients(self):
         self.add_awards()
         with sqlite3.connect(self.path) as db:

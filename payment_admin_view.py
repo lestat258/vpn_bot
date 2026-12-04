@@ -82,7 +82,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
     period,month,start,end=date_range(period,month,start,end)
     cte = """WITH journal AS (
         SELECT p.id,p.amount_rub,p.status,p.created_at,p.payment_id,p.telegram_id,
-          p.tariff_id,u.first_name AS customer,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
+          p.tariff_id,u.first_name AS customer,__CUSTOMER_USERNAME__ AS customer_username,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
           __ACCESS_STATE__ AS access_state,
@@ -110,10 +110,11 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
     if query:
         needle = query.removeprefix("#").removeprefix("@").casefold()
         if needle:
-            predicates.append("""(CAST(id AS TEXT)=? OR CAST(telegram_id AS TEXT)=?
+            predicates.append("""(instr(CAST(id AS TEXT),?)>0 OR instr(CAST(telegram_id AS TEXT),?)>0
                 OR instr(fold(customer),?)>0
-                OR fold(payment_id)=?)""")
-            args.extend((needle,)*4)
+                OR instr(fold(payment_id),?)>0
+                OR instr(fold(customer_username),?)>0)""")
+            args.extend((needle,)*5)
     predicate = " AND ".join(predicates)
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.row_factory=sqlite3.Row
@@ -123,6 +124,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
         from refund_access import installed
         has_access = installed(db)
         cte=cte.replace(NEW,native_sql(db))
+        cte=cte.replace("__CUSTOMER_USERNAME__", "u.username" if any(r[1]=="username" for r in db.execute("PRAGMA table_info(users)")) else "NULL")
         cte=cte.replace("__ACCESS_JOIN__", "LEFT JOIN refunded_subscription_access a ON a.payment_id=p.payment_id"
                         if has_access else "")
         cte=cte.replace("__ACCESS_STATE__", "a.state" if has_access else "NULL")

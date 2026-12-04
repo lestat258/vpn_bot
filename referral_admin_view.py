@@ -86,7 +86,8 @@ def load_referrals(path, *, month="", query="", level="", status="all", page=1, 
             person=people.get(recipient,dict(id=recipient,username=None,name=None,blocked=False))
             if owner and recipient!=int(owner):
                 continue
-            if query and query.removeprefix("@").casefold() not in (" ".join(str(person.get(k) or "") for k in ("id","username","name"))).casefold():
+            needle=query.removeprefix("@").casefold()
+            if needle and not any(needle in str(person.get(k) or "").casefold() for k in ("id","username","name")):
                 continue
             history=qualified(db,recipient)
             payers=level_payers(db,recipient)

@@ -11,11 +11,11 @@
         <span class="badge bg-secondary">{{ logs|length|ru_number }} записей</span>
     </div>
     <div class="card-body p-0">
-<form method="get" action="/admin-logs" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px">
+<form method="get" action="/admin-logs" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px" data-auto-filter>
 <label>Действие <select name="action" class="form-control"><option value="">Все</option>{% for item in actions %}<option value="{{ item }}" {% if item == action %}selected{% endif %}>{{ {'login':'Вход','logout':'Выход','create_backup':'Создание копии','settings':'Настройки','edit_texts':'Тексты бота','change_credentials':'Логин и пароль'}.get(item,item) }}</option>{% endfor %}</select></label>
 <label>С даты (МСК) <input name="start" type="date" value="{{ start }}" class="form-control"></label>
 <label>По дату (МСК) <input name="end" type="date" value="{{ end }}" class="form-control"></label>
-<button class="btn btn-primary" type="submit">Найти</button><a class="btn" href="/admin-logs">Сбросить</a>
+<button data-filter-fallback class="btn btn-primary" type="submit">Найти</button><a class="btn" href="/admin-logs">Сбросить</a>
 </form>
 <p style="padding:0 14px">Найдено: {{ total|ru_number }} · Страница {{ page|ru_number }} из {{ pages|ru_number }}</p>
         <div class="table-responsive">

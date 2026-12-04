@@ -35,6 +35,17 @@ class AdminUserListTests(unittest.TestCase):
         self.assertEqual(load_users(self.db, query="1001")["count"], 1)
         self.assertEqual(load_users(self.db, query="%")["count"], 0)
 
+    def test_partial_telegram_id_is_literal_and_respects_other_filters(self):
+        with closing(sqlite3.connect(self.db)) as db,db:
+            db.execute("INSERT INTO users VALUES (4,835903009,'Target','Пользователь','2026-11-03 08:00:00',0)")
+            db.execute("INSERT INTO subscriptions VALUES (835903009,1,'2100-01-01')")
+        for query in ("3009","8359","835903009"):
+            self.assertEqual([r[1] for r in load_users(self.db,query=query)["users"]],[835903009])
+        self.assertEqual(load_users(self.db,"active",month="2026-11",query="3009",all_rows=True)["count"],1)
+        self.assertEqual(load_users(self.db,"blocked",query="3009")["count"],0)
+        self.assertEqual(load_users(self.db,query="30_9")["count"],0)
+        self.assertEqual(load_users(self.db,query="30%9")["count"],0)
+
     def test_pagination_reaches_every_user_with_same_timestamp(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executemany("INSERT INTO users VALUES (?,?,NULL,NULL,'2026-11-03 08:00:00',0)",
