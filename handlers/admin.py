@@ -804,7 +804,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         if min(sid,owner)<=0:raise ValueError("Invalid identity")
         expected=await asyncio.to_thread(preview,DB_PATH,sid,owner)
     except Exception:
-        await callback.answer("Принадлежность ключа не подтверждена или есть незавершённые операции. Удаление недоступно.",show_alert=True)
+        await callback.answer("Не удалось подтвердить ключ или завершить операцию по нему. Проверьте незавершённые продления.",show_alert=True)
         return
     token="admin_remove_apply_"+secrets.token_hex(16)
     _delete_confirmation=(token,sid,owner,expected,time.monotonic()+180)
@@ -813,7 +813,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data=f"admin_key_detail_{sid}")]
     ])
     await render_screen(callback.message,
-        f"Удалить ключ {escape(expected[0]['xui_email'].removeprefix('user_'))}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется.",
+        f"Удалить ключ {escape(expected[0]['xui_email'].removeprefix('user_'))}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется. Не оплачивайте ранее выставленные счета на продление этого ключа.",
         reply_markup=kb)
     await callback.answer()
 

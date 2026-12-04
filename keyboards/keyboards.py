@@ -209,10 +209,11 @@ def get_user_keys_admin_keyboard(user_id):
     """Клавиатура списка ключей для админа"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('''
+    from admin_key_removal import visible_clause
+    c.execute(f'''
         SELECT s.id, s.xui_email, s.end_date, s.is_active
         FROM subscriptions s
-        WHERE s.telegram_id = ?
+        WHERE s.telegram_id = ? AND {visible_clause(conn)}
         ORDER BY s.end_date DESC
     ''', (user_id,))
     subs = c.fetchall()

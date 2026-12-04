@@ -40,7 +40,8 @@ def _owned_subscription(db_path, sub_id, telegram_id):
             'SELECT id FROM subscriptions WHERE id=? AND telegram_id=?',
             (sub_id, telegram_id),
         ).fetchone()
-        return int(row[0]) if row else None
+        from admin_key_removal import blocked
+        return int(row[0]) if row and not blocked(db,sub_id) else None
 
 
 def _load_key_name(db_path, sub_id, telegram_id):
@@ -54,6 +55,9 @@ def _load_key_name(db_path, sub_id, telegram_id):
 
 def _active_subscription(db_path, telegram_id):
     with sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True) as db:
+        from admin_key_removal import exists
+        if exists(db) and db.execute("SELECT 1 FROM admin_key_removals WHERE telegram_id=? LIMIT 1",(telegram_id,)).fetchone():
+            raise ValueError("Legacy renewal has no explicit target after key removal")
         row = db.execute('''
             SELECT id FROM subscriptions WHERE telegram_id=? AND is_active=1
              ORDER BY end_date DESC, id DESC LIMIT 1
