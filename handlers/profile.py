@@ -65,7 +65,8 @@ async def profile(message: types.Message, *, callback=None):
     c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1 AND (end_date = "" OR datetime(end_date) > datetime("now"))', (owner,))
     active_subs_count = c.fetchone()[0]
 
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ?', (owner,))
+    from admin_key_removal import visible_clause
+    c.execute(f'SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND {visible_clause(conn,"subscriptions")}', (owner,))
     total_subs_count = c.fetchone()[0]
 
     c.execute('SELECT COUNT(*) FROM users WHERE referrer_id = ?', (owner,))

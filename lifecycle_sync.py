@@ -222,7 +222,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     return receipt
                 if expected_preview is not None and receipt!=expected_preview:
                     raise ValueError("Preview changed")
-                if not repairs_enabled(db):
+                if not (repairs_enabled(db) or (expected_preview is not None and os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1")):
                     return "EXPIRY_DIFFERS"
                 if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
                     raise ValueError("Local state changed")
@@ -257,7 +257,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             api.session.close()
 
 
-def run_cycle(path,api_factory=None,*,repair_cycle=False):
+def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
@@ -271,11 +271,13 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
         with closing(sqlite3.connect(path,timeout=10)) as db:
             db.row_factory=sqlite3.Row
             db.execute("BEGIN")
-            if setting(db,"lifecycle_sync_enabled")=="false":
+            if not manual and setting(db,"lifecycle_sync_enabled")=="false":
                 return {"status":"DISABLED"}
             servers=configured_servers(db)
             rows=[dict(r) for r in db.execute("""SELECT id,telegram_id,server_id,xui_email,xui_client_uid,
                 xui_subid,managed_by_vpn4us,is_active,end_date FROM subscriptions ORDER BY id""")]
+            from admin_key_removal import exists as removal_exists
+            removed={r[0] for r in db.execute("SELECT subscription_id FROM admin_key_removals")} if removal_exists(db) else set()
             enabled=repair_cycle and repairs_enabled(db)
         snapshots={}
         unavailable=[]
@@ -295,14 +297,17 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
         # configuration. Do not mark the overall report complete or authorize
         # scheduled repair simply because all *configured* servers answered.
         configured_ids={server_id for server_id,_,_,_ in servers}
-        missing_ids=sorted({r["server_id"] for r in rows if r["server_id"] not in configured_ids},
+        missing_ids=sorted({r["server_id"] for r in rows if r["id"] not in removed and r["server_id"] not in configured_ids},
                            key=lambda x:(x is None,str(x)))
         complete=bool(snapshots and not unavailable and not missing_ids)
         inventory,unlinked=classify(rows,snapshots)
         local={r["id"]:r for r in rows}
         details=[]
+        recovered=0
         for item in inventory:
             sid=item["subscription_id"]
+            if sid in removed:
+                continue
             row=local[sid]
             status=item["status"]
             from expired_key_restore import state_for
@@ -324,6 +329,25 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False):
                     from missing_key_restore import invalidate
                     with tx(path) as db:
                         invalidate(db,sid)
+            if status=="ABSENT_ON_CHECKED_PANELS" and enabled and complete and row["is_active"]==1 and recovered<10:
+                from missing_key_restore import activated, facts, recover
+                if activated():
+                    try:
+                        with closing(sqlite3.connect(path,timeout=10)) as db:
+                            db.row_factory=sqlite3.Row
+                            original=facts(db,sid,row["telegram_id"],time.time_ns()//1000000)
+                        # A finite, already-consumed quota must never be reset by
+                        # unattended restoration. Leave it for explicit review.
+                        if original[2][0] and original[5]["used_bytes"]>0:
+                            status="RESTORE_QUOTA_REVIEW"
+                        else:
+                            receipt=recover(path,sid,row["telegram_id"],api_factory,preview=True)
+                            recovered+=1
+                            status=recover(path,sid,row["telegram_id"],api_factory,expected_preview=receipt)
+                    except (ValueError,TypeError):
+                        status="ABSENT_ON_CHECKED_PANELS"
+                    except Exception:
+                        status="HELD_OR_UNVERIFIED"
             details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
         report={"status":"OK" if complete else "PARTIAL",
                 "repair_enabled":bool(enabled and complete),

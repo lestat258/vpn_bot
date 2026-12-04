@@ -157,6 +157,18 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
         self.assertFalse(self.posts())
 
+    def test_tombstones_are_ignored_and_manual_scan_works_when_disabled(self):
+        from admin_key_removal import ensure_removal_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_removal_schema(db)
+            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(1,10,2,'done')")
+            db.execute("UPDATE subscriptions SET is_active=0 WHERE id=1")
+            db.execute("INSERT INTO settings VALUES('lifecycle_sync_enabled','false')")
+        self.assertEqual(run_cycle(self.path,self.factory)["status"],"DISABLED")
+        report=run_cycle(self.path,self.factory,manual=True)
+        self.assertEqual(report["subscriptions"],[])
+        self.assertFalse(self.posts())
+
     def test_pending_payment_blocks(self):
         with sqlite3.connect(self.path) as db:db.execute("INSERT INTO payments VALUES('p',10,1,'pending')")
         with self.assertRaises(ValueError):self.one(True)
