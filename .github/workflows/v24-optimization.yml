@@ -41,7 +41,7 @@ jobs:
                       print(f"{path}:{node.lineno}: method-name literal {node.value}")
           PY
       - name: Install pinned application dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt openpyxl==3.1.5
       - name: Isolated UI and updater regression tests
         shell: bash
         run: |
@@ -74,7 +74,8 @@ jobs:
               with tempfile.TemporaryDirectory() as d:
                   data=pathlib.Path(d)/"data"
                   data.mkdir()
-                  run=subprocess.run([sys.executable,"-m","unittest",path.stem],
+                  args=[sys.executable,str(path)] if path.name=="test_stage3_offline.py" else [sys.executable,"-m","unittest",path.stem]
+                  run=subprocess.run(args,
                     env={"PATH":os.environ["PATH"],"HOME":d,"VPN4US_DATA_DIR":str(data),"PYTHONDONTWRITEBYTECODE":"1"},
                     capture_output=True,text=True,timeout=90)
                   output=run.stdout+run.stderr

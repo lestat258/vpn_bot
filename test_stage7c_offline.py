@@ -1,7 +1,10 @@
 import unittest
 import json
 from vpn_creation_guard import CreationPreflightError, gb_to_bytes, assert_absent_on_all_inbounds
-from apply_stage7c import patch_source, PatchMismatch
+import importlib.util
+HISTORICAL_PATCH_AVAILABLE = importlib.util.find_spec("apply_stage7c") is not None
+if HISTORICAL_PATCH_AVAILABLE:
+    from apply_stage7c import patch_source, PatchMismatch
 
 
 # Schematic fixture mimics the audited 7B AST: never reaches network.
@@ -81,6 +84,7 @@ class GuardTests(unittest.TestCase):
         for x in (True, 'not-number', 'NaN', 'Infinity'):
             with self.subTest(x=x), self.assertRaises(CreationPreflightError):
                 gb_to_bytes(x)
+    @unittest.skipUnless(HISTORICAL_PATCH_AVAILABLE, "Historical patch script absent from repository")
     def test_patch_compiles_and_no_fallback(self):
         updated=patch_source(FIXTURE)
         compile(updated,'fixture','exec')
@@ -90,12 +94,15 @@ class GuardTests(unittest.TestCase):
         self.assertIn('gb_to_bytes(traffic_gb)',updated)
         self.assertIn('confirm_vless_client, xui',updated)
         self.assertNotIn('logger.info(f"subId: {subid}")',updated)
+    @unittest.skipUnless(HISTORICAL_PATCH_AVAILABLE, "Historical patch script absent from repository")
     def test_repeat_fails(self):
         with self.assertRaises(PatchMismatch):
             patch_source(patch_source(FIXTURE))
+    @unittest.skipUnless(HISTORICAL_PATCH_AVAILABLE, "Historical patch script absent from repository")
     def test_fallback_changed_fails(self):
         with self.assertRaises(PatchMismatch):
             patch_source(FIXTURE.replace('xui.attach_client_to_inbounds', 'xui.another_thing'))
+    @unittest.skipUnless(HISTORICAL_PATCH_AVAILABLE, "Historical patch script absent from repository")
     def test_different_traffic_fails(self):
         with self.assertRaises(PatchMismatch):
             patch_source(FIXTURE.replace('int(traffic_gb or 0)', 'traffic_gb'))
