@@ -189,10 +189,17 @@ async def show_key_detail(callback: types.CallbackQuery):
     await render_key_detail(callback, sub_id)
 
 
-async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
+async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin_view=False):
+    if admin_view:
+        from admin_form_navigation import private_admin, callback_is_current
+        from admin_key_removal import status as removal_status
+        if (not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
+                or await asyncio.to_thread(removal_status,DB_PATH,sub_id)):
+            await callback.answer("Карточка недоступна.",show_alert=True)
+            return
     sub = get_subscription_details(sub_id)
 
-    if not sub or sub[8] != callback.from_user.id:
+    if not sub or (not admin_view and sub[8] != callback.from_user.id):
         await render_screen(callback.message, "❌ Подписка не найдена", parse_mode="HTML")
         return
 
@@ -203,7 +210,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
     ip_limit = tariff[5] if tariff else 3
     from manual_key_terms import effective_limits
     traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
-    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, callback.from_user.id))
+    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -214,12 +221,12 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT auto_renew,is_active FROM subscriptions WHERE id = ? AND telegram_id=?', (sub_id,callback.from_user.id))
+    c.execute('SELECT auto_renew,is_active FROM subscriptions WHERE id = ? AND telegram_id=?', (sub_id,user_id))
     auto_renew_row = c.fetchone()
     conn.close()
     auto_renew_enabled = auto_renew_row[0] == 1 if auto_renew_row else False
     auto_renew_text = "✅" if auto_renew_enabled else "❌"
-    user_balance = get_user_balance(callback.from_user.id)
+    user_balance = get_user_balance(user_id)
 
     available = bool(auto_renew_row and auto_renew_row[1] == 1)
     current = current and available
@@ -233,6 +240,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int):
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data="my_keys")],
         [types.InlineKeyboardButton(text="🏠 На главную", callback_data="back_to_main")]
     ])
+    if admin_view:
+        buttons = [[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
     status_label = ("Истекает" if current else "Истёк" if available else "Окончание")
     remaining_label = ("Осталось: " + remaining if current else

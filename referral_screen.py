@@ -31,7 +31,7 @@ def screen(path,user_id,username,page):
         for i,(target,label,percent) in enumerate(s["levels"],1):
             mark="✅" if target<=s["paid"] else "🔒"
             suffix=" — ваш уровень" if target==threshold else ""
-            lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nОт {target} платящих друзей")
+            lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nПлатящих друзей: от {target}")
         lines.extend(["",render(path,"text_referral_terms")])
         return "\n".join(lines)+policy_note,keyboard(back)
     if page=="history":
@@ -66,7 +66,7 @@ def screen(path,user_id,username,page):
         elif len(choices)>1:
             text+="\n\nВыберите основной ключ для бонусов."
         else:
-            text+="\n\nНет действующего ключа. Бонусы сохраняются."
+            text+="\n\nНет доступного срочного ключа для бонусного продления. Бонусы сохраняются."
         buttons=[("🔑 Выбрать основной ключ","referral_primary")] if choices and (len(choices)>1 or selected is not None) else []
         return spend_text(text),keyboard(*buttons,back)
     if page=="primary":
@@ -89,7 +89,7 @@ def screen(path,user_id,username,page):
         filled=min(10,s["paid"]*10//target)
         lines.extend([f"Следующий уровень: <b>{escape(label)}</b> ({percent}%)",
                       "▓"*filled+"░"*(10-filled)+f" {s['paid']}/{target}",
-                      f"Ещё {target-s['paid']} платящих друзей до повышения."])
+                      f"До повышения — ещё {target-s['paid']}."])
     else:
         lines.append("🏆 Достигнут максимальный уровень!")
     text=render(path,"text_referral_main",level=name,rate=rate,invited=s["invited"],paid=s["paid"],

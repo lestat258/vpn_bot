@@ -189,7 +189,8 @@ async def admin_key_detail(callback: types.CallbackQuery):
     extend = [[types.InlineKeyboardButton(text="🔄 Продлить", callback_data=f"admin_extend_key_{sub_id}")]] if end_date and not removed else []
     delete = [] if removed else [[types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"admin_delete_key_confirm_{sub_id}|{user_id}")]]
     edit = [] if removed else [[types.InlineKeyboardButton(text="✏️ Изменить параметры", callback_data=f"admin_edit_key_terms_{sub_id}|{user_id}")]]
-    kb = types.InlineKeyboardMarkup(inline_keyboard=extend + edit + delete + [
+    show = [] if removed else [[types.InlineKeyboardButton(text="Показать карточку ключа", callback_data=f"admin_show_key_{sub_id}")]]
+    kb = types.InlineKeyboardMarkup(inline_keyboard=show + extend + edit + delete + [
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data=f"user_list_keys_{user_id}")]
     ])
 
@@ -199,6 +200,24 @@ async def admin_key_detail(callback: types.CallbackQuery):
         parse_mode="HTML"
     )
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin_show_key_"))
+async def admin_show_key(callback: types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа.",show_alert=True)
+        return
+    try:
+        sid=int(callback.data.removeprefix("admin_show_key_"))
+        if not 0<sid<2**63:
+            raise ValueError
+    except ValueError:
+        await callback.answer("Некорректный ключ.",show_alert=True)
+        return
+    from .profile import render_key_detail
+    await render_key_detail(callback,sid,admin_view=True)
+    await callback.answer()
+
 
 def admin_issue_tariff(tariff_id):
     from web_key_issue import selected_tariff

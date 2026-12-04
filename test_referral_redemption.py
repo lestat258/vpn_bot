@@ -224,6 +224,20 @@ class RedemptionTests(unittest.TestCase):
     def add_second_key(self):
         self.sql("INSERT INTO subscriptions SELECT 9,telegram_id,server_id,tariff_id,end_date,xui_email,xui_client_uid,xui_subid,is_active,managed_by_vpn4us FROM subscriptions")
 
+    def test_lifetime_key_does_not_hide_finite_keys(self):
+        from referral_redemption import key_choices, select_primary
+        self.add_second_key()
+        self.sql("UPDATE subscriptions SET end_date='' WHERE id=9")
+        self.assertEqual(key_choices(self.path,42,NOW), ([(1,self.end)],None))
+        with self.assertRaises(ValueError):
+            select_primary(self.path,42,9,NOW)
+
+    def test_invalid_finite_date_still_fails_closed(self):
+        from referral_redemption import key_choices
+        self.add_second_key()
+        self.sql("UPDATE subscriptions SET end_date='broken' WHERE id=9")
+        self.assertEqual(key_choices(self.path,42,NOW), ([],None))
+
     def test_primary_selection_enables_automatic_application_with_multiple_keys(self):
         from referral_redemption import select_primary, key_choices
         self.add_second_key()

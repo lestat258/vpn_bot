@@ -91,7 +91,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.env=load_functions("handlers/admin.py",{
             "admin_add_tariff_start","tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip",
             "tariff_number","admin_edit_tariff_select","admin_edit_tariff_start","edit_tariff_field",
-            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit",
+            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_skip",
             "edit_text_start","edit_text_save","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
             "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip",
@@ -109,7 +109,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                  AdminAddKey=AdminAddKey,AdminExtendKey=AdminExtendKey,AdminEditKeyTerms=AdminEditKeyTerms,
                  asyncio=asyncio,XUIClient=Mock(),vpn_service=self.vpn,escape=escape,
                  parent_for=form.parent_for,back_keyboard=form.back_keyboard,CONFIRM_TOKEN=form.CONFIRM_TOKEN,
-                 callback_is_current=form.callback_is_current,private_admin=form.private_admin,FORM_SCREEN=form.FORM_SCREEN,
+                 callback_is_current=form.callback_is_current,private_admin=form.private_admin,FORM_SCREEN=form.FORM_SCREEN,SKIP_TOKEN=form.SKIP_TOKEN,
                  render_screen=form.render_screen))
 
     def set_buttons(self,*values):
@@ -264,6 +264,22 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.set_buttons(self.callback.data)
         await self.call(self.callback)
         self.next.assert_not_awaited()
+
+    async def test_skip_button_preserves_values_and_rejects_replayed_step(self):
+        await self.edit()
+        old=self.state.data[form.SKIP_TOKEN]
+        self.callback.data=old
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.state.current,EditTariff.price.state)
+        self.callback.data=old
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.state.current,EditTariff.price.state)
+        await self.enter("90","edit_tariff_price")
+        for _ in range(3):
+            self.callback.data=self.state.data[form.SKIP_TOKEN]
+            await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertIsNone(self.state.current)
+        self.assertEqual(self.rows(),[(1,"Existing",90.0,30,0.0,3,1)])
 
     async def test_edit_skip_preserves_values_and_saves_last_ip(self):
         await self.edit()

@@ -1,5 +1,6 @@
 from runtime_config import DB_PATH
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
+from admin_form_navigation import SKIP_TOKEN, private_admin, callback_is_current
 from screen_navigation import render_screen
 from contextlib import closing
 from html import escape
@@ -155,53 +156,53 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
           f"📊 Трафик: {tariff[4] or '∞'} ГБ\n"
           f"📱 IP: {tariff[5]}\n"
           f"📊 Статус: {'✅ Активен' if tariff[6] else '❌ Неактивен'}\n\n"
-          "Введите новое название или /skip для пропуска:")
+          "Введите новое название:")
     await form_begin(callback,state,EditTariff.name,text,fields={"tariff_id":tariff_id,"tariff":tariff})
 
 
-async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=False,minimum=0):
+async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=False,minimum=0,callback=None):
     data=await state.get_data()
     try:
-        value=data['tariff'][index] if message.text=="/skip" else tariff_number(message.text,integer=integer,minimum=minimum)
+        value=data['tariff'][index] if callback is not None or message.text=="/skip" else tariff_number(message.text,integer=integer,minimum=minimum)
     except (ValueError,TypeError,OverflowError):
-        await form_retry(message,state,"❌ Введите допустимое число или /skip.")
+        await form_retry(message,state,"❌ Введите допустимое число.")
         return
-    await form_step(message,state,target,prompt,**{field:value})
+    await form_step(message,state,target,prompt,callback=callback,**{field:value})
 
 
 @router.message(EditTariff.name)
-async def edit_tariff_name(message: types.Message, state: FSMContext):
+async def edit_tariff_name(message: types.Message, state: FSMContext, *, callback=None):
     data=await state.get_data()
-    name=data['tariff'][1] if message.text=="/skip" else message.text.strip()
-    await form_step(message,state,EditTariff.price,"💰 Введите новую цену (или /skip):",name=name)
+    name=data['tariff'][1] if callback is not None or message.text=="/skip" else message.text.strip()
+    await form_step(message,state,EditTariff.price,"💰 Введите новую цену:",callback=callback,name=name)
 
 
 @router.message(EditTariff.price)
-async def edit_tariff_price(message: types.Message, state: FSMContext):
-    await edit_tariff_field(message,state,EditTariff.days,"📅 Введите новое количество дней (или /skip):",
-        "price",2)
+async def edit_tariff_price(message: types.Message, state: FSMContext, *, callback=None):
+    await edit_tariff_field(message,state,EditTariff.days,"📅 Введите новое количество дней:",
+        "price",2,callback=callback)
 
 
 @router.message(EditTariff.days)
-async def edit_tariff_days(message: types.Message, state: FSMContext):
-    await edit_tariff_field(message,state,EditTariff.traffic,"📊 Введите новый трафик (ГБ, 0 = ∞) (или /skip):",
-        "days",3,integer=True,minimum=1)
+async def edit_tariff_days(message: types.Message, state: FSMContext, *, callback=None):
+    await edit_tariff_field(message,state,EditTariff.traffic,"📊 Введите новый трафик (ГБ, 0 = ∞):",
+        "days",3,integer=True,minimum=1,callback=callback)
 
 
 @router.message(EditTariff.traffic)
-async def edit_tariff_traffic(message: types.Message, state: FSMContext):
-    await edit_tariff_field(message,state,EditTariff.ip_limit,"📱 Введите новый лимит IP (или /skip):",
-        "traffic",4)
+async def edit_tariff_traffic(message: types.Message, state: FSMContext, *, callback=None):
+    await edit_tariff_field(message,state,EditTariff.ip_limit,"📱 Введите новый лимит IP:",
+        "traffic",4,callback=callback)
 
 
 @router.message(EditTariff.ip_limit)
-async def edit_tariff_ip_limit(message: types.Message, state: FSMContext):
+async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, callback=None):
     data=await state.get_data()
     old=data['tariff']
     try:
-        ip_limit=old[5] if message.text=="/skip" else tariff_number(message.text,integer=True)
+        ip_limit=old[5] if callback is not None or message.text=="/skip" else tariff_number(message.text,integer=True)
     except (ValueError,TypeError,OverflowError):
-        await form_retry(message,state,"❌ Введите допустимое целое число или /skip.")
+        await form_retry(message,state,"❌ Введите допустимое целое число.")
         return
     name,price,days,traffic=(data.get(k,old[i]) for k,i in (("name",1),("price",2),("days",3),("traffic",4)))
     try:
@@ -209,15 +210,34 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext):
         name,price,days,traffic,ip_limit,_=update_tariff(
             DB_PATH,data['tariff_id'],name,price,days,traffic,ip_limit,expected=old)
     except ValueError as exc:
-        await form_finish(message,state,str(exc))
+        await form_finish(message,state,str(exc),callback=callback)
         return
     except (sqlite3.Error,OverflowError):
         logging.exception("Admin tariff update failed")
-        await form_finish(message,state,"Не удалось подтвердить обновление тарифа. Проверьте список.")
+        await form_finish(message,state,"Не удалось подтвердить обновление тарифа. Проверьте список.",callback=callback)
         return
     await form_finish(message,state,
         f"✅ Тариф обновлён!\n\n📛 Название: {name}\n💰 Цена: {price} ₽\n"
-        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit}")
+        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit}",callback=callback)
+
+
+@router.callback_query(F.data.startswith("admin_form_skip_"))
+async def edit_tariff_skip(callback: types.CallbackQuery, state: FSMContext):
+    fields=await state.get_data()
+    current=await state.get_state()
+    handler={
+        EditTariff.name.state:edit_tariff_name,
+        EditTariff.price.state:edit_tariff_price,
+        EditTariff.days.state:edit_tariff_days,
+        EditTariff.traffic.state:edit_tariff_traffic,
+        EditTariff.ip_limit.state:edit_tariff_ip_limit,
+    }.get(current)
+    if (handler is None or not private_admin(callback,ADMIN_ID)
+            or not callback_is_current(callback) or callback.data!=fields.get(SKIP_TOKEN)):
+        await callback.answer("Кнопка устарела.",show_alert=True)
+        return
+    await handler(callback.message,state,callback=callback)
+    await callback.answer()
 
 
 @router.callback_query(F.data == "admin_delete_tariff")

@@ -43,6 +43,8 @@ def parent_for(current, fields):
 PROMPT = "admin_form_prompt"
 HISTORY = "admin_form_history"
 BACK_TOKEN = "admin_form_back"
+SKIP_TOKEN = "admin_form_skip_token"
+TARIFF_SKIP_STATES = {s.state for s in EditTariff.__all_states__ if s.state != SELECT}
 SELECT_KEYBOARD = "admin_form_select_keyboard"
 CONFIRM_TOKEN = "admin_form_confirm_token"
 STATES = {s.state:s for group in (AddTariff,EditTariff,EditText,AddServer,SendMessageToUser,AdminAddKey,AdminExtendKey,AdminEditKeyTerms,AdminDeposit,AdminWithdraw)
@@ -66,6 +68,8 @@ def active_keyboard(current,fields):
     buttons=[]
     if fields.get(HISTORY):
         buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=fields[BACK_TOKEN])])
+    if current in TARIFF_SKIP_STATES:
+        buttons.insert(0,[types.InlineKeyboardButton(text="Пропустить",callback_data=fields[SKIP_TOKEN])])
     if current in CONFIRM_STATES:
         buttons.insert(0,[types.InlineKeyboardButton(text="✅ Подтвердить",callback_data=fields[CONFIRM_TOKEN])])
     if current in SELECT_STATES and fields.get(SELECT_KEYBOARD):
@@ -78,6 +82,7 @@ def active_keyboard(current,fields):
 
 
 def new_back_token(fields):
+    fields[SKIP_TOKEN]="admin_form_skip_"+secrets.token_hex(12)
     if fields.get(HISTORY):
         fields[BACK_TOKEN]="admin_form_back_"+secrets.token_hex(12)
     else:
@@ -87,7 +92,7 @@ def new_back_token(fields):
 
 def snapshot(current,fields):
     return {"state":current,"data":{k:v for k,v in fields.items()
-            if k not in (HISTORY,BACK_TOKEN,FORM_SCREEN,CONFIRM_TOKEN)}}
+            if k not in (HISTORY,BACK_TOKEN,FORM_SCREEN,CONFIRM_TOKEN,SKIP_TOKEN)}}
 
 
 async def go_back(callback,state,current,fields):
@@ -163,7 +168,7 @@ async def begin(callback, state, target, text, *, fields=None, keyboard=None):
     await callback.answer()
 
 
-async def step(message, state, target, text, **fields):
+async def step(message, state, target, text, *, callback=None, **fields):
     current=await state.get_state()
     old=await state.get_data()
     data={**old,**fields,PROMPT:text,HISTORY:[*old.get(HISTORY,[]),snapshot(current,old)]}
@@ -171,8 +176,12 @@ async def step(message, state, target, text, **fields):
         prefix="admin_balance_apply_" if target.state in BALANCE_CONFIRM_STATES else "admin_key_apply_"
         data[CONFIRM_TOKEN]=prefix+secrets.token_hex(12)
     new_back_token(data)
-    await render_command(message,text,reply_markup=active_keyboard(target.state,data))
-    data[FORM_SCREEN]=tracked_id(message,command=True)
+    if callback is not None:
+        await render_screen(callback.message,text,reply_markup=active_keyboard(target.state,data))
+        data[FORM_SCREEN]=tracked_id(callback.message,command=False)
+    else:
+        await render_command(message,text,reply_markup=active_keyboard(target.state,data))
+        data[FORM_SCREEN]=tracked_id(message,command=True)
     await state.set_data(data)
     await state.set_state(target)
 
@@ -187,13 +196,16 @@ async def retry(message, state, error):
     await state.set_data(data)
 
 
-async def finish(message, state, text, *, clean_cancel=False):
+async def finish(message, state, text, *, clean_cancel=False, callback=None):
     current = await state.get_state()
     parent = parent_for(current, await state.get_data())
     # Clear before displaying result: an ambiguous Telegram response must not
     # repeat an already committed administrative operation.
     await state.clear()
-    await render_command(message, text, reply_markup=back_keyboard(parent), clean_cancel=clean_cancel)
+    if callback is not None:
+        await render_screen(callback.message,text,reply_markup=back_keyboard(parent))
+    else:
+        await render_command(message, text, reply_markup=back_keyboard(parent), clean_cancel=clean_cancel)
 
 
 class AdminFormNavigation(BaseMiddleware):
@@ -216,7 +228,7 @@ class AdminFormNavigation(BaseMiddleware):
             select = value.startswith(("admin_edit_tariff_select_","admin_tariff_select_"))
             start = value in STARTS or value.startswith(("edittext_", "user_send_message_","user_add_key_","admin_extend_key_","admin_edit_key_terms_","user_deposit_","user_withdraw_"))
             if current not in PARENTS:
-                if value.startswith(("admin_form_back_","admin_key_apply_","admin_balance_apply_","admin_balance_cancel_")):
+                if value.startswith(("admin_form_back_","admin_form_skip_","admin_key_apply_","admin_balance_apply_","admin_balance_cancel_")):
                     await event.answer("Форма уже закрыта. Откройте её заново.",show_alert=True)
                     return
                 if start or select:
@@ -237,6 +249,11 @@ class AdminFormNavigation(BaseMiddleware):
                     await event.answer("Кнопка устарела.",show_alert=True)
                     return
                 await go_back(event,state,current,fields)
+                return
+            if value.startswith("admin_form_skip_"):
+                if current in TARIFF_SKIP_STATES and value==fields.get(SKIP_TOKEN):
+                    return await handler(event,data)
+                await event.answer("Кнопка устарела.",show_alert=True)
                 return
             if value == parent_for(current, fields):
                 await state.clear()

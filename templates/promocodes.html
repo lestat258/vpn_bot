@@ -123,7 +123,9 @@
                         </td>
                         <td data-label="Использовано">{{ promo[6]|ru_number }}/{{ promo[5]|ru_number }}</td>
                         <td data-label="Статус">
-                            {% if promo[8] == 1 %}
+                            {% if promo[8] == 1 and promo[5] is not none and promo[5] > 0 and promo[6] >= promo[5] %}
+                            <span class="badge badge-secondary">Лимит исчерпан</span>
+                            {% elif promo[8] == 1 %}
                             <span class="badge badge-success">Активен</span>
                             {% else %}
                             <span class="badge badge-danger">Неактивен</span>
