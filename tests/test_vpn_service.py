@@ -86,7 +86,7 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
             {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, *, retries=1):
             if path == '/panel/api/clients/add':
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
