@@ -137,7 +137,7 @@ def get_keys_keyboard(telegram_id):
         status = "✅" if current else "❌"
         term = f"{'до' if current else 'истёк'} {date_label}" if end_date else date_label
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {tariff_name} ({term})",
+            text=f"{status} {email or 'Без имени'} · {tariff_name} · {term}",
             callback_data=f"key_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")])

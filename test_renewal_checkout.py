@@ -82,10 +82,13 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                  expiry_presentation=expiry_presentation,escape=escape,get_tariffs_keyboard=kb,
                  render_screen=AsyncMock(),
                  types=SimpleNamespace(CallbackQuery=object)))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='key-two' WHERE id=2")
         self.callback.data="renew_from_key_2"
         await env["renew_from_key"](self.callback)
         kb.assert_called_once_with(subscription_id=2,telegram_id=42)
-        self.assertIn("№2",env["render_screen"].await_args.args[1])
+        self.assertIn("key-two",env["render_screen"].await_args.args[1])
 
     async def test_keyboards_keep_target_and_buy_separate(self):
         env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
@@ -194,6 +197,9 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO subscriptions VALUES(6,42,1,1,'2099-04-01',1,0);
                 INSERT INTO subscriptions VALUES(7,42,1,3,'2099-05-01',1,1);
             """)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='key-' || id")
         render=AsyncMock()
         env=load_functions("handlers/profile.py",{"expiry_renewal_choices","expiry_renew_select"},
             dict(DB_PATH=self.path,sqlite3=sqlite3,asyncio=asyncio,
@@ -206,8 +212,8 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actions,["renew_from_key_7","renew_from_key_4","extend_tariff_1_1",
                                   "extend_tariff_1_2","back_to_profile"])
         self.assertEqual([row[0].text for row in buttons[:-1]],[
-            "🔑 №7 · до 01.05.2099","🔑 №4 · до 01.02.2099",
-            "🔑 №1 · до 01.01.2099","🔑 №2 · истёк 01.01.2000"])
+            "🔑 key-7 · до 01.05.2099","🔑 key-4 · до 01.02.2099",
+            "🔑 key-1 · до 01.01.2099","🔑 key-2 · истёк 01.01.2000"])
         self.pay.assert_not_awaited()
         self.callback.data=actions[3]
         await self.env["handle_direct_renewal"](self.callback)
@@ -287,7 +293,12 @@ class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0")
             db.execute("INSERT INTO subscriptions VALUES(4,42,1,2,'2099-01-01',1,1,0)")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='key-' || id")
         text,kb=env["autorenew_content"](42)
+        self.assertIn("key-1",kb["inline_keyboard"][0][0]["text"])
+        self.assertIn("недоступно",text)
         actions=[r[0]["callback_data"] for r in kb["inline_keyboard"]]
         self.assertEqual(actions,["autorenew_set:1:1","autorenew_set:2:1","balance_auto_renew"])
         self.assertTrue(env["set_autorenew_preference"](42,1,1))

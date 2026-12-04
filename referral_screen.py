@@ -61,18 +61,20 @@ def screen(path,user_id,username,page):
         if s["centidays"]<s["applied_centidays"]:
             text+=f"\n\nСледующие {days(s['applied_centidays']-s['centidays'])} бонусных дн. будут учтены в счёт ранее предоставленных дней по возвращённым платежам."
         if not s["application_enabled"]:
-            text+="\n\nАвтоматическое продление пока не активировано."
+            text+="\n\nАвтоматическое применение бонусов пока не активировано."
         else:
             text+="\n\nДни добавляются автоматически к действующему ключу."
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+            from subscription_renewal import owned_key_names
+            names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return spend_text(text+"\n\nВыбор ключа временно недоступен."),keyboard(back)
         if selected is not None:
-            text+=f"\n\nОсновной ключ: №{selected}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
+            text+=f"\n\nОсновной ключ: {escape(names.get(selected, 'Без имени'))}" if any(sid==selected for sid,_ in choices) else "\n\nОсновной ключ недоступен. Выберите действующий ключ."
         elif len(choices)==1:
-            text+=f"\n\nБонусы будут добавляться к ключу №{choices[0][0]}."
+            text+=f"\n\nБонусы будут добавляться к ключу {escape(names.get(choices[0][0], 'Без имени'))}."
         elif len(choices)>1:
             text+="\n\nВыберите основной ключ для бонусов."
         else:
@@ -83,13 +85,15 @@ def screen(path,user_id,username,page):
         from referral_redemption import key_choices
         try:
             choices,selected=key_choices(path,user_id,time.time_ns()//1000000)
+            from subscription_renewal import owned_key_names
+            names=owned_key_names(path,user_id) if choices else {}
         except (sqlite3.Error,ValueError,TypeError):
             return "⚠️ Выбор ключа временно недоступен.",keyboard(("⬅️ Назад","referral_spend"))
         lines=[]
         buttons=[]
         for sid,end in choices:
             mark="✅ " if sid==selected else ""
-            buttons.append((f"{mark}Ключ №{sid} · до {display_date(end)}",f"referral_primary_set:{sid}"))
+            buttons.append((f"{mark}{names.get(sid, 'Без имени')} · до {display_date(end)}",f"referral_primary_set:{sid}"))
         if not choices:
             lines.append("\n\nНет действующих ключей.")
         return render(path,"text_referral_primary",key_availability=Fragment("".join(lines))),keyboard(*buttons,("⬅️ Назад","referral_spend"))

@@ -295,7 +295,7 @@ class RedemptionTests(unittest.TestCase):
         select_primary(self.path,42,1,NOW)
         with patch("referral_screen.time.time_ns",return_value=NOW*1000000):
             text,kb=screen(self.path,42,"example_bot","spend")
-            self.assertIn("Основной ключ: №1",text)
+            self.assertIn("Основной ключ: test@example.invalid",text)
             self.assertEqual(kb.inline_keyboard[0][0].callback_data,"referral_primary")
             text,kb=screen(self.path,42,"example_bot","primary")
             self.assertEqual([r[0].callback_data for r in kb.inline_keyboard],
