@@ -18,7 +18,7 @@ def normalize_api_token(value, *, required=True):
     value = value.strip()
     if value.lower().startswith("bearer "):
         value = value[7:].strip()
-    if not value:
+    if not value or value.lower() == "bearer":
         raise ValueError("Empty 3x-ui API token")
     try:
         # Legacy plaintext is intentionally supported by decrypt itself.
@@ -31,7 +31,7 @@ def normalize_api_token(value, *, required=True):
         token = token.strip()
         if token.lower().startswith("bearer "):
             token = token[7:].strip()
-        if not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
+        if not token or token.lower() == "bearer" or any(ord(char) < 33 or ord(char) > 126 for char in token):
             raise ValueError("Invalid credential characters")
         if token.lower().startswith("enc:") or unwrap_token(token) is not None:
             raise ValueError("Unresolved encrypted credential")
