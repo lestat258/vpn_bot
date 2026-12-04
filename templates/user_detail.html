@@ -77,7 +77,7 @@
                                 <span class="badge bg-danger">❌ Неактивна</span>
                             {% endif %}
                         </td>
-                        <td data-label="Действия"><a class="btn btn-sm btn-outline-primary" href="/users/{{ user[1] }}/keys/{{ sub[0] }}/edit">Изменить параметры</a></td>
+                        <td data-label="Действия"><a class="btn btn-sm btn-outline-primary" href="/users/{{ user[1] }}/keys/{{ sub[0] }}/edit">Изменить параметры</a> <a class="btn btn-sm btn-outline-danger" href="/users/{{ user[1] }}/delete-key/{{ sub[0] }}">Удалить ключ</a></td>
                     </tr>
                     {% endfor %}
                     {% if not subscriptions %}

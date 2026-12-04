@@ -85,14 +85,25 @@ class RecoveryTests(unittest.TestCase):
     def test_scheduled_restore_uses_snapshot_and_original_identity(self):
         from lifecycle_sync import run_cycle
         self.save()
-        # The fixture has consumed a finite quota: unattended recovery must
-        # not reset it. Explicit operator recovery remains available.
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES('lifecycle_repair_enabled','true')")
         with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=NOW*1000000):
             report=run_cycle(self.path,self.f.factory,repair_cycle=True)
+        self.assertEqual(self.posts,1)
+        self.assertEqual(self.f.client,self.client)
+        self.assertEqual(report["counts"],{"MISSING_RESTORED":1})
+
+    def test_scheduled_restore_preserves_finite_quota(self):
+        from lifecycle_sync import run_cycle
+        self.f.client["totalGB"]=1024**3
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE manual_subscription_terms SET traffic_gb=1")
+            db.execute("INSERT OR REPLACE INTO settings VALUES('lifecycle_repair_enabled','true')")
+        self.save()
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,repair_cycle=True)
         self.assertEqual(self.posts,0)
-        self.assertTrue(report["subscriptions"])
+        self.assertEqual(report["counts"],{"RESTORE_QUOTA_REVIEW":1})
 
     def test_no_backup(self):
         self.f.client=None

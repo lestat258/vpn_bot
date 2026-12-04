@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Удаление ключа</h1></div>
+<div class="card"><div class="card-body">
+<p><strong>{{ key_name }}</strong></p>
+<p>Доступ будет прекращён. Ключ будет удалён из панели и списка подписок. История платежей и чеков сохранится.</p>
+<p>Автоматический возврат средств не предусмотрен. Не оплачивайте ранее выставленные счета на продление этого ключа.</p>
+<form method="post" action="/users/{{ telegram_id }}/delete-key/{{ sub_id }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
+<button class="btn btn-danger w-100" type="submit">Подтвердить удаление</button>
+</form>
+<a href="/users/{{ telegram_id }}" class="btn btn-secondary w-100 mt-2">Отмена</a>
+</div></div>
+{% endblock %}
