@@ -6,6 +6,8 @@ import os
 import sqlite3
 import stat
 import sys
+import time
+from datetime import datetime
 from contextlib import closing
 from pathlib import Path
 
@@ -39,7 +41,27 @@ def read_event(path):
     return event
 
 
-async def deliver(directory, journal, sender, *, reader=read_event):
+def defer_to_active_screen(navigation,bot_id,admin,event,*,now=None):
+    """Bounded grace for an exact, still-current V24 request; never suppress fallback indefinitely."""
+    now=time.time() if now is None else now
+    at=datetime.fromisoformat(event["at"]).timestamp()
+    if not 0<=now-at<45:
+        return False
+    try:
+        with closing(sqlite3.connect(Path(navigation).resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+            row=db.execute("""SELECT r.action,r.revision,r.requested_at
+                FROM release_screen_requests r
+                JOIN active_screens a ON a.bot_id=r.bot_id AND a.chat_id=r.chat_id
+                JOIN callback_screens c ON c.bot_id=r.bot_id AND c.chat_id=r.chat_id
+                WHERE r.bot_id=? AND r.chat_id=? AND a.kind='text'
+                AND a.message_id=r.message_id AND c.message_id=r.message_id AND c.buttons=r.buttons""",
+                (bot_id,admin)).fetchone()
+        return bool(row and row[:2]==(event["action"],event["revision"]) and 0<=at-row[2]<=1800)
+    except (sqlite3.Error,OSError,ValueError):
+        return False
+
+
+async def deliver(directory, journal, sender, *, reader=read_event, defer=None):
     counts={"sent":0,"unconfirmed":0}
     with closing(sqlite3.connect(journal,timeout=10)) as db:
         with db:
@@ -47,6 +69,8 @@ async def deliver(directory, journal, sender, *, reader=read_event):
         for path in sorted(Path(directory).glob("*.json"), key=lambda p:p.stat().st_mtime_ns):
             event=reader(path)
             if event is None:
+                continue
+            if defer is not None and defer(event):
                 continue
             with db:
                 claimed=db.execute("INSERT OR IGNORE INTO deliveries VALUES(?,'attempted')",(event["id"],)).rowcount
@@ -72,7 +96,7 @@ def completion_keyboard(app=APP):
         return None
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-        text="✅ ОК",callback_data="upd_dismiss")]])
+        text="ОК",callback_data="upd_dismiss")]])
 
 
 async def main():
@@ -88,9 +112,17 @@ async def main():
         raise RuntimeError("Invalid administrator")
     bot=Bot(token=decrypt(get_setting("bot_token")))
     try:
+        from html import escape
+        try:
+            from bot_icons import attach_icon_skin
+        except ImportError:
+            pass  # Older rolled-back app; independent fallback remains available.
+        else:
+            bot=attach_icon_skin(bot)
         async def send(message):
-            await bot.send_message(admin,message,reply_markup=completion_keyboard())
-        counts=await deliver(OUTBOX,DATA/"updater-notices.db",send)
+            await bot.send_message(admin,escape(message),parse_mode="HTML",reply_markup=completion_keyboard())
+        counts=await deliver(OUTBOX,DATA/"updater-notices.db",send,
+            defer=lambda event:defer_to_active_screen(DATA/"navigation.db",bot.id,admin,event))
         print("Updater notifications:",counts)
         if counts["unconfirmed"]:
             raise RuntimeError("Unconfirmed delivery")

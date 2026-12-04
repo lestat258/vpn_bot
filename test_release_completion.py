@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 from release_completion import publish
-from release_completion_notify import deliver, completion_keyboard
+from release_completion_notify import deliver, completion_keyboard, defer_to_active_screen
 import test_release_control as fixtures
 
 
@@ -46,6 +46,43 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sender.await_count,1)
 
 
+class HandoffTests(unittest.IsolatedAsyncioTestCase):
+    async def test_grace_then_fallback_and_no_duplicate(self):
+        import json, sqlite3
+        from datetime import datetime,timezone
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)/"outbox"
+            directory.mkdir()
+            journal=Path(tmp)/"journal.db"
+            nav=Path(tmp)/"navigation.db"
+            at=1000
+            event=dict(id="1"*32,action="install",revision="b"*40,outcome="succeeded",
+                       installed="b"*40,at=datetime.fromtimestamp(at,timezone.utc).isoformat())
+            (directory/(event["id"]+".json")).write_text(json.dumps(event))
+            with sqlite3.connect(nav) as db:
+                db.executescript("""CREATE TABLE release_screen_requests(bot_id,chat_id,message_id,action,revision,requested_at,buttons);
+                    CREATE TABLE active_screens(bot_id,chat_id,message_id,kind);
+                    CREATE TABLE callback_screens(bot_id,chat_id,message_id,buttons);
+                    INSERT INTO active_screens VALUES(100,42,7,'text');
+                    INSERT INTO callback_screens VALUES(100,42,7,'map');""")
+                db.execute("INSERT INTO release_screen_requests VALUES(100,42,7,'install',?,990,'map')",(event["revision"],))
+            reader=lambda path:json.loads(path.read_bytes())
+            sender=AsyncMock()
+            self.assertTrue(defer_to_active_screen(nav,100,42,event,now=1001))
+            self.assertFalse(defer_to_active_screen(nav,100,43,event,now=1001))
+            self.assertFalse(defer_to_active_screen(nav,100,42,{**event,"action":"rollback"},now=1001))
+            self.assertFalse(defer_to_active_screen(nav,100,42,event,now=1045))
+            await deliver(directory,journal,sender,reader=reader,defer=lambda e:defer_to_active_screen(nav,100,42,e,now=1001))
+            sender.assert_not_awaited()
+            await deliver(directory,journal,sender,reader=reader,defer=lambda e:defer_to_active_screen(nav,100,42,e,now=1045))
+            await deliver(directory,journal,sender,reader=reader)
+            sender.assert_awaited_once()
+            with sqlite3.connect(nav) as db:
+                db.execute("UPDATE callback_screens SET buttons='new'")
+            self.assertFalse(defer_to_active_screen(nav,100,42,event,now=1001))
+            self.assertFalse(defer_to_active_screen(Path(tmp)/"missing.db",100,42,event,now=1001))
+
+
 class CompletionKeyboardTests(unittest.TestCase):
     def test_completion_notice_has_only_dismiss_button(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,7 +91,7 @@ class CompletionKeyboardTests(unittest.TestCase):
             rows=completion_keyboard(tmp).inline_keyboard
         self.assertEqual(len(rows),1)
         self.assertEqual(len(rows[0]),1)
-        self.assertEqual(rows[0][0].text,"✅ ОК")
+        self.assertEqual(rows[0][0].text,"ОК")
         self.assertEqual(rows[0][0].callback_data,"upd_dismiss")
 
 
