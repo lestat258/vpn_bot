@@ -6,6 +6,53 @@ import requests
 LOG = logging.getLogger(__name__)
 
 
+def normalize_api_token(value, *, required=True):
+    """Use one credential boundary for both historical panel client APIs."""
+    if value is None or value == "":
+        if required:
+            raise ValueError("Empty 3x-ui API token")
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid 3x-ui API token type")
+    from encryption import decrypt, unwrap_token
+    value = value.strip()
+    if value.lower().startswith("bearer "):
+        value = value[7:].strip()
+    if not value:
+        raise ValueError("Empty 3x-ui API token")
+    try:
+        # Legacy plaintext is intentionally supported by decrypt itself.
+        # A damaged or un-decryptable credential must never reach the panel.
+        if value.lower().startswith("enc:"):
+            raise ValueError("Unsupported encrypted credential")
+        token = decrypt(value)
+        if not isinstance(token, str):
+            raise ValueError("Invalid decrypted credential")
+        token = token.strip()
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+        if not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
+            raise ValueError("Invalid credential characters")
+        if token.lower().startswith("enc:") or unwrap_token(token) is not None:
+            raise ValueError("Unresolved encrypted credential")
+    except Exception:
+        raise ValueError("Unable to resolve stored 3x-ui API token") from None
+    return token
+
+
+def configure_session(session, token, *, verify_ssl=True):
+    """Apply identical headers and TLS rules to both compatibility clients."""
+    session.verify = verify_ssl
+    session.headers.update({"Accept": "application/json", "Content-Type": "application/json"})
+    if token is not None:
+        session.headers["Authorization"] = "Bearer " + token
+    else:
+        session.headers.pop("Authorization", None)
+    if not verify_ssl:
+        LOG.warning("3x-ui TLS certificate verification explicitly disabled")
+    return session
+
+
 def request_json(session, method, url, data, *, timeout, attempts=1, retry_delay=0):
     method = method.upper()
     if method not in ("GET", "POST"):

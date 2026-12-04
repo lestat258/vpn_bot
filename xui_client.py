@@ -3,15 +3,12 @@
 Клиент для работы с 3X-UI API
 С поддержкой retry, SSL, кэширования и улучшенной обработкой ошибок
 """
-from panel_transport import request_json, inbound_list
+from panel_transport import request_json, inbound_list, normalize_api_token, configure_session
 import requests
 import json
 import logging
 import time
-import ssl
 from typing import Optional, Dict, List, Any
-from urllib3.exceptions import InsecureRequestWarning
-from encryption import decrypt
 import uuid
 
 # Настройка логирования
@@ -41,41 +38,9 @@ class XUIClient:
         self.retry_delay = retry_delay
         self.verify_ssl = verify_ssl
         
-        # Расшифровываем токен
-        if api_token:
-            try:
-                self.api_token = decrypt(api_token)
-                logger.info(f"✅ API токен расшифрован для {self.url}")
-            except Exception as e:
-                logger.warning(f"⚠️ Не удалось расшифровать API токен: {e}")
-                self.api_token = api_token
-        else:
-            self.api_token = None
-        
-        # Создаем сессию с настройками
-        self.session = requests.Session()
-        
-        # Настройка SSL
-        if verify_ssl:
-            self.session.verify = True
-        else:
-            logger.warning(f"⚠️ SSL проверка ОТКЛЮЧЕНА для {self.url}")
-            self.session.verify = False
-            requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
-        
-        # Заголовки
-        if self.api_token:
-            self.session.headers.update({
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': f'Bearer {self.api_token}'
-            })
-        else:
-            self.session.headers.update({
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            })
-        
+        self.api_token = normalize_api_token(api_token, required=False)
+        self.session = configure_session(requests.Session(), self.api_token, verify_ssl=verify_ssl)
+
         # Кэш для инбаундов
         self._inbounds_cache = None
         self._cache_time = 0

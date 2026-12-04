@@ -19,3 +19,6 @@ Baseline: 8ede25fbb8eaa231cf76db683c945611afb979d8 (installed TEST V23). No user
 
 ## Release gates
 Run existing CI plus targeted regression tests at every phase. Full offline application tests, exact baseline package/migration/rollback checks, isolated TEST runtime checks, user acceptance and separate production approval are required before promotion.
+
+## Stage 3 — credential boundary
+Both compatibility clients now use the same token resolution and session setup. Existing method contracts, read caches, timeouts and write endpoints remain unchanged. The root client's old fallback to sending ciphertext and global TLS warning suppression are removed. A missing credential is still accepted by the historical root constructor only. Contract migration of panel operations remains separate.

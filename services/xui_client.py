@@ -1,7 +1,7 @@
 """
 Клиент для работы с 3X-UI API
 """
-from panel_transport import request_json, inbound_list
+from panel_transport import request_json, inbound_list, normalize_api_token, configure_session
 import requests
 import json
 import logging
@@ -16,39 +16,10 @@ class XUIClient:
     
     def __init__(self, url: str, api_token: str, verify_ssl: bool = True):
         self.url = url.rstrip('/')
-        self.api_token = api_token
         self.verify_ssl = verify_ssl
-        self.session = requests.Session()
-        self.session.headers.update({
-            'Authorization': f'Bearer {api_token}',
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-        })
-        if not verify_ssl:
-            self.session.verify = False
+        self.api_token = normalize_api_token(api_token)
+        self.session = configure_session(requests.Session(), self.api_token, verify_ssl=verify_ssl)
 
-        # vpn4us stage3: allow encrypted tokens saved by admin
-        try:
-            from encryption import decrypt as _decrypt_server_token
-            _clear_server_token = _decrypt_server_token(api_token)
-            if not isinstance(_clear_server_token, str) or not _clear_server_token:
-                _clear_server_token = api_token
-        except Exception:
-            # Older installations saved unencrypted Bearer tokens.
-            # Encrypted-looking tokens must fail closed if decryption fails.
-            if str(api_token).startswith(('gAAAA', 'ENC:', 'enc:')):
-                raise ValueError('Unable to decrypt stored 3x-ui API token')
-            _clear_server_token = api_token
-        if not isinstance(_clear_server_token, str):
-            raise ValueError('Invalid API token type')
-        _clear_server_token = _clear_server_token.strip()
-        if _clear_server_token.lower().startswith('bearer '):
-            _clear_server_token = _clear_server_token[7:].strip()
-        if not _clear_server_token:
-            raise ValueError('Empty 3x-ui API token')
-        self.api_token = _clear_server_token
-        self.session.headers['Authorization'] = 'Bearer ' + _clear_server_token
-    
     def _request(self, method: str, endpoint: str, data: Optional[Dict] = None) -> Optional[Dict]:
         response = request_json(self.session, method, self.url + endpoint, data, timeout=12)
         if response and response.get("success"):

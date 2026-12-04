@@ -1,0 +1,71 @@
+"""Contract tests for the shared 3x-ui credential and HTTP boundary."""
+import unittest
+from unittest.mock import patch, Mock
+
+from cryptography.fernet import Fernet, InvalidToken
+import requests
+
+from panel_transport import normalize_api_token, configure_session, request_json
+from xui_client import XUIClient as RootClient
+from services.xui_client import XUIClient as ServiceClient
+
+
+class PanelTransportTests(unittest.TestCase):
+    def test_legacy_and_bearer_credentials_have_identical_headers(self):
+        for client in (RootClient, ServiceClient):
+            for value in ("synthetic-token", " Bearer synthetic-token "):
+                with self.subTest(client=client, value=value):
+                    obj = client("https://panel.invalid/", value)
+                    try:
+                        self.assertEqual(obj.api_token, "synthetic-token")
+                        self.assertEqual(obj.session.headers["Authorization"], "Bearer synthetic-token")
+                        self.assertTrue(obj.session.verify)
+                    finally:
+                        obj.session.close()
+
+    def test_encrypted_credential_is_never_used_as_bearer(self):
+        ciphertext = Fernet(Fernet.generate_key()).encrypt(b"synthetic-token").decode()
+        with patch("encryption.decrypt", return_value="synthetic-token"):
+            self.assertEqual(normalize_api_token(ciphertext), "synthetic-token")
+        with patch("encryption.decrypt", side_effect=InvalidToken):
+            for client in (RootClient, ServiceClient):
+                with self.subTest(client=client):
+                    with self.assertRaises(ValueError) as err:
+                        client("https://panel.invalid", ciphertext)
+                    self.assertNotIn(ciphertext, str(err.exception))
+        with patch("encryption.decrypt", return_value=ciphertext):
+            with self.assertRaises(ValueError):
+                normalize_api_token(ciphertext)
+
+    def test_no_token_legacy_root_and_required_service(self):
+        obj = RootClient("https://panel.invalid")
+        try:
+            self.assertNotIn("Authorization", obj.session.headers)
+        finally:
+            obj.session.close()
+        for value in (None, "", " ", "Bearer ", 42, "enc:broken", "bad\r\nheader"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                ServiceClient("https://panel.invalid", value)
+
+    def test_tls_setting_remains_local_to_session(self):
+        with patch("requests.packages.urllib3.disable_warnings") as disable:
+            for client in (RootClient, ServiceClient):
+                obj = client("https://panel.invalid", "synthetic-token", verify_ssl=False)
+                try:
+                    self.assertFalse(obj.session.verify)
+                finally:
+                    obj.session.close()
+            disable.assert_not_called()
+
+    def test_write_never_retried_and_read_may_retry(self):
+        session = Mock()
+        session.request.side_effect = requests.Timeout
+        self.assertIsNone(request_json(session, "POST", "https://panel.invalid", {}, timeout=1, attempts=4))
+        self.assertEqual(session.request.call_count, 1)
+        self.assertFalse(session.request.call_args.kwargs["allow_redirects"])
+        session.reset_mock()
+        response = Mock(status_code=200)
+        response.json.return_value = {"success": True}
+        session.request.side_effect = [requests.Timeout, response]
+        self.assertEqual(request_json(session, "GET", "https://panel.invalid", None, timeout=1, attempts=2), {"success": True})
+        self.assertEqual(session.request.call_count, 2)
