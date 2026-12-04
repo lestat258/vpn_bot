@@ -86,6 +86,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
           __ACCESS_STATE__ AS access_state,
+          __ACTION__ AS operation_action,__KEY_NAME__ AS key_name,
           CASE WHEN """ + NEW + """ THEN 1 ELSE 0 END AS is_new,
           CASE WHEN p.amount_rub=0 AND p.status='paid' AND p.tariff_id>0
                     AND p.payment_id=('trial:' || p.telegram_id)
@@ -96,6 +97,8 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
           LEFT JOIN tariffs t ON t.id=p.tariff_id
           LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
           __ACCESS_JOIN__
+          __ACTION_JOIN__
+          __KEY_JOIN__
     ), dated AS (
         SELECT *, CASE WHEN is_new=1 OR is_trial=1
             THEN strftime('%Y-%m', created_at, '+3 hours')
@@ -129,6 +132,17 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
                         if has_access else "")
         cte=cte.replace("__ACCESS_STATE__", "a.state" if has_access else "NULL")
         cte=cte.replace("__ACCESS_REVIEW__", "a.state IN ('review','unconfirmed')" if has_access else "0")
+        # Use the durable purchase outbox, never infer an action from a repeated key ID.
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        has_action="purchase_admin_outbox" in tables
+        cte=cte.replace("__ACTION_JOIN__", """LEFT JOIN purchase_admin_outbox n
+            ON n.payment_id=p.payment_id AND n.owner=p.telegram_id AND n.tariff_id=p.tariff_id
+            AND n.subscription_id=j.subscription_id""" if has_action else "")
+        cte=cte.replace("__ACTION__", "n.action" if has_action else "NULL")
+        has_keys="subscriptions" in tables and {"id","telegram_id","xui_email"}.issubset(
+            {r[1] for r in db.execute("PRAGMA table_info(subscriptions)")})
+        cte=cte.replace("__KEY_JOIN__", "LEFT JOIN subscriptions s ON s.id=j.subscription_id AND s.telegram_id=p.telegram_id" if has_keys else "")
+        cte=cte.replace("__KEY_NAME__", "s.xui_email" if has_keys else "NULL")
         stats = dict(db.execute(cte+"""
             SELECT COUNT(*) AS total,
               COALESCE(SUM(CASE WHEN status='paid' AND amount_rub>0 THEN amount_rub ELSE 0 END),0) AS gross,
@@ -174,6 +188,9 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
                 row["vpn_display"] = {"label":"Выдан","style":"success"}
                 for field in ("provider", "tax", "refund"):
                     row[field+"_display"] = {"label":"Не применяется","style":"secondary"}
+            row["operation_label"] = ("Пополнение баланса" if row["tariff_id"] == 0 else
+                "Пробный доступ" if row["is_trial"] else
+                {"new_key":"Покупка","renew":"Продление"}.get(row["operation_action"],"Тип не указан"))
             row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
     navigation = {"filter": selected, "month": month, "q": query,"period":period,"start":start,"end":end}

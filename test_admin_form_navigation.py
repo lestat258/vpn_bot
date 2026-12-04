@@ -522,6 +522,56 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.state.current)
         self.assertEqual(self.servers(),[])
 
+    async def test_edit_tariff_card_accumulates_input_skip_retry_and_back(self):
+        await self.edit()
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Шаг 1 из 5",card)
+        self.assertIn("Название: —",card)
+        self.assertIn("Текущее значение: Existing",card)
+        await self.enter("Новый <тариф>","edit_tariff_name")
+        card=form.render_command.await_args.args[1]
+        self.assertIn("Название: Новый &lt;тариф&gt;",card)
+        self.assertIn("Текущее значение: 150.00 ₽",card)
+        self.callback.data=self.state.data[form.SKIP_TOKEN]
+        await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Цена: 150.00 ₽",card)
+        self.assertIn("Шаг 3 из 5",card)
+        await self.enter("bad","edit_tariff_days")
+        card=form.render_command.await_args.args[1]
+        self.assertIn("Цена: 150.00 ₽",card)
+        self.assertIn("Введите допустимое число",card)
+        await self.enter("40","edit_tariff_days")
+        self.assertIn("Дней: 40",form.render_command.await_args.args[1])
+        await self.press_previous()
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Дней: —",card)
+        self.assertIn("Ранее введено: 40",card)
+        self.assertIn("Текущее значение: 30",card)
+        await self.enter("45","edit_tariff_days")
+        self.assertIn("Дней: 45",form.render_command.await_args.args[1])
+        self.assertEqual(self.rows()[0][3],30)
+        for _ in range(2):
+            self.callback.data=self.state.data[form.SKIP_TOKEN]
+            await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
+        self.assertEqual(self.rows()[0],(1,"Новый <тариф>",150.0,45,0.0,3,1))
+        self.assertIn("Новый &lt;тариф&gt;",form.render_screen.await_args.args[1])
+
+    async def test_add_tariff_card_accumulates_values_without_writing_until_end(self):
+        await self.start()
+        self.assertIn("Шаг 1 из 5",form.render_screen.await_args.args[1])
+        await self.enter("New","tariff_name")
+        self.assertIn("Название: New",form.render_command.await_args.args[1])
+        await self.enter("25.5","tariff_price")
+        self.assertIn("Цена: 25.50 ₽",form.render_command.await_args.args[1])
+        await self.enter("3","tariff_days")
+        await self.enter("0","tariff_traffic")
+        self.assertIn("Трафик: ∞ ГБ",form.render_command.await_args.args[1])
+        self.assertEqual(len(self.rows()),1)
+        await self.enter("0","tariff_ip")
+        self.assertEqual(self.rows()[1],(2,"New",25.5,3,0.0,0,1))
+        self.assertIn("IP: Без ограничений",form.render_command.await_args.args[1])
+
     async def test_add_tariff_back_revises_price(self):
         await self.start()
         await self.enter("New","tariff_name")

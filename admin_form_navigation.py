@@ -4,6 +4,7 @@ Only these form states are managed here. Other admin workflows retain their
 existing routing until separately migrated.
 """
 import secrets
+from html import escape
 from aiogram import BaseMiddleware, types
 from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser, AdminAddKey, AdminExtendKey, AdminEditKeyTerms, AdminDeposit, AdminWithdraw
 from aiogram.exceptions import TelegramAPIError
@@ -63,6 +64,54 @@ INPUT_FIELDS = {
 }
 
 
+TARIFF_FIELDS = (
+    ("name","📛 Название"),
+    ("price","💰 Цена"),
+    ("days","📅 Дней"),
+    ("traffic","📊 Трафик"),
+    ("ip_limit","📱 IP"),
+)
+TARIFF_INPUT_STATES={s.state for s in AddTariff.__all_states__}|TARIFF_SKIP_STATES
+
+
+def tariff_field_display(field,value):
+    if field=="name":
+        value=str(value)
+        return escape(value if len(value)<=300 else value[:299]+"…")
+    if field=="price":
+        return f"{value:.2f} ₽"
+    if field=="days":
+        return str(value)
+    if field=="traffic":
+        return f"{value:g} ГБ" if value else "∞ ГБ"
+    if field=="ip_limit":
+        return str(value) if value else "Без ограничений"
+    raise ValueError("Unknown tariff field")
+
+
+def form_text(current,fields,prompt,*,error=None):
+    if current not in TARIFF_INPUT_STATES:
+        return (error+"\n\n" if error else "")+prompt
+    editing=current in TARIFF_SKIP_STATES
+    active=INPUT_FIELDS[current]
+    index=next(i for i,(key,_) in enumerate(TARIFF_FIELDS) if key==active)
+    old=fields.get("tariff") if editing else None
+    lines=[f"✏️ <b>{'Редактирование тарифа' if editing else 'Создание тарифа'}</b>",
+           f"Шаг {index+1} из {len(TARIFF_FIELDS)}",""]
+    for i,(key,label) in enumerate(TARIFF_FIELDS):
+        value=(tariff_field_display(key,fields[key]) if i<index and key in fields else "—")
+        lines.append(f"{label}: {value}")
+    lines.append("")
+    if error:
+        lines.extend((error,""))
+    if active in fields:
+        lines.append(f"Ранее введено: {tariff_field_display(active,fields[active])}")
+    if old is not None:
+        lines.append(f"Текущее значение: {tariff_field_display(active,old[index+1])}")
+    lines.append(prompt)
+    return "\n".join(lines)
+
+
 def active_keyboard(current,fields):
     parent=parent_for(current,fields)
     buttons=[]
@@ -110,10 +159,11 @@ async def go_back(callback,state,current,fields):
     prompt=restored[PROMPT]
     if previous not in SELECT_STATES and field and field in fields:
         restored[field]=fields[field]
-        value=str(fields[field])[:500]
-        prompt+=f"\n\nРанее введено: {value}\nВведите значение заново."
+        if previous not in TARIFF_INPUT_STATES:
+            value=str(fields[field])[:500]
+            prompt+=f"\n\nРанее введено: {value}\nВведите значение заново."
     new_back_token(restored,previous)
-    await render_screen(callback.message,prompt,reply_markup=active_keyboard(previous,restored))
+    await render_screen(callback.message,form_text(previous,restored,prompt),reply_markup=active_keyboard(previous,restored))
     restored[FORM_SCREEN]=tracked_id(callback.message,command=False)
     await state.set_data(restored)
     await state.set_state(STATES[previous])
@@ -164,7 +214,7 @@ async def begin(callback, state, target, text, *, fields=None, keyboard=None):
         data[SELECT_KEYBOARD]=keyboard.model_dump(exclude_none=True)
     new_back_token(data,target.state)
     await state.clear()
-    await render_screen(callback.message,text,reply_markup=active_keyboard(target.state,data))
+    await render_screen(callback.message,form_text(target.state,data,text),reply_markup=active_keyboard(target.state,data))
     data[FORM_SCREEN]=tracked_id(callback.message,command=False)
     await state.set_data(data)
     await state.set_state(target)
@@ -179,6 +229,7 @@ async def step(message, state, target, text, *, callback=None, **fields):
         prefix="admin_balance_apply_" if target.state in BALANCE_CONFIRM_STATES else "admin_key_apply_"
         data[CONFIRM_TOKEN]=prefix+secrets.token_hex(12)
     new_back_token(data,target.state)
+    text=form_text(target.state,data,text)
     if callback is not None:
         await render_screen(callback.message,text,reply_markup=active_keyboard(target.state,data))
         data[FORM_SCREEN]=tracked_id(callback.message,command=False)
@@ -192,7 +243,7 @@ async def step(message, state, target, text, *, callback=None, **fields):
 async def retry(message, state, error):
     current=await state.get_state()
     data=await state.get_data()
-    text=error+"\n\n"+data[PROMPT]
+    text=form_text(current,data,data[PROMPT],error=error)
     new_back_token(data,current)
     await render_command(message,text,reply_markup=active_keyboard(current,data))
     data[FORM_SCREEN]=tracked_id(message,command=True)

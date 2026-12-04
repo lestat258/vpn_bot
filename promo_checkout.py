@@ -38,6 +38,14 @@ def payment_link(payment):
     return url if isinstance(url,str) and url.startswith("https://") else None
 
 
+class CheckoutResult(tuple):
+    """Preserve the three-value checkout API while exposing the exact provider ID."""
+    def __new__(cls, first, second, url, payment_id):
+        result=super().__new__(cls,(first,second,url))
+        result.payment_id=payment_id
+        return result
+
+
 def create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,*,action="new_key",subscription_id=None,full_price_token=None):
     from promo_first_purchase import owner_checkout_lock
     with owner_checkout_lock(path,owner):
@@ -108,7 +116,7 @@ def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
             finish_ordinary(db,checkout_id,pid)
     if action == "renew":
         finish_manual_attempt(path,checkout_id)
-    return amount,discount,payment_link(payment)
+    return CheckoutResult(amount,discount,payment_link(payment),pid)
 
 
 def recover_from_list(path,provider,row,*,max_pages=3):
@@ -172,7 +180,7 @@ def check_open_checkout(path,provider,owner):
         result=record_canceled(path,pid,metadata=payment.metadata,amount=payment.amount.value)
         return ("canceled" if result=="done" else "review"),payable(row),None
     if status=="pending" and payment.paid is False:
-        return "pending",payable(row),payment_link(payment)
+        return CheckoutResult("pending",payable(row),payment_link(payment),pid)
     if status=="succeeded" and payment.paid is True:
         return "paid",payable(row),None
     return "review",payable(row),None

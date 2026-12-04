@@ -40,6 +40,20 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(data["payments"][2]["customer"],None)
         self.assertEqual(data["paid_without_refunds"],121.0)
 
+    def test_operation_labels_and_owned_key_names(self):
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                CREATE TABLE purchase_admin_outbox(payment_id TEXT PRIMARY KEY,owner INTEGER,tariff_id INTEGER,subscription_id INTEGER,action TEXT);
+                CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,xui_email TEXT);
+                INSERT INTO purchase_admin_outbox VALUES('refund',1,1,3,'new_key'),('review',1,1,4,'renew');
+                INSERT INTO subscriptions VALUES(3,1,'key-three'),(4,2,'other-owner');
+            """)
+        rows={p["id"]:p for p in load_journal(self.path)["payments"]}
+        self.assertEqual((rows[9]["operation_label"],rows[9]["key_name"]),("Покупка","key-three"))
+        self.assertEqual((rows[11]["operation_label"],rows[11]["key_name"]),("Продление",None))
+        self.assertEqual(rows[1]["operation_label"],"Тип не указан")
+        self.assertEqual(rows[12]["operation_label"],"Пробный доступ")
+
     def test_filters(self):
         for key,ids in {"new":[11,10,9,8],"historical":[1],"trial":[12],"review":[11],"refund":[9],
                         "paid":[11,9,1],"canceled":[10],"pending":[8]}.items():

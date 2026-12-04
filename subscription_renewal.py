@@ -160,6 +160,13 @@ def expiry_presentation(end_date, *, now=None):
     return True,end.strftime("%d.%m.%Y"),("Менее суток" if seconds<86400 else f"{int(seconds//86400)} дн.")
 
 
+def owned_key_names(path, owner):
+    """Presentation only: never expose another owner's panel names."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        return {sid: email or "Без имени" for sid,email in db.execute(
+            "SELECT id,xui_email FROM subscriptions WHERE telegram_id=?", (owner,))}
+
+
 def renewable_subscriptions(path, owner, subscription_id=None):
     """Only locally managed, unblocked keys; expiration is not a block."""
     sql="""SELECT s.id,s.end_date,t.name FROM subscriptions s
