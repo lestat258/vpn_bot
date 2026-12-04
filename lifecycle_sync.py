@@ -153,14 +153,30 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 native=False
             servers=configured_servers(db)
             desired=reference(db,sid,key["end_date"])
+            individual=table_exists(db,"manual_subscription_terms") and db.execute(
+                "SELECT 1 FROM manual_subscription_terms WHERE subscription_id=?",(sid,)).fetchone() is not None
         if expected_servers is not None and servers!=expected_servers:
             raise ValueError("Server configuration changed")
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             before,used=verified_state(api,key,ids)
             status=inspect(before,key,limits,now,desired)
-            if (preview or expected_preview is not None) and status!="EXPIRY_DIFFERS":
-                raise ValueError("No eligible expiry difference")
+            changes={}
+            # A confirmed DB expiry and recorded per-key limits are authoritative.
+            # Do not infer historic paid limits from a subsequently edited tariff.
+            if native and desired is not None and (desired==0 or desired>now) and before["expiryTime"]>=0:
+                if status=="EXPIRY_DIFFERS":
+                    changes={"expiryTime":desired}
+                elif status in ("UNLIMITED_CONFLICT","EXPIRED_CONFLICT","LIMITS_DIFFER"):
+                    if (before["totalGB"],before["limitIp"])==limits or individual:
+                        if not limits[0] or used<limits[0]:
+                            changes={field:value for field,value in
+                                     {"expiryTime":desired,"totalGB":limits[0],"limitIp":limits[1]}.items()
+                                     if before[field]!=value}
+                            if changes:
+                                status="TERMS_DIFFER"
+            if (preview or expected_preview is not None) and not changes:
+                raise ValueError("No eligible term difference")
             if status in ("MATCH","UNLIMITED_OK","LEGACY_EXPIRY_MATCH"):
                 from missing_key_restore import read_backup,store_backup,invalidate
                 with closing(sqlite3.connect(path)) as db:
@@ -185,9 +201,9 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 if preview or expected_preview is not None:
                     raise ValueError("Historical expiry adjustment requires separate review")
                 return "HISTORICAL_EXPIRY_REVIEW"
-            if status!="EXPIRY_DIFFERS" or not (allow_repair or preview):
+            if not changes or not (allow_repair or preview):
                 return status
-            # A narrow, idempotent partial update; never enables a client or changes limits.
+            # A narrow partial update; never changes identity or enables a disabled client.
             assert_supported(api)
             # Check every configured panel freshly before a mutation, including disabled ones.
             from key_inventory import identity,overlaps
@@ -210,10 +226,12 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 raise ValueError("Panel state changed before repair")
             if desired is None:
                 raise ValueError("Expiry timezone not established")
-            if desired<=time.time_ns()//1000000 and clock is None:
+            if desired and desired<=time.time_ns()//1000000 and clock is None:
                 raise ValueError("Expiry crossed during verification")
             digest=hashlib.sha256(json.dumps([key,ids,limits,servers,before],sort_keys=True,default=str).encode()).hexdigest()
             receipt={"fingerprint":digest,"subscription_id":sid,"before_ms":before["expiryTime"],"desired_ms":desired}
+            if status=="TERMS_DIFFER":
+                receipt["changes"]={field:[before[field],value] for field,value in changes.items()}
             with tx(path) as db:
                 if (eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers
                     or reference(db,sid,key["end_date"])!=desired):
@@ -223,19 +241,19 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 if expected_preview is not None and receipt!=expected_preview:
                     raise ValueError("Preview changed")
                 if not (repairs_enabled(db) or (expected_preview is not None and os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1")):
-                    return "EXPIRY_DIFFERS"
+                    return status
                 if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
                     raise ValueError("Local state changed")
                 op=db.execute("""INSERT INTO lifecycle_sync_edits(subscription_id,server_id,before_ms,desired_ms,state)
                     VALUES(?,?,?,?,'applying')""",(sid,key["server_id"],before["expiryTime"],desired)).lastrowid
             try:
                 endpoint="/panel/api/clients/update/"+quote(key["xui_email"],safe="")+"?inboundIds="+",".join(map(str,ids))
-                reply=api._request("POST",endpoint,{"expiryTime":desired},retries=1)
+                reply=api._request("POST",endpoint,changes,retries=1)
                 if not isinstance(reply,dict) or reply.get("success") is not True:
                     raise ValueError("Repair not confirmed")
                 after,new_used=verified_state(api,key,ids)
-                ignored={"expiryTime","updatedAt","updated_at"}
-                if (after["expiryTime"]!=desired or new_used<used or
+                ignored=set(changes)|{"updatedAt","updated_at"}
+                if (any(after[field]!=value for field,value in changes.items()) or new_used<used or
                     {k:v for k,v in after.items() if k not in ignored}!={k:v for k,v in before.items() if k not in ignored}):
                     raise ValueError("Unexpected panel change")
                 with tx(path) as db:
@@ -248,7 +266,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     save_traffic(db,sid,new_used,current)
                     if db.execute("UPDATE lifecycle_sync_edits SET state='done',updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='applying'",(op,)).rowcount!=1:
                         raise ValueError("Repair journal changed")
-                return "EXPIRY_REPAIRED"
+                return "TERMS_REPAIRED" if status=="TERMS_DIFFER" else "EXPIRY_REPAIRED"
             except Exception:
                 with tx(path) as db:
                     db.execute("UPDATE lifecycle_sync_edits SET state='review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='applying'",(op,))

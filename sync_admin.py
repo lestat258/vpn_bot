@@ -18,6 +18,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "LEGACY_EXPIRY_MATCH":"Срок совпадает, часовой пояс старой записи не подтверждён",
         "EXPIRY_TIME_UNVERIFIED":"Часовой пояс не подтверждён — изменение запрещено",
         "EXPIRY_DIFFERS":"Разница срока","EXPIRY_REPAIRED":"Срок исправлен",
+        "TERMS_DIFFER":"Расхождение параметров","TERMS_REPAIRED":"Параметры восстановлены из БД",
         "LIMITS_DIFFER":"Разница лимитов","UNLIMITED_CONFLICT":"Конфликт бессрочного ключа",
         "EXPIRED":"Истёк","EXPIRED_CONFLICT":"Расхождение истёкшего ключа",
         "EXPIRED_ARCHIVED":"В архиве","ARCHIVE_IN_PROGRESS":"Архивирование",
@@ -211,7 +212,7 @@ def describe(plan):
     if plan["action"]=="push":
         plans=plan["plans"]
         counts={kind:sum(p["action"]==kind for p in plans) for kind in ("repair","recover")}
-        return (f"БД → Панель\n\nИсправить сроки: {counts['repair']}\n"
+        return (f"БД → Панель\n\nИсправить параметры: {counts['repair']}\n"
                 f"Восстановить ключи: {counts['recover']}\n"
                 f"Требуют проверки: {plan['excluded']}\n"
                 f"Отложено: {plan['remaining']}\n\n"
@@ -266,12 +267,12 @@ def push_preview(path,api_factory=None):
     excluded=remaining=0
     for row in report.get("subscriptions",[]):
         status=row["status"]
-        if status not in ("EXPIRY_DIFFERS","ABSENT_ON_CHECKED_PANELS"):
+        if status not in ("EXPIRY_DIFFERS","TERMS_DIFFER","ABSENT_ON_CHECKED_PANELS"):
             if status not in ("MATCH","UNLIMITED_OK","LEGACY_EXPIRY_MATCH","EXPIRED","EXPIRED_ARCHIVED"):
                 excluded+=1
             continue
         sid=row["subscription_id"]
-        action="repair" if status=="EXPIRY_DIFFERS" else "recover"
+        action="repair" if status in ("EXPIRY_DIFFERS","TERMS_DIFFER") else "recover"
         if len(plans)>=MAX_PUSH:
             remaining+=1
             continue
@@ -313,7 +314,7 @@ def push_apply(path,plan,api_factory):
                 result=apply(path,p,api_factory)
             except Exception:
                 result="REVIEW"
-            if result not in ("EXPIRY_REPAIRED","MISSING_RESTORED"):
+            if result not in ("EXPIRY_REPAIRED","TERMS_REPAIRED","MISSING_RESTORED"):
                 return f"Выполнено: {done} из {len(plans)}. Следующий ключ требует проверки. Остальные не изменены."
             done+=1
         return f"БД → Панель: выполнено {done} из {len(plans)}. Требуют проверки: {plan['excluded']}. Отложено: {plan['remaining']}."
