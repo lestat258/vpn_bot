@@ -25,13 +25,15 @@ jobs:
           import subprocess
           methods = {"add_client", "add_client_to_all_inbounds", "attach_client_to_inbounds",
                      "update_client_expiry", "delete_client", "get_client_by_email",
-                     "get_client_traffic", "reset_client_traffic", "get_inbound", "test_connection"}
+                     "get_client_traffic", "reset_client_traffic", "get_inbound", "test_connection",
+                     "get_active_servers", "get_best_server", "check_all_servers", "check_server_health",
+                     "create_full_backup", "create_full_project_backup", "get_backup_list", "get_db_cursor"}
           for path in subprocess.check_output(["git", "ls-files", "*.py"], text=True).splitlines():
               if pathlib.Path(path).name.startswith("test_") or path.startswith("tests/"):
                   continue
               tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
               for node in ast.walk(tree):
-                  if isinstance(node, ast.ImportFrom) and node.module in {"xui_client", "services.xui_client"}:
+                  if isinstance(node, ast.ImportFrom) and node.module in {"xui_client", "services.xui_client", "backup_manager", "server_manager", "backup_sender"}:
                       print(f"{path}:{node.lineno}: import {node.module}")
                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in methods:
                       print(f"{path}:{node.lineno}: call {node.func.attr}")
