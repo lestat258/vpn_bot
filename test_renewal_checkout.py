@@ -17,6 +17,9 @@ def load_functions(path,names,env):
     from date_display import display_date
     env.setdefault("display_date",display_date)
     tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
+    if path == "handlers/admin.py":
+        for module in sorted((ROOT/"handlers").glob("admin_*.py")):
+            tree.body.extend(ast.parse(module.read_text()).body)
     nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
         node.decorator_list=[]
@@ -37,7 +40,11 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE subscriptions(id INTEGER,telegram_id INTEGER,server_id INTEGER,tariff_id INTEGER,end_date TEXT,is_active INTEGER,managed_by_vpn4us INTEGER);
                 INSERT INTO users VALUES(42,0),(43,0);
                 INSERT INTO servers VALUES(1,1);
-                INSERT INTO tariffs VALUES(1,'Test',1,3,0,3,1),(2,'Free',0,3,0,3,1),(3,'Hidden',1,3,0,3,0);
+                INSERT INTO tariffs VALUES(1,'Test',1,3,0,3,1),(2,'Пробный доступ',0,3,20,10,1),(3,'Hidden',1,3,0,3,0);
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('trial_tariff_id','2');
+                CREATE TABLE payments(telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT);
+                CREATE TABLE trial_claims(telegram_id INTEGER PRIMARY KEY,tariff_id INTEGER,state TEXT);
                 INSERT INTO subscriptions VALUES(1,42,1,1,'2099-01-01',1,1),(2,42,1,1,'2000-01-01',1,1),(3,43,1,1,'2000-01-01',1,1);
             """)
         self.pay=AsyncMock()
@@ -85,10 +92,32 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
             dict(DB_PATH=self.path,sqlite3=sqlite3,
                  InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
         direct=env["get_tariffs_keyboard"](subscription_id=2)["inline_keyboard"]
-        buy=env["get_tariffs_keyboard"]()["inline_keyboard"]
+        buy=env["get_tariffs_keyboard"](telegram_id=42)["inline_keyboard"]
         self.assertEqual([r[0]["callback_data"] for r in direct],["extend_tariff_1_2","key_2"])
         self.assertIn("tariff_1",[r[0]["callback_data"] for r in buy])
         self.assertIn("tariff_2",[r[0]["callback_data"] for r in buy])
+
+    async def test_trial_visibility_uses_history_not_active_key(self):
+        env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,
+                 InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        def offered(owner):
+            kb=env["get_tariffs_keyboard"](telegram_id=owner)
+            return "tariff_2" in [r[0]["callback_data"] for r in kb["inline_keyboard"]]
+        self.assertTrue(offered(42))
+        self.assertTrue(offered(43))
+        self.assertFalse(offered(None))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO trial_claims VALUES(42,2,'done')")
+        self.assertFalse(offered(42))
+        self.assertTrue(offered(43))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("INSERT INTO subscriptions VALUES(4,43,1,2,'2000-01-01',0,1)")
+        self.assertFalse(offered(43))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM subscriptions WHERE id=4")
+            db.execute("INSERT INTO payments VALUES(43,2,0,'paid')")
+        self.assertFalse(offered(43))
 
     async def test_reminder_selects_only_own_renewable_keys_and_existing_checkout(self):
         import asyncio
@@ -371,6 +400,6 @@ class AdminUiCleanupTests(unittest.TestCase):
         base=(ROOT/"templates/base.html").read_text(encoding="utf-8")
         referral=(ROOT/"templates/referral_settings.html").read_text(encoding="utf-8")
         self.assertIn('class="fas fa-gift"',base)
-        self.assertIn('href="/referral-settings"',base)
+        self.assertIn('href="/referral-settings"',(ROOT/'templates/referrals.html').read_text())
         self.assertIn(".referral-tier-grid",referral)
         self.assertIn(".main-content .table-responsive",base)

@@ -32,7 +32,9 @@ class ReleaseSafety(unittest.TestCase):
         service = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'VPNService')
         method = next(n for n in service.body if isinstance(n, ast.AsyncFunctionDef)
                       and n.name == 'create_subscription')
-        calls = [n for n in ast.walk(method) if isinstance(n, ast.Call)]
+        helper = next(n for n in tree.body if getattr(n, "name", "") == "_create_verified_client")
+        self.assertEqual(sum(isinstance(n, ast.Name) and n.id == helper.name for n in ast.walk(method)), 1)
+        calls = [n for scope in (method, helper) for n in ast.walk(scope) if isinstance(n, ast.Call)]
         posts = [n.lineno for n in calls if any(isinstance(a, ast.Constant)
                  and a.value == '/panel/api/clients/add' for a in n.args)]
         journal = [n.lineno for n in calls if isinstance(n.func, ast.Name)
@@ -52,8 +54,13 @@ class ReleaseSafety(unittest.TestCase):
         assigns = [n for n in ast.walk(method) if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == 'subscription_id' for t in n.targets)]
         self.assertEqual(len(assigns), 1)
-        self.assertIsInstance(assigns[0].value, ast.Name)
-        self.assertEqual(assigns[0].value.id, '_vpn4us_sub_pk')
+        call = assigns[0].value.value
+        self.assertEqual(call.args[0].id, '_save_verified_subscription')
+        save = next(n for n in tree.body if getattr(n, 'name', '') == '_save_verified_subscription')
+        returned = next(n.value.id for n in ast.walk(save) if isinstance(n, ast.Return))
+        pk = next(n.value for n in ast.walk(save) if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == returned for t in n.targets))
+        self.assertEqual(pk.attr, 'lastrowid')
 
     def test_no_duplicate_or_service_inbound(self):
         selected = [inbound(92), inbound(100), inbound(95, present=False)]

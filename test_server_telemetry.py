@@ -1,0 +1,128 @@
+import sqlite3,tempfile,unittest
+from pathlib import Path
+from server_telemetry import make_cards,inbound_scope,save,snapshot,fetch
+
+
+def inbound(i,node,clients,up=0,down=0):
+    return {"id":i,"nodeId":node,"settings":{"clients":[{"email":c} for c in clients]},"up":up,"down":down}
+
+
+class TelemetryTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        self.row={"id":1,"name":"central","url":"https://panel.example","api_token":"secret"}
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER)")
+            db.execute("INSERT INTO servers VALUES(1,'central','https://panel.example','secret',1)")
+
+    def cards(self):
+        nodes=[{"id":7,"name":"DE","enable":True,"status":"online","lastHeartbeat":990,"cpuPct":0,"memPct":25},
+               {"id":8,"name":"NL","enable":True,"status":"online","lastHeartbeat":1,"cpuPct":99}]
+        rows=[inbound(1,7,["a","b"],100,200),inbound(2,7,["a"],300,400),inbound(3,8,["a"],2,3)]
+        return make_cards(self.row,rows,{"cpu":2,"memory":30,"disk":11},nodes,{"7":["a","a"],"8":["a"]},["a","b"],1000)
+
+    def test_node_scope_and_unknown(self):
+        cards=self.cards()["cards"]
+        self.assertIsNone(cards[0]["online"])
+        self.assertEqual(cards[1]["online"],1)
+        self.assertEqual(cards[1]["registered"],2)
+        self.assertEqual(cards[1]["up"],400)
+        self.assertEqual(cards[1]["down"],600)
+        self.assertEqual(cards[1]["cpu"],0)
+        self.assertIsNone(cards[2]["cpu"])
+        self.assertIsNone(cards[2]["online"])
+        self.assertIsNone(cards[2]["up"])
+
+    def test_bad_rows_do_not_become_zero(self):
+        self.assertIsNone(inbound_scope([inbound(1,7,["a"]),inbound(1,7,["a"])],7)["registered"])
+        self.assertIsNone(inbound_scope(None,7)["up"])
+        self.assertIsNone(inbound_scope([inbound(1,7,["a"],up=-1)],7)["up"])
+
+    def test_snapshot_stale_and_changed_config(self):
+        self.assertFalse(snapshot(self.path,now=1000)[0]["fresh"])
+        save(self.path,self.row,self.cards(),1000)
+        result=snapshot(self.path,now=1010)[0]
+        self.assertTrue(result["fresh"])
+        self.assertEqual(len(result["cards"]),3)
+        self.assertNotIn("secret",str(result))
+        result=snapshot(self.path,now=1200)[0]
+        self.assertFalse(result["fresh"])
+        self.assertIsNone(result["cards"][1]["online"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET api_token='new-secret'")
+        self.assertFalse(snapshot(self.path,now=1010)[0]["fresh"])
+
+    def test_union_only_for_confirmed_standalone(self):
+        for nodes,expected in ((None,None),([],2)):
+            result=make_cards(self.row,[],{},nodes,None,["a","b"],1000)
+            self.assertEqual(result["cards"][0]["online"],expected)
+
+
+class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_redirect_or_invalid_http(self):
+        import httpx
+        calls=[]
+        async def handler(request):
+            calls.append(request)
+            return httpx.Response(302,headers={"Location":"https://evil.example"})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),follow_redirects=False) as client:
+            self.assertIsNone(await fetch(client,{"url":"http://example.org","api_token":"abc"},None,"POST","clients/onlinesByNode"))
+            self.assertEqual(calls,[])
+            self.assertIsNone(await fetch(client,{"url":"https://example.org","api_token":"abc"},None,"POST","clients/onlinesByNode"))
+            self.assertEqual(len(calls),1)
+
+
+    async def test_server_template_displays_unknown_and_zero_separately(self):
+        from jinja2 import Environment,FileSystemLoader,select_autoescape
+        from types import SimpleNamespace
+        from admin_number_format import register_number_filters
+        from server_telemetry import time_label,metric_label,traffic_label
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        env.filters.update(telemetry_time=time_label,telemetry_metric=metric_label,telemetry_traffic=traffic_label)
+        node={"name":"<node>","role":"VPN","state":"Нода доступна","cpu":0,"memory":None,
+              "disk":None,"online":0,"registered":12,"up":0,"down":None}
+        output=env.get_template("servers.html").render(
+            request=SimpleNamespace(url=SimpleNamespace(path="/servers"),query_params={}),
+            servers=[],telemetry=[{"name":"central","checked_at":1000,"cards":[node],"nodes_known":True}])
+        self.assertIn("&lt;node&gt;",output)
+        self.assertIn("CPU: 0%",output)
+        self.assertIn("RAM: Нет данных",output)
+        self.assertIn("Онлайн: 0",output)
+        self.assertIn("0.00 ГиБ",output)
+
+
+    async def test_observed_isolated_panel_contract(self):
+        import httpx
+        from server_telemetry import collect,meter
+        row={"name":"Isolated","url":"http://127.0.0.1:18253/custom","api_token":"abc"}
+        endpoints={
+            "inbounds/list":[inbound(1,None,["fixture"],10,20)],
+            "server/status":{"cpu":12,"mem":{"current":40,"total":100},"disk":{"current":2,"total":10}},
+            "nodes/list":[],
+            "clients/onlines":[],
+        }
+        async def handler(request):
+            self.assertEqual(request.headers["authorization"],"Bearer abc")
+            self.assertEqual(request.url.host,"127.0.0.1")
+            endpoint=request.url.path.split("/panel/api/")[1]
+            if endpoint not in endpoints:
+                return httpx.Response(404,text="not found")
+            return httpx.Response(200,json={"success":True,"obj":endpoints[endpoint]})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),trust_env=False,follow_redirects=False) as client:
+            out=await collect(client,row,None)
+            self.assertTrue(out["nodes_known"])
+            card=out["cards"][0]
+            self.assertEqual((card["cpu"],card["memory"],card["disk"]),(12,40,20))
+            self.assertEqual((card["online"],card["registered"],card["up"],card["down"]),(0,1,10,20))
+            self.assertEqual(len(out["cards"]),1)
+            self.assertEqual(card["state"],"API доступен")
+            endpoints.pop("inbounds/list")
+            failed=(await collect(client,row,None))["cards"][0]
+            self.assertEqual(failed["reason"],"HTTP 404")
+            self.assertIsNone(failed["online"])
+            self.assertNotIn("abc",str(failed))
+        self.assertEqual(meter(None),"—")
+        self.assertTrue(meter(0).endswith("0%"))

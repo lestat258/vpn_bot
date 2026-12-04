@@ -42,6 +42,9 @@ class RestoreTests(unittest.TestCase):
             """)
             db.execute("INSERT INTO subscriptions VALUES(1,10,2,?,?,?,?,1,1,0,1,'https://sub.invalid/old-sub')",(EMAIL,UID,SUB,self.end))
             db.execute("INSERT INTO vpn4us_issue_journal VALUES(1,'verified',10,2,?,?,?)",(EMAIL,UID,SUB))
+            from order_terms import ensure_schema as ensure_order_terms
+            ensure_order_terms(db)
+            db.execute("INSERT INTO checkout_terms VALUES('checkout','pay',10,2,'Paid',30,0,3)")
             ensure_schema(db)
             db.execute("""INSERT INTO expired_key_archives(subscription_id,telegram_id,server_id,original_end,
                 client_json,inbound_ids_json,used_bytes,state) VALUES(1,10,2,?,?,?,123,'archived')""",
@@ -81,6 +84,8 @@ class RestoreTests(unittest.TestCase):
         return [c for c in self.api._request.call_args_list if c.args[0]=="POST"]
 
     def test_paid_restore_preserves_identity_link_and_terms(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE tariffs SET duration_days=7 WHERE id=2")
         end=self.run_restore()
         self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
         self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,0,1000000))

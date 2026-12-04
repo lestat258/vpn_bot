@@ -16,6 +16,9 @@ class PromoReservationTests(unittest.TestCase):
         self.path=Path(tmp.name)/"db.sqlite"
         with closing(sqlite3.connect(self.path)) as db,db:
             db.executescript("""
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,
+                    traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                INSERT INTO tariffs VALUES(1,'Test',100,30,0,3,1);
                 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE user_promocodes(id INTEGER PRIMARY KEY,user_id INTEGER,promocode_id INTEGER,
                     discount_percent INTEGER,discount_amount REAL,expires_at TEXT,is_used INTEGER,used_at TEXT);
@@ -109,6 +112,7 @@ class PromoReservationTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT payment_id FROM payments"),[("old",)])
 
     def test_rounding_to_kopecks(self):
+        self.execute("UPDATE tariffs SET price_rub=10.03 WHERE id=1")
         row,_=reserve(self.path,"fraction",42,1,"10.03")
         self.assertEqual((row["discount_kopecks"],payable(row)),(150,853))
 

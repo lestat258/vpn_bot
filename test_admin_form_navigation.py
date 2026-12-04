@@ -65,9 +65,9 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER,status TEXT);
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,
-                    end_date TEXT,server_id INTEGER,xui_client_uid TEXT,xui_subid TEXT,is_active INTEGER,managed_by_vpn4us INTEGER);
+                    end_date TEXT,server_id INTEGER,xui_client_uid TEXT,xui_subid TEXT,is_active INTEGER,managed_by_vpn4us INTEGER,xui_email TEXT);
                 INSERT INTO users VALUES(43,0),(44,1);
-                INSERT INTO subscriptions VALUES(9,43,1,'2099-01-01',1,'uid','subid',1,1);
+                INSERT INTO subscriptions VALUES(9,43,1,'2099-01-01',1,'uid','subid',1,1,'user_demo');
             """)
         self.bot=SimpleNamespace(id=100,send_message=AsyncMock())
         self.vpn=SimpleNamespace(
@@ -564,7 +564,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.key_callback(self.state.data[form.CONFIRM_TOKEN],"admin_apply_key_operation")
 
     async def test_edit_key_zero_terms_requires_confirm(self):
-        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+        snap=dict(subscription_id=9,owner=43,email="user_demo",fingerprint="hash",end="2099-01-01",
                   traffic_gb=30.0,ip_limit=3,used_bytes=0)
         with patch("admin_key_edit.read",return_value=snap) as read, \
              patch("admin_key_edit.apply",return_value="done") as apply:
@@ -584,7 +584,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
             apply.assert_called_once()
 
     async def test_edit_key_back_and_cancel(self):
-        snap=dict(subscription_id=9,owner=43,fingerprint="hash",end="2099-01-01",
+        snap=dict(subscription_id=9,owner=43,email="user_demo",fingerprint="hash",end="2099-01-01",
                   traffic_gb=30.0,ip_limit=3,used_bytes=0)
         with patch("admin_key_edit.read",return_value=snap), \
              patch("admin_key_edit.apply") as apply:
