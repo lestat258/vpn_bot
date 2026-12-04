@@ -108,7 +108,9 @@ async def tariff_ip(message: types.Message, state: FSMContext):
         logging.exception("Admin tariff insert failed")
         await form_finish(message,state,"Не удалось подтвердить создание тарифа. Проверьте список перед повтором.")
         return
-    await form_finish(message,state,f"✅ Тариф «{data['name']}» создан!")
+    await form_finish(message,state,
+        f"✅ Тариф создан!\n\n📛 Название: {escape(data['name'])}\n💰 Цена: {data['price']:.2f} ₽\n"
+        f"📅 Дней: {data['days']}\n📊 Трафик: {data['traffic'] or '∞'} ГБ\n📱 IP: {ip_limit or 'Без ограничений'}")
 
 
 @router.callback_query(F.data == "admin_edit_tariff")
@@ -149,15 +151,7 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
     if is_admin_tariff(tariff[1]):
         await callback.answer("Admin Tariff предназначен только для ручной выдачи.",show_alert=True)
         return
-    text=(f"✏️ Редактирование тарифа\n\n"
-          f"📛 Название: {tariff[1]}\n"
-          f"💰 Цена: {tariff[2]} ₽\n"
-          f"📅 Дней: {tariff[3]}\n"
-          f"📊 Трафик: {tariff[4] or '∞'} ГБ\n"
-          f"📱 IP: {tariff[5]}\n"
-          f"📊 Статус: {'✅ Активен' if tariff[6] else '❌ Неактивен'}\n\n"
-          "Введите новое название:")
-    await form_begin(callback,state,EditTariff.name,text,fields={"tariff_id":tariff_id,"tariff":tariff})
+    await form_begin(callback,state,EditTariff.name,"Введите новое название:",fields={"tariff_id":tariff_id,"tariff":tariff})
 
 
 async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=False,minimum=0,callback=None):
@@ -217,8 +211,8 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, cal
         await form_finish(message,state,"Не удалось подтвердить обновление тарифа. Проверьте список.",callback=callback)
         return
     await form_finish(message,state,
-        f"✅ Тариф обновлён!\n\n📛 Название: {name}\n💰 Цена: {price} ₽\n"
-        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit}",callback=callback)
+        f"✅ Тариф обновлён!\n\n📛 Название: {escape(name)}\n💰 Цена: {price:.2f} ₽\n"
+        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit or 'Без ограничений'}",callback=callback)
 
 
 @router.callback_query(F.data.startswith("admin_form_skip_"))
