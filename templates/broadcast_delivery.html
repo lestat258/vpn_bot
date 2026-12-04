@@ -15,10 +15,10 @@
 <p class="text-muted">Доставлено — подтверждение API, не факт прочтения. Неопределённые доставки не повторяются автоматически.</p>
 </div></div>
 <div class="card"><div class="card-body">
-<form method="get" action="/broadcast/{{ delivery.id }}/delivery" class="form-group">
+<form method="get" action="/broadcast/{{ delivery.id }}/delivery" class="form-group" data-auto-filter>
 <label for="delivery-state">Результат доставки</label><select class="form-control" id="delivery-state" name="state">
 <option value="all">Все получатели</option>{% for state,label in labels.items() %}<option value="{{ state }}"{% if delivery.state==state %} selected{% endif %}>{{ label }}</option>{% endfor %}
-</select><button class="btn btn-primary" type="submit">Применить</button></form>
+</select><button data-filter-fallback class="btn btn-primary" type="submit">Применить</button></form>
 <div class="table-wrapper"><table class="table mobile-records">
 <thead><tr><th>Получатель</th><th>Статус</th><th>Причина</th><th>Время (МСК)</th></tr></thead>
 <tbody>{% for r in delivery.rows %}<tr><td data-label="Получатель">{% if r|length>4 and (r[4] or r[5]) %}{{ r[4] or '' }}{% if r[5] %} · @{{ r[5]|trim('@') }}{% endif %}<br>{% endif %}<small>ID {{ r[0] }}</small></td><td data-label="Статус">{{ labels.get(r[1],r[1]) }}</td><td data-label="Причина">{{ reasons.get(r[2],'—') }}</td><td data-label="Время">{{ r[3]|schedule_label }}</td></tr>{% endfor %}</tbody>

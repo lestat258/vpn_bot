@@ -1215,5 +1215,83 @@ document.addEventListener("click",function(event){
     button.remove();
 });
 </script>
+<script>
+/* Only explicitly opted-in, read-only GET forms. Never submit administrative POST actions. */
+(function(){
+    for(const form of document.querySelectorAll("form[data-auto-filter]")){
+        if(form.method.toLowerCase()!=="get")continue;
+        const fallback=form.querySelector("[data-filter-fallback]");
+        const search=form.querySelector("[data-filter-search]");
+        let timer=0, controller=null, version=0;
+        function cancel(){
+            clearTimeout(timer);
+            if(controller)controller.abort();
+            controller=null;
+            version++;
+        }
+        function valid(){return form.checkValidity();}
+        function target(){
+            const url=new URL(form.action,location.href);
+            url.search=new URLSearchParams(new FormData(form)).toString();
+            return url;
+        }
+        function navigate(){
+            cancel();
+            if(valid())form.requestSubmit();
+        }
+        function hideFallback(){
+            if(fallback){fallback.hidden=true;fallback.style.display="none";}
+        }
+        async function live(){
+            cancel();
+            if(!valid())return;
+            const url=target();
+            if(url.origin!==location.origin)return;
+            const current=version;
+            controller=new AbortController();
+            try{
+                const response=await fetch(url.href,{signal:controller.signal,credentials:"same-origin",cache:"no-store"});
+                if(current!==version)return;
+                if(!response.ok||response.redirected){location.assign(url.href);return;}
+                const parsed=new DOMParser().parseFromString(await response.text(),"text/html");
+                if(current!==version)return;
+                const currentRegions=[...document.querySelectorAll("[data-filter-region]")];
+                const nextRegions=new Map([...parsed.querySelectorAll("[data-filter-region]")].map(el=>[el.dataset.filterRegion,el]));
+                if(!currentRegions.length||currentRegions.some(el=>!nextRegions.has(el.dataset.filterRegion))){
+                    location.assign(url.href);return;
+                }
+                for(const el of currentRegions){
+                    el.replaceWith(document.importNode(nextRegions.get(el.dataset.filterRegion),true));
+                }
+                // The input stays in the DOM: typing, focus and selection are preserved.
+                history.replaceState(history.state,"",url.href);
+                controller=null;
+            }catch(error){
+                if(current===version && error.name!=="AbortError"){
+                    // Same normal GET works even without fetch or partial updates.
+                    location.assign(url.href);
+                }
+            }
+        }
+        form.addEventListener("change",event=>{
+            if(event.target.matches("select,input[type=date],input[type=checkbox],input[type=radio]"))navigate();
+        });
+        if(search){
+            const debounce=event=>{
+                cancel();
+                if(event && event.isComposing)return;
+                timer=setTimeout(live,450);
+            };
+            search.addEventListener("input",debounce);
+            search.addEventListener("compositionend",debounce);
+            form.addEventListener("submit",event=>{
+                if(document.activeElement===search){event.preventDefault();live();}
+                else cancel();
+            });
+        }
+        hideFallback();
+    }
+})();
+</script>
 </body>
 </html>

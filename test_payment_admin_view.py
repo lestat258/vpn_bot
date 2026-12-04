@@ -68,6 +68,19 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(load_journal(self.path, "historical", month="2026-11", query="#1")["count"], 1)
         self.assertEqual(load_journal(self.path, month="2026-13")["month"], "")
 
+    def test_partial_search_matches_order_buyer_provider_id_and_username(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            db.execute("UPDATE users SET username='PartialUser',telegram_id=835903009 WHERE telegram_id=1")
+            db.execute("UPDATE payments SET telegram_id=835903009 WHERE id=9")
+            db.execute("INSERT INTO payments VALUES (983009,'gateway-abc-def',835903009,1,1,'paid','2026-11-26 12:00:00','native')")
+        for query in ("3009","@tialUSER","abc-def"):
+            rows=load_journal(self.path,query=query)["payments"]
+            self.assertIn(983009,[p["id"] for p in rows])
+        self.assertEqual([p["id"] for p in load_journal(self.path,"returned",query="3009")["payments"]],[9])
+        self.assertEqual(load_journal(self.path,query="30%9")["count"],0)
+        self.assertEqual(load_journal(self.path,query="30_9")["count"],0)
+
     def test_summary_follows_combined_filters_and_empty_results(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE users SET first_name='Александр' WHERE telegram_id=1")
