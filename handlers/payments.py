@@ -182,10 +182,9 @@ async def handle_renew_select(callback: types.CallbackQuery):
     buttons = []
     for sub in active_subs:
         sub_id, end_date, tariff_name_sub = sub
-        current, date_label, _ = expiry_presentation(end_date)
-        status = "🟢" if current else "🔴"
+        from subscription_renewal import key_button_label
         buttons.append([types.InlineKeyboardButton(
-            text=f"{status} {names.get(sub_id, 'Без имени')} · {tariff_name_sub} ({'до' if current else 'истёк'} {date_label})",
+            text=key_button_label(names.get(sub_id),end_date),
             callback_data=f"renew_choose_{tariff_id}_{sub_id}"
         )])
 
@@ -352,8 +351,8 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         target_id, end_date, target_name = rows[0]
         current,date_label,_ = expiry_presentation(end_date)
         from subscription_renewal import owned_key_names
-        key_name=owned_key_names(DB_PATH,callback.from_user.id).get(target_id,"Без имени")
-        target_text = f"🔑 Продление ключа {escape(key_name)}: {escape(target_name)} ({'до' if current else 'истёк'} {date_label})\n"
+        key_name=owned_key_names(DB_PATH,callback.from_user.id).get(target_id,"Без имени").removeprefix("user_")
+        target_text = f"🔑 Продление ключа {escape(key_name)} ({'до' if current else 'истёк'} {date_label})\n"
     try:
         username = (await callback.bot.get_me()).username
         if not username:

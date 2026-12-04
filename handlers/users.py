@@ -291,10 +291,9 @@ async def render_install_choices(callback, device, *, force_select=False):
     buttons = []
     for sub in subs:
         sub_id, email, end_date, tariff_name, xui_client_uid = sub
-        _, date_label, remaining = expiry_presentation(end_date)
-        term = f"до {date_label}, {remaining.lower()}" if end_date else date_label
+        from subscription_renewal import key_button_label
         buttons.append([types.InlineKeyboardButton(
-            text=f"📦 {tariff_name} ({term})",
+            text=key_button_label(email,end_date),
             callback_data=f"select_device_{device}_{sub_id}"
         )])
 
@@ -339,7 +338,9 @@ async def install_key_platforms(callback: types.CallbackQuery):
     buttons=[[types.InlineKeyboardButton(text=label,callback_data=f"install_platform_{device}_{sid}")]
              for device,label in (("android","🤖 Android"),("ios","🍎 iOS"),("windows","💻 Windows"),("macos","🍎 macOS"))]
     buttons.append([types.InlineKeyboardButton(text="⬅️ К карточке ключа",callback_data=f"key_{sid}")])
-    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nКлюч: {escape(sub[0] or 'Без имени')}\nТариф: {escape(sub[2])}\nВыберите платформу:",
+    from subscription_renewal import display_key_name
+    _, expiry, _ = expiry_presentation(sub[1])
+    await render_screen(callback.message,f"📥 <b>Установка ключа</b>\n\nКлюч: {escape(display_key_name(sub[0]))}\nСрок: {expiry}\nВыберите платформу:",
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
     await callback.answer()
 

@@ -84,11 +84,13 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                  types=SimpleNamespace(CallbackQuery=object)))
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
-            db.execute("UPDATE subscriptions SET xui_email='key-two' WHERE id=2")
+            db.execute("UPDATE subscriptions SET xui_email='user_key-two' WHERE id=2")
         self.callback.data="renew_from_key_2"
         await env["renew_from_key"](self.callback)
         kb.assert_called_once_with(subscription_id=2,telegram_id=42)
         self.assertIn("key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("user_key-two",env["render_screen"].await_args.args[1])
+        self.assertNotIn("Test",env["render_screen"].await_args.args[1])
 
     async def test_keyboards_keep_target_and_buy_separate(self):
         env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
