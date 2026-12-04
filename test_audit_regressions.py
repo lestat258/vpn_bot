@@ -98,6 +98,26 @@ def run_smoke():
     order = _load_payment(DB_PATH,"audit-order")
     assert (order["name"],order["duration_days"],order["traffic_gb"],order["ip_limit"]) == ("Month",30,8,2)
     server_fields=fields(client.get("/servers/add"))
+    server_form=dict(name="New panel",url="https://other.invalid/panel/",api_token="synthetic-panel-token",sub_url="https://sub.invalid/")
+    assert client.post("/servers/add",data=server_form).status_code==403
+    result=client.post("/servers/add",data={**server_form,**server_fields})
+    assert result.status_code==302
+    duplicate=client.post("/servers/add",data={**server_form,**server_fields})
+    assert duplicate.status_code==303 and "error=" in duplicate.headers["location"]
+    with sqlite3.connect(DB_PATH) as db:
+        new_sid=db.execute("SELECT id FROM servers WHERE url='https://other.invalid/panel'").fetchone()[0]
+    edit_page=client.get(f"/servers/edit/{new_sid}")
+    assert "synthetic-panel-token" not in edit_page.text
+    edit_server_fields=fields(edit_page)
+    server_edit=dict(name="Renamed",url="https://other.invalid/panel",api_token="",sub_url="https://sub.invalid/")
+    assert client.post(f"/servers/edit/{new_sid}",data={**server_edit,**edit_server_fields}).status_code==303
+    with sqlite3.connect(DB_PATH) as db:
+        assert db.execute("SELECT name FROM servers WHERE id=?",(new_sid,)).fetchone()==("Renamed",)
+    linked_fields=fields(client.get(f"/servers/edit/{sid}"))
+    linked=client.post(f"/servers/edit/{sid}",data={**linked_fields,"name":"Local","url":"https://changed.invalid","api_token":"","sub_url":""})
+    assert linked.status_code==303 and "error=" in linked.headers["location"]
+    with sqlite3.connect(DB_PATH) as db:
+        assert db.execute("SELECT url FROM servers WHERE id=?",(sid,)).fetchone()==("https://example.invalid",)
     assert client.post(f"/servers/delete/{sid}").status_code==403
     result = client.post(f"/servers/delete/{sid}",data=server_fields)
     assert "error=" in result.headers["location"]

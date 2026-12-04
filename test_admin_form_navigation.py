@@ -600,7 +600,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def start_renew(self):
         with closing(sqlite3.connect(self.db)) as db,db:
-            db.execute("INSERT OR IGNORE INTO servers VALUES(1,'Test','https://example.invalid','fake',1,'online')")
+            db.execute("INSERT OR IGNORE INTO servers(id,name,url,api_token,is_active,status) VALUES(1,'Test','https://example.invalid','fake',1,'online')")
         await self.key_callback("admin_extend_key_9","admin_extend_key_start",start=True)
 
     async def renew_confirmation(self):
