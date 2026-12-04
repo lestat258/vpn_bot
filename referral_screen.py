@@ -13,6 +13,14 @@ def days(n):
     return format(Decimal(n)/100,".2f").rstrip("0").rstrip(".").replace(".",",")
 
 
+def paying_friends(count):
+    tail=count%100
+    unit=count%10
+    noun=("платящий друг" if unit==1 and tail!=11 else
+          "платящих друга" if 2<=unit<=4 and not 12<=tail<=14 else "платящих друзей")
+    return f"{count} {noun}"
+
+
 def keyboard(*buttons):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=label,callback_data=action)] for label,action in buttons])
@@ -91,7 +99,7 @@ def screen(path,user_id,username,page):
         filled=min(10,s["paid"]*10//target)
         lines.extend([f"Следующий уровень: <b>{escape(label)}</b> ({percent}%)",
                       "▓"*filled+"░"*(10-filled)+f" {s['paid']}/{target}",
-                      f"До повышения — ещё {target-s['paid']}."])
+                      f"Ещё {paying_friends(target-s['paid'])} до повышения."])
     else:
         lines.append("🏆 Достигнут максимальный уровень!")
     text=render(path,"text_referral_main",level=name,rate=rate,invited=s["invited"],paid=s["paid"],
