@@ -1,7 +1,7 @@
 name: vpn4us full offline regressions
 on:
   push:
-    branches: [automation/v22-key-lifecycle-audit]
+    branches: [automation/v22-key-lifecycle-audit, automation/v25-key-lifecycle]
   pull_request:
     branches:
       - feature/installer-https
@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt openpyxl==3.1.5
       - name: Run isolated full regression suite
         shell: bash
         run: |
@@ -50,3 +50,17 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: V25 isolated lifecycle and watcher regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v \
+              test_release_watch_history test_release_control_client test_release_check \
+              test_admin_key_removal test_admin_key_edit test_lifecycle_sync \
+              test_missing_key_restore test_expired_key_archive test_expired_key_restore \
+              test_sync_admin test_referral_admin_view test_admin_user_list
