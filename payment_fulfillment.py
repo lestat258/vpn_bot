@@ -162,6 +162,37 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
             LOG.warning("Purchase notice card status not recorded: %s",type(exc).__name__)
 
 
+async def _execute_order(db_path, vpn_api, payment_id, owner, tariff_id, terms, metadata):
+    action = metadata.get("action") or "new_key"
+    days = int(terms["duration_days"])
+    sid = None
+    if action != "new_key":
+        explicit = metadata.get("subscription_id")
+        if explicit in (None, ""):
+            sid = await asyncio.to_thread(_active_subscription, db_path, owner)
+        else:
+            sid = await asyncio.to_thread(_owned_subscription, db_path, _strict_positive_int(explicit), owner)
+            if sid is None:
+                raise ValueError("Requested subscription is not owned by payer")
+    if sid is None:
+        result = await vpn_api.create_subscription(
+            telegram_id=owner, tariff_id=tariff_id, days=days, traffic_gb=float(terms["traffic_gb"] or 0),
+            ip_limit=int(terms["ip_limit"] or 3), allow_additional_key=metadata.get("action")=="new_key")
+    else:
+        from expired_key_restore import state_for
+        if await asyncio.to_thread(state_for, db_path, sid) == "archived":
+            if action != "renew" or explicit in (None, ""):
+                raise ValueError("Archived key requires explicit paid renewal")
+            result = await vpn_api.restore_expired_subscription(subscription_id=sid, telegram_id=owner,
+                        payment_id=payment_id, days_to_add=days, tariff_id=tariff_id)
+        else:
+            result = await vpn_api.extend_subscription(subscription_id=sid, days_to_add=days, tariff_id=tariff_id)
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise RuntimeError("VPN operation failed or outcome unknown")
+    return (sid if sid is not None else _strict_positive_int(result.get("subscription_id")),
+            result, sid is not None)
+
+
 async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT_DB,
                                    vpn_api=None, notifier=None):
     """Return True only for completed/already-completed VPN fulfillment.
@@ -204,62 +235,9 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         if details['duration_days'] is None:
             raise ValueError('Order created without verified tariff terms; review required')
         duration = int(details['duration_days'])
-        traffic = float(details['traffic_gb'] or 0)
-        ip_limit = int(details['ip_limit'] or 3)
-        action = metadata.get('action') or 'new_key'
-        result = None
-        sub_id = None
-        link = None
-        renewed = False
-
-        if action == 'new_key':
-            result = await vpn_api.create_subscription(
-                telegram_id=telegram_id, tariff_id=tariff_id,
-                days=duration, traffic_gb=traffic, ip_limit=ip_limit,
-                allow_additional_key=metadata.get("action") == "new_key",
-            )
-            if not isinstance(result, dict) or result.get('success') is not True:
-                raise RuntimeError('VPN create returned failure or unknown result')
-            sub_id = _strict_positive_int(result.get('subscription_id'))
-            link = result.get('link')
-        else:
-            explicit_id = metadata.get('subscription_id')
-            if explicit_id not in (None, ''):
-                requested = _strict_positive_int(explicit_id)
-                sub_id = await asyncio.to_thread(
-                    _owned_subscription, db_path, requested, telegram_id
-                )
-                if sub_id is None:
-                    raise RuntimeError('Requested subscription is not owned by payer')
-            else:
-                sub_id = await asyncio.to_thread(
-                    _active_subscription, db_path, telegram_id
-                )
-            if sub_id is not None:
-                renewed = True
-                from expired_key_restore import state_for
-                archived = await asyncio.to_thread(state_for,db_path,sub_id)
-                if archived == "archived":
-                    if action != "renew" or explicit_id in (None, ""):
-                        raise ValueError("Archived key requires explicit paid renewal")
-                    result = await vpn_api.restore_expired_subscription(
-                        subscription_id=sub_id, telegram_id=telegram_id, payment_id=payment_id,
-                        days_to_add=duration, tariff_id=tariff_id)
-                else:
-                    result = await vpn_api.extend_subscription(
-                        subscription_id=sub_id, days_to_add=duration, tariff_id=tariff_id
-                    )
-                if not isinstance(result, dict) or result.get('success') is not True:
-                    raise RuntimeError('VPN renewal returned failure or unknown result')
-            else:
-                result = await vpn_api.create_subscription(
-                    telegram_id=telegram_id, tariff_id=tariff_id,
-                    days=duration, traffic_gb=traffic, ip_limit=ip_limit,
-                )
-                if not isinstance(result, dict) or result.get('success') is not True:
-                    raise RuntimeError('VPN create on renewal returned failure or unknown result')
-                sub_id = _strict_positive_int(result.get('subscription_id'))
-                link = result.get('link')
+        sub_id, result, renewed = await _execute_order(
+            db_path, vpn_api, payment_id, telegram_id, tariff_id, details, metadata)
+        link = None if renewed else result.get("link")
 
         # Commit completion BEFORE any Telegram notification. A notification
         # failure must never result in a second VPN subscription/renewal.

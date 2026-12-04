@@ -4,6 +4,7 @@ Only one worker may hold the queue lock. An interrupted 'sending' recipient
 is UNKNOWN, never automatically retried; untouched recipients can continue.
 Legacy broadcast rows without a queue record are deliberately ignored.
 """
+import logging
 import json
 import secrets
 import sqlite3
@@ -24,7 +25,13 @@ FINAL = ("sent", "failed", "unknown", "skipped")
 @contextmanager
 def tx(path):
     with closing(sqlite3.connect(path,timeout=15)) as db:
-        db.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+        finally:
+            waited = time.monotonic() - started
+            if waited >= 0.25:
+                logging.getLogger(__name__).warning("Broadcast SQLite write lock wait %.3fs", waited)
         with db:
             yield db
 
@@ -109,6 +116,7 @@ def next_job(path,now):
         if row is None:
             return None
         bid,due,ids,photo,button,message,kind,generation,job_key=row
+        logging.getLogger(__name__).info("Broadcast %d queue delay %ds", bid, max(0, now-due))
         db.execute("UPDATE broadcasts SET status='sending' WHERE id=?",(bid,))
         update_counts(db,bid)
         if not current_generation or current_generation!=generation or not job_key:

@@ -90,8 +90,6 @@ def local_metrics(proc="/proc", disk_path=DATA_DIR):
 def dashboard_data(path, now=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(MSK).date()
-    def date_ago(n):
-        return (today-timedelta(days=n)).isoformat()
     with closing(read_db(path)) as db:
         db.execute("BEGIN")
         def count(sql, args=()):
@@ -105,32 +103,6 @@ def dashboard_data(path, now=None):
             "pending_count": count("SELECT COUNT(*) FROM payments WHERE status='pending'"),
             "new_users_today": count("SELECT COUNT(*) FROM users WHERE date(created_at,'+3 hours')=?",(today.isoformat(),)),
         }
-        # Cohorts by order creation date, not bank settlement or refund date.
-        result["finance"] = []
-        for label, days in (("Сегодня",0),("7 дней",6),("30 дней",29)):
-            row = db.execute("""
-                SELECT COALESCE(SUM(CASE WHEN p.status='paid' AND COALESCE(j.refund_state,'none')='none' THEN p.amount_rub ELSE 0 END),0) AS paid_without_refunds,
-                       COALESCE(SUM(CASE WHEN j.refund_state='full_done' THEN p.amount_rub ELSE 0 END),0) AS refunded
-                FROM payments p LEFT JOIN payment_processing j USING(payment_id)
-                WHERE p.amount_rub>0 AND date(p.created_at,'+3 hours') BETWEEN ? AND ?
-            """,(date_ago(days),today.isoformat())).fetchone()
-            result["finance"].append({"label":label,"paid_without_refunds":f"{row['paid_without_refunds']:.2f}","refunded":f"{row['refunded']:.2f}"})
-        counts = dict(db.execute("""
-            SELECT date(p.created_at,'+3 hours'), COUNT(*) FROM payments p LEFT JOIN payment_processing j USING(payment_id)
-            WHERE p.status='paid' AND p.amount_rub>0 AND COALESCE(j.refund_state,'none')='none' AND date(p.created_at,'+3 hours') BETWEEN ? AND ?
-            GROUP BY date(p.created_at,'+3 hours')
-        """,(date_ago(6),today.isoformat())).fetchall())
-        daily = [{"date":date_ago(i),"count":counts.get(date_ago(i),0)} for i in range(6,-1,-1)]
-        peak = max(1,max(i["count"] for i in daily))
-        for item in daily:
-            item["height"] = round(100*item["count"]/peak)
-        result["payments_daily"] = daily
-        result["top_tariffs"] = [dict(row) for row in db.execute("""
-            SELECT COALESCE(t.name,'Удалённый тариф') AS name, COUNT(*) AS count
-            FROM subscriptions s LEFT JOIN tariffs t ON s.tariff_id=t.id
-            WHERE s.is_active=1 AND (s.end_date = '' OR datetime(s.end_date)>datetime(?))
-            GROUP BY s.tariff_id,t.name ORDER BY count DESC,s.tariff_id LIMIT 10
-        """,(now.isoformat(),))]
     return result
 
 

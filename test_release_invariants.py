@@ -32,7 +32,9 @@ class ReleaseSafety(unittest.TestCase):
         service = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'VPNService')
         method = next(n for n in service.body if isinstance(n, ast.AsyncFunctionDef)
                       and n.name == 'create_subscription')
-        calls = [n for n in ast.walk(method) if isinstance(n, ast.Call)]
+        helper = next(n for n in tree.body if getattr(n, "name", "") == "_create_verified_client")
+        self.assertEqual(sum(isinstance(n, ast.Name) and n.id == helper.name for n in ast.walk(method)), 1)
+        calls = [n for scope in (method, helper) for n in ast.walk(scope) if isinstance(n, ast.Call)]
         posts = [n.lineno for n in calls if any(isinstance(a, ast.Constant)
                  and a.value == '/panel/api/clients/add' for a in n.args)]
         journal = [n.lineno for n in calls if isinstance(n.func, ast.Name)

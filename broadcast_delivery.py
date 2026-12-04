@@ -117,7 +117,11 @@ async def broadcast_worker(bot,path=DB_PATH):
                     if job is None:
                         await asyncio.sleep(5)
                     else:
-                        await deliver_job(bot,job,path)
+                        started = time.monotonic()
+                        try:
+                            await deliver_job(bot,job,path)
+                        finally:
+                            LOG.info("Broadcast %d delivery cycle %.3fs", job[0], time.monotonic()-started)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

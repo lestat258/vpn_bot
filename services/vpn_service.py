@@ -62,6 +62,51 @@ def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, 
         return sid
 
 
+def _create_verified_client(xui, owner, server_id, email, tariff_id, payload, manual_issue, allow_additional_key):
+    from vpn_creation_guard import assert_absent_on_all_inbounds
+    from vpn_issue_journal import start_issue
+    from vpn_client_verify import confirm_vless_client
+
+    inbound_ids = payload["inboundIds"]
+    client = payload["client"]
+    verification = {}
+    if manual_issue:
+        verification["expected_terms"] = {key: client[key] for key in ("expiryTime", "totalGB", "limitIp")}
+    assert_absent_on_all_inbounds(xui.get_inbounds(use_cache=False), email)
+    issue_id = start_issue(DB_PATH, owner, server_id, email, tariff_id, allow_additional_key=allow_additional_key)
+    xui._request("POST", "/panel/api/clients/add", payload, retries=1)
+    # A missing acknowledgement can still mean the panel committed the write.
+    evidence = confirm_vless_client(xui, DB_PATH, server_id, inbound_ids, email,
+                                    minimum_expiry_ms=client["expiryTime"], **verification)
+    if not evidence["subid"]:
+        raise RuntimeError("3x-ui не подтвердила SubID клиента")
+    confirmed = confirm_vless_client(xui, DB_PATH, server_id, inbound_ids, email,
+                                     expected_uuid=evidence["uuid"], expected_subid=evidence["subid"],
+                                     minimum_expiry_ms=client["expiryTime"], **verification)
+    return issue_id, confirmed["uuid"], confirmed["subid"]
+
+
+def _issuance_target(owner, server_id):
+    from subscription_links import validate_subscription_base
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        row = db.execute("SELECT username FROM users WHERE telegram_id=?", (owner,)).fetchone()
+        email = generate_short_email(owner, row[0] if row else None)
+        if server_id:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT id,url,api_token FROM servers WHERE id=? AND is_active=1",
+                             (server_id,)).fetchone()
+            if row is None:
+                raise ValueError("Сервер не найден или неактивен")
+            server = dict(row)
+        else:
+            server = server_manager.get_best_server()
+            if not server:
+                raise ValueError("Нет доступных серверов")
+        row = db.execute("SELECT sub_url FROM servers WHERE id=?", (server["id"],)).fetchone()
+        base = (row[0] or "").strip() if row else ""
+        return email, server, validate_subscription_base(base) if base else ""
+
+
 def _renew(subscription_id, days, tariff_id):
     from subscription_renewal import renew_subscription
     return renew_subscription(DB_PATH, subscription_id, days, tariff_id, XUIClient)
@@ -93,39 +138,8 @@ class VPNService:
                         raise ValueError("Manual tariff or recipient unavailable")
             elif type(days) is not int or days <= 0:
                 raise ValueError("Paid/trial duration must be positive")
-            conn = sqlite3.connect(DB_PATH)
-            c = conn.cursor()
-            c.execute('SELECT username FROM users WHERE telegram_id = ?', (telegram_id,))
-            user_row = c.fetchone()
-            username = user_row[0] if user_row else None
-            conn.close()
-
-            email = generate_short_email(telegram_id, username)
-
-            # Получаем сервер
-            if server_id:
-                conn = sqlite3.connect(DB_PATH)
-                c = conn.cursor()
-                c.execute('SELECT id, url, api_token FROM servers WHERE id = ? AND is_active = 1', (server_id,))
-                server = c.fetchone()
-                conn.close()
-                if not server:
-                    return {'success': False, 'error': 'Сервер не найден или неактивен'}
-                best_server = {'id': server[0], 'url': server[1], 'api_token': server[2]}
-            else:
-                best_server = await asyncio.to_thread(server_manager.get_best_server)
-                if not best_server:
-                    return {'success': False, 'error': 'Нет доступных серверов'}
-
-            # vpn4us stage5: explicit subscription base (or legacy auto)
-            from subscription_links import validate_subscription_base, build_subscription_link
-            with sqlite3.connect(DB_PATH) as _stage5_db:
-                _stage5_row = _stage5_db.execute(
-                    "SELECT sub_url FROM servers WHERE id = ?", (best_server['id'],)
-                ).fetchone()
-            _stage5_base = (_stage5_row[0] or '').strip() if _stage5_row else ''
-            if _stage5_base:
-                validate_subscription_base(_stage5_base)  # before writing to 3x-ui
+            email, best_server, subscription_base = await asyncio.to_thread(
+                _issuance_target, telegram_id, server_id)
             xui = XUIClient(url=best_server['url'], api_token=best_server['api_token'])
 
             # Получаем все инбаунды
@@ -135,6 +149,7 @@ class VPNService:
 
             end_date = None if manual_issue and days == 0 else datetime.now() + timedelta(days=days)
             expiry_timestamp = 0 if end_date is None else int(end_date.timestamp() * 1000)
+            from subscription_links import build_subscription_link
             from subscription_expiry_evidence import compatible
             if not compatible(end_date.isoformat() if end_date is not None else "",expiry_timestamp):
                 raise ValueError("Unsupported expiry timezone")
@@ -150,11 +165,11 @@ class VPNService:
             logger.info(f"📋 Найдено активных инбаундов: {len(inbound_ids)}")
             logger.info(f"📋 ID инбаундов: {inbound_ids}")
 
-            if not _stage5_base:
+            if not subscription_base:
                 automatic_base = await asyncio.to_thread(_automatic_subscription_base, xui, best_server['url'])
 
             # ============ СОЗДАЕМ КЛИЕНТА ============
-            from vpn_creation_guard import gb_to_bytes, assert_absent_on_all_inbounds
+            from vpn_creation_guard import gb_to_bytes
             client_data = {
                 "client": {
                     "email": email,
@@ -166,57 +181,14 @@ class VPNService:
                 "inboundIds": inbound_ids
             }
 
-            exact_terms = ({k: client_data["client"][k] for k in ("expiryTime","totalGB","limitIp")}
-                           if manual_issue else None)
-            verification_terms = {"expected_terms": exact_terms} if manual_issue else {}
-            logger.info(f"📤 Отправляем запрос в /panel/api/clients/add")
-            # vpn4us stage7c: single create attempt, fail closed
-            _stage7c_snapshot = await asyncio.to_thread(xui.get_inbounds, use_cache=False)
-            assert_absent_on_all_inbounds(_stage7c_snapshot, email)
-            # vpn4us stage7d: persist issue BEFORE first network write
-            from vpn_issue_journal import start_issue
-            _vpn4us_issue_id = start_issue(DB_PATH, telegram_id, int(best_server['id']), email, tariff_id,
-                                            allow_additional_key=allow_additional_key)
-            await asyncio.to_thread(xui._request, 'POST', '/panel/api/clients/add', client_data,
-                                             retries=1)
-
-            # stage7c: no fallback, no whole-inbound writes, never auto-retry
-            from vpn_client_verify import confirm_vless_client
-            try:
-                _stage7c_verified = await asyncio.to_thread(
-                    confirm_vless_client, xui, DB_PATH, best_server['id'], inbound_ids, email,
-                    minimum_expiry_ms=expiry_timestamp, **verification_terms,
-                )
-            except Exception as _stage7c_exc:
-                raise RuntimeError(
-                    '3x-ui не подтвердила выдачу; повторно НЕ создавать, требуется сверка'
-                ) from _stage7c_exc
-            real_uuid = _stage7c_verified['uuid']
-            subid = _stage7c_verified['subid']
-
-            if not subid:
-                raise RuntimeError("3x-ui не подтвердила SubID клиента")
-
-            logger.info(f"✅ Клиент {email} создан на {len(inbound_ids)} инбаундах")
-
-            if _stage5_base:
-                sub_url = build_subscription_link(_stage5_base, subid)
-            else:
-                sub_url = automatic_base + subid
-            logger.info("📌 Сформирована HTTPS-ссылка подписки")
-
-            # Сохраняем подписку в БД
-            # vpn4us stage4c: verify actual client on every selected inbound
-            from vpn_client_verify import confirm_vless_client
-            confirmed = await asyncio.to_thread(
-                confirm_vless_client, xui, DB_PATH, best_server['id'], inbound_ids, email,
-                expected_uuid=real_uuid, expected_subid=subid,
-                minimum_expiry_ms=expiry_timestamp, **verification_terms,
-            )
-            real_uuid, subid = confirmed['uuid'], confirmed['subid']
+            issue_id, real_uuid, subid = await asyncio.to_thread(
+                _create_verified_client, xui, telegram_id, best_server["id"], email, tariff_id,
+                client_data, manual_issue, allow_additional_key)
+            sub_url = (build_subscription_link(subscription_base, subid) if subscription_base
+                       else automatic_base + subid)
             subscription_id = await asyncio.to_thread(
                 _save_verified_subscription, telegram_id, tariff_id, best_server['id'], email,
-                real_uuid, subid, sub_url, end_date, expiry_timestamp, inbound_ids, _vpn4us_issue_id,
+                real_uuid, subid, sub_url, end_date, expiry_timestamp, inbound_ids, issue_id,
                 (days, traffic_gb, client_data['client']['limitIp']))
 
             return {

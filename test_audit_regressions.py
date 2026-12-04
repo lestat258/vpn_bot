@@ -8,6 +8,24 @@ import unittest
 
 
 class AuditRegressions(unittest.TestCase):
+    def test_panel_reads_retry_and_writes_are_sent_once(self):
+        import requests
+        from unittest.mock import Mock
+        from panel_transport import request_json
+        session = Mock()
+        ok = Mock(status_code=200)
+        ok.json.return_value = {"success": True, "obj": []}
+        session.request.side_effect = [requests.Timeout(), ok]
+        self.assertEqual(request_json(session, "GET", "https://panel.invalid", None,
+                                      timeout=2, attempts=2), ok.json.return_value)
+        self.assertEqual(session.request.call_count, 2)
+        session.reset_mock()
+        session.request.side_effect = requests.Timeout()
+        self.assertIsNone(request_json(session, "POST", "https://panel.invalid", {},
+                                       timeout=2, attempts=3))
+        session.request.assert_called_once_with("POST", "https://panel.invalid", timeout=2,
+                                                allow_redirects=False, json={})
+
     def test_catalog_payment_and_login(self):
         with tempfile.TemporaryDirectory() as data:
             subprocess.run([sys.executable,__file__,"smoke"], cwd=Path(__file__).parent,
