@@ -2,9 +2,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
-from web_key_issue import prepare, IssuePreviews, revalidate, issue, notify_recipient, grant_context
+from web_key_issue import prepare, IssuePreviews, revalidate, issue, notify_recipient, grant_context, GrantConflict
 from admin_broadcast import Previews
 
 
@@ -72,6 +72,16 @@ class WebGrantTests(unittest.IsolatedAsyncioTestCase):
         vpn.create_subscription.assert_not_awaited()
 
 
+
+    async def test_single_revalidation_and_distinct_provisioning_error(self):
+        plan=prepare(self.path,43,2,"0","0","0")
+        vpn=SimpleNamespace(create_subscription=AsyncMock(side_effect=ValueError("remote error")))
+        with patch("web_key_issue.revalidate",wraps=revalidate) as check:
+            with self.assertRaises(ValueError) as caught:
+                await issue(self.path,plan,vpn)
+            self.assertNotIsInstance(caught.exception,GrantConflict)
+            check.assert_called_once_with(self.path,plan)
+        vpn.create_subscription.assert_awaited_once()
 
     async def test_changed_owner_never_calls_panel(self):
         plan=prepare(self.path,43,2,"0","0","0")

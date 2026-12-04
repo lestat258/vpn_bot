@@ -723,25 +723,24 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     days=data["days"]
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]
-        from web_key_issue import revalidate, issue, notify_recipient
+        from web_key_issue import GrantConflict, issue, notify_recipient
         plan=(user_id,tuple(data["tariff"]),(days,data["traffic_gb"],data["ip_limit"]))
         try:
-            revalidate(DB_PATH,plan)
-        except (ValueError,TypeError):
-            result_text="Пользователь или тариф изменились. Откройте форму заново."
-        else:
-            try:
-                result=await issue(DB_PATH,plan,vpn_service)
-                if result.get("success"):
-                    date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
-                    result_text=f"✅ Ключ создан: {escape(result.get('email') or 'без имени')}\nПользователь: {user_id}\nТариф: {escape(plan[1][1])}\nДо: {date}\n\n{escape(result['link'])}"
-                    if not await notify_recipient(callback.bot,plan,result):
-                        result_text+="\nНе удалось подтвердить доставку уведомления."
-                else:
-                    result_text="Выдача не подтверждена. Проверьте ключи и журнал выдачи перед повтором."
-            except Exception as exc:
-                logging.warning("Manual key issuance requires review: %s",type(exc).__name__)
+            if plan[1][0]!=data["tariff_id"]:
+                raise GrantConflict("Tariff selection changed")
+            result=await issue(DB_PATH,plan,vpn_service)
+            if result.get("success"):
+                date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
+                result_text=f"✅ Ключ создан: {escape(result.get('email') or 'без имени')}\nПользователь: {user_id}\nТариф: {escape(plan[1][1])}\nДо: {date}\n\n{escape(result['link'])}"
+                if not await notify_recipient(callback.bot,plan,result):
+                    result_text+="\nНе удалось подтвердить доставку уведомления."
+            else:
                 result_text="Выдача не подтверждена. Проверьте ключи и журнал выдачи перед повтором."
+        except GrantConflict:
+            result_text="Пользователь или тариф изменились. Откройте форму заново."
+        except Exception as exc:
+            logging.warning("Manual key issuance requires review: %s",type(exc).__name__)
+            result_text="Выдача не подтверждена. Проверьте ключи и журнал выдачи перед повтором."
     else:
         target=admin_renew_target(data["subscription_id"])
         if not target or tuple(data["target"])!=target:

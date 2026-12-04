@@ -82,8 +82,15 @@ def revalidate(path, plan):
     return owner, tariff[0], normalized
 
 
+class GrantConflict(ValueError):
+    """The confirmed grant is invalid before any provisioning attempt."""
+
+
 async def issue(path, plan, vpn):
-    owner, tariff_id, (days, traffic, ip) = revalidate(path, plan)
+    try:
+        owner, tariff_id, (days, traffic, ip) = revalidate(path, plan)
+    except (ValueError, TypeError) as exc:
+        raise GrantConflict("Пользователь или тариф изменились. Откройте форму заново.") from exc
     return await vpn.create_subscription(telegram_id=owner, tariff_id=tariff_id,
         days=days, traffic_gb=traffic, ip_limit=ip,
         allow_additional_key=True, manual_issue=True)
