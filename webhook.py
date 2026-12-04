@@ -368,7 +368,7 @@ async def tax_worker_context(app):
     from payment_admin_alerts import alert_worker
     from purchase_admin_notifications import worker as purchase_notice_worker
     from tariff_schedule import worker as tariff_price_worker
-    from server_telemetry import worker as telemetry_worker
+    from server_telemetry import refresh as refresh_telemetry
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
     from lifecycle_sync import worker as lifecycle_worker
@@ -409,8 +409,8 @@ async def tax_worker_context(app):
     alerts = asyncio.create_task(alert_worker(DB_PATH))
     purchase_notices = asyncio.create_task(purchase_notice_worker(DB_PATH))
     tariff_prices = asyncio.create_task(tariff_price_worker(DB_PATH))
-    telemetry = asyncio.create_task(telemetry_worker(DB_PATH))
-    monitoring = asyncio.create_task(monitor_worker(DB_PATH))
+    # The same bounded read cycle feeds both the server cards and incidents.
+    monitoring = asyncio.create_task(monitor_worker(DB_PATH,panel_probe=refresh_telemetry))
     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
     lifecycle = asyncio.create_task(lifecycle_worker(DB_PATH))
@@ -425,7 +425,6 @@ async def tax_worker_context(app):
         alerts.cancel()
         purchase_notices.cancel()
         tariff_prices.cancel()
-        telemetry.cancel()
         monitoring.cancel()
         monitor_delivery.cancel()
         renewal.cancel()
@@ -433,7 +432,7 @@ async def tax_worker_context(app):
         expiry_archive.cancel()
         referral_delivery.cancel()
         referral_application.cancel()
-        for pending in (task, access, alerts, purchase_notices, tariff_prices, telemetry, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
+        for pending in (task, access, alerts, purchase_notices, tariff_prices, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
             with suppress(asyncio.CancelledError):
                 await pending
 

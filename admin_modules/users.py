@@ -145,27 +145,17 @@ async def add_key_submit(request: Request, telegram_id: int):
 
 
 async def notify_key_recipient(telegram_id, plan, result):
-    from aiogram import Bot, types
+    from aiogram import Bot
     from database import get_setting
     from encryption import decrypt
-    from html import escape
+    from web_key_issue import notify_recipient
     bot = None
     try:
-        token = decrypt(get_setting("bot_token"))
+        if plan[0] != telegram_id:
+            return False
         from bot_icons import attach_icon_skin
-        bot = attach_icon_skin(Bot(token=token))
-        days = plan[2][0]
-        date = "Бессрочно" if days == 0 else result["end_date"].strftime("%d.%m.%Y")
-        await bot.send_message(
-            chat_id=telegram_id,
-            text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
-                 f"Ключ: {escape(result.get('email') or 'без имени')}\n📦 Тариф: {escape(plan[1][1])}\n📅 Действует до: {date}\n\n"
-                 f"<code>{escape(result['link'])}</code>",
-            parse_mode="HTML",
-            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
-                types.InlineKeyboardButton(text="📥 Установить ключ",
-                                           callback_data=f"notice_install_key_{result['subscription_id']}")]]))
-        return True
+        bot = attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
+        return await notify_recipient(bot, plan, result)
     except Exception as exc:
         LOG.warning("Manual grant delivery unconfirmed: %s", type(exc).__name__)
         return False

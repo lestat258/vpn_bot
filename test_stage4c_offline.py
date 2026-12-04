@@ -90,6 +90,9 @@ class VerifyTests(unittest.TestCase):
                 confirm_vless_client(FakeXui(),'/unused/test.db',16,[92,100],EMAIL)
 
 
+import importlib.util
+
+@unittest.skipUnless(importlib.util.find_spec("apply_stage4c") is not None, "Historical patch script absent from repository")
 class PatchTests(unittest.TestCase):
     def fixture(self):
         return '''import asyncio

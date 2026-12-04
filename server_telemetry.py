@@ -174,7 +174,7 @@ def make_cards(row,inbounds,metrics,nodes,online_by_node,online_union,now):
     return {"cards":cards,"nodes_known":linked_known}
 
 
-async def collect(client,row,key):
+async def collect(client,row,key,*,monitor=False):
     diagnostics={}
     inbound,metrics,nodes,by_node,union=await asyncio.gather(
         fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics),
@@ -185,7 +185,14 @@ async def collect(client,row,key):
     result=make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
     if not isinstance(inbound,list):
         result["cards"][0]["reason"]=diagnostics.get("inbounds/list","Не подтверждён формат ответа API")
-    return result
+    if not monitor:
+        return result
+    state=("Не проверен" if not panel_url_allowed(row["url"]) else
+           "API доступен" if isinstance(inbound,list) else "Не подтверждён")
+    # Only the existing telemetry projection is persisted. Monitor receives
+    # raw linked-node observations in memory, never API tokens in the snapshot.
+    return result,{"id":row["id"],"name":row["name"],"state":state,
+                   "metrics":metrics,"linked_nodes":nodes}
 
 
 def save(path,row,result,now):
@@ -193,13 +200,14 @@ def save(path,row,result,now):
         db.execute("BEGIN IMMEDIATE")
         current=db.execute("SELECT url,api_token,is_active FROM servers WHERE id=?",(row["id"],)).fetchone()
         if not current or not current[2] or fingerprint({"url":current[0],"api_token":current[1]})!=fingerprint(row):
-            return
+            return False
         db.execute("""CREATE TABLE IF NOT EXISTS server_telemetry_v23(
             server_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,checked_at INTEGER NOT NULL,payload TEXT NOT NULL)""")
-        db.execute("""INSERT INTO server_telemetry_v23 VALUES(?,?,?,?) ON CONFLICT(server_id)
+        changed=db.execute("""INSERT INTO server_telemetry_v23 VALUES(?,?,?,?) ON CONFLICT(server_id)
             DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,payload=excluded.payload
             WHERE excluded.checked_at>=server_telemetry_v23.checked_at""",
-            (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False)))
+            (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False))).rowcount
+        return changed==1
 
 
 async def refresh(path,server_id=None):
@@ -211,9 +219,12 @@ async def refresh(path,server_id=None):
             limit=asyncio.Semaphore(8)
             async def one(row):
                 async with limit:
-                    result=await collect(client,row,key)
-                    await asyncio.to_thread(save,path,row,result,int(time.time()))
-            await asyncio.gather(*(one(row) for row in rows))
+                    result,observation=await collect(client,row,key,monitor=True)
+                    saved=await asyncio.to_thread(save,path,row,result,int(time.time()))
+                    return observation if saved else None
+            observations=await asyncio.gather(*(one(row) for row in rows))
+        return {"panels":[item for item in observations if item is not None],
+                "truncated":any(item is None for item in observations)}
 
 
 def snapshot(path,server_id=None,*,now=None):

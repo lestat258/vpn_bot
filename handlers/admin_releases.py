@@ -13,7 +13,7 @@ def release_buttons(status):
             buttons.append([types.InlineKeyboardButton(text="📦 Установить обновление",
                 callback_data="upd_ask_i_" + status["candidate"])])
         if status["rollbackable"]:
-            buttons.append([types.InlineKeyboardButton(text="↩️ Откатить обновление",
+            buttons.append([types.InlineKeyboardButton(text="Откатить обновление",
                 callback_data="upd_ask_r_" + status["installed"])])
     buttons.extend([
         [types.InlineKeyboardButton(text="📋 История обновлений", callback_data="upd_history_0")],
@@ -25,7 +25,7 @@ def release_buttons(status):
 
 def release_status_text(discovery, status):
     import release_control_client as control
-    channel = discovery["channel"] if discovery else "stable"
+    channel = discovery["channel"] if discovery else "не подтверждён"
     lines = ["📦 Обновления VPN4US", "", "Канал: " + channel]
     if status.get("state") == "ready":
         description=control.describe(status).removeprefix("📦 Обновления VPN4US\n\n")
@@ -65,7 +65,13 @@ async def admin_check_updates(callback: types.CallbackQuery):
         status = {}
     refresh_notice=""
     if status.get("state")=="ready" and not status["recovery_required"]:
-        if not status["installable"] or (discovery and discovery["candidate"] not in (None,status["installed"],status["candidate"])):
+        # A current release is not a download request. If discovery failed,
+        # retain the updater-controlled refresh path rather than guessing a ref.
+        remote = discovery["candidate"] if discovery else None
+        needs_refresh = (not discovery and not status["installable"]) or (
+            remote is not None and remote != status["installed"] and
+            (not status["installable"] or remote != status["candidate"]))
+        if needs_refresh:
             try:
                 outcome=await control.query("refresh")
             except (OSError,ValueError,TimeoutError,RuntimeError,TypeError):
@@ -189,17 +195,30 @@ async def release_execute(callback: types.CallbackQuery):
     title = f"📦 Обновления VPN4US\n\n{verb}{label}\n\n"
     screen = await render_screen(callback.message,
         title + "Начинается обновление. Бот может быть временно недоступен.\n\n"
-        "По завершении вы получите отдельное уведомление.",
+        "По завершении здесь появится результат. Если окно закрыто, придёт отдельное уведомление.",
         reply_markup=release_buttons({}))
+    from release_screen import register, forget
+    import sqlite3
+    try:
+        handle=register(screen,action,target)
+    except (OSError,ValueError,RuntimeError,TypeError,sqlite3.Error):
+        handle=None
     try:
         outcome = await control.query(action, target)
     except (OSError, ValueError, TimeoutError, RuntimeError, TypeError):
         text = "⚠️ Не удалось подтвердить начало операции. Проверьте состояние обновления перед повторной попыткой."
+        if handle is not None:
+            # Keep the original generation available to a real completion event.
+            return
     else:
         if outcome["state"] == "accepted":
             # The installer may stop this very process immediately after its
             # acknowledgement. The durable screen is already in place.
             return
+        try:
+            forget(handle)
+        except (OSError,sqlite3.Error):
+            pass
         text = "Не удалось начать операцию. Проверьте состояние обновлений."
     await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
 

@@ -98,9 +98,11 @@ async def tariff_ip(message: types.Message, state: FSMContext):
         return
     data=await state.get_data()
     try:
-        with closing(sqlite3.connect(DB_PATH)) as conn,conn:
-            conn.execute('INSERT INTO tariffs (name, price_rub, duration_days, traffic_gb, ip_limit) VALUES (?,?,?,?,?)',
-                (data['name'],data['price'],data['days'],data['traffic'],ip_limit))
+        from catalog_admin import create_tariff
+        create_tariff(DB_PATH,data['name'],data['price'],data['days'],data['traffic'],ip_limit)
+    except ValueError as exc:
+        await form_finish(message,state,str(exc))
+        return
     except (sqlite3.Error,OverflowError):
         logging.exception("Admin tariff insert failed")
         await form_finish(message,state,"Не удалось подтвердить создание тарифа. Проверьте список перед повтором.")
@@ -114,7 +116,7 @@ async def admin_edit_tariff_select(callback: types.CallbackQuery, state: FSMCont
         await callback.answer("⛔ Доступ запрещён")
         return
     with closing(sqlite3.connect(DB_PATH)) as conn:
-        tariffs=conn.execute('SELECT id, name, price_rub, duration_days, is_active FROM tariffs').fetchall()
+        tariffs=conn.execute("SELECT id,name,price_rub,duration_days,is_active FROM tariffs WHERE lower(trim(name))!='admin tariff'").fetchall()
     if not tariffs:
         await callback.answer("Нет тарифов для редактирования",show_alert=True)
         return
@@ -141,6 +143,10 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
                             (tariff_id,)).fetchone()
     if not tariff:
         await callback.answer("Тариф не найден. Вернитесь назад.",show_alert=True)
+        return
+    from manual_key_terms import is_admin_tariff
+    if is_admin_tariff(tariff[1]):
+        await callback.answer("Admin Tariff предназначен только для ручной выдачи.",show_alert=True)
         return
     text=(f"✏️ Редактирование тарифа\n\n"
           f"📛 Название: {tariff[1]}\n"
@@ -199,18 +205,15 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext):
         return
     name,price,days,traffic=(data.get(k,old[i]) for k,i in (("name",1),("price",2),("days",3),("traffic",4)))
     try:
-        with closing(sqlite3.connect(DB_PATH)) as conn,conn:
-            # Do not overwrite a concurrent web-admin change or active status.
-            changed=conn.execute("""UPDATE tariffs SET name=?, price_rub=?, duration_days=?, traffic_gb=?, ip_limit=?
-                WHERE id=? AND name IS ? AND price_rub IS ? AND duration_days IS ? AND traffic_gb IS ?
-                AND ip_limit IS ? AND is_active IS ?""",
-                (name,price,days,traffic,ip_limit,*old)).rowcount
+        from catalog_admin import update_tariff
+        name,price,days,traffic,ip_limit,_=update_tariff(
+            DB_PATH,data['tariff_id'],name,price,days,traffic,ip_limit,expected=old)
+    except ValueError as exc:
+        await form_finish(message,state,str(exc))
+        return
     except (sqlite3.Error,OverflowError):
         logging.exception("Admin tariff update failed")
         await form_finish(message,state,"Не удалось подтвердить обновление тарифа. Проверьте список.")
-        return
-    if changed!=1:
-        await form_finish(message,state,"Тариф изменён или удалён в другом сеансе. Откройте его заново.")
         return
     await form_finish(message,state,
         f"✅ Тариф обновлён!\n\n📛 Название: {name}\n💰 Цена: {price} ₽\n"

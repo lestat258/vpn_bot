@@ -220,7 +220,7 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-async def on_startup():
+async def on_startup(release_restart_requested=False):
     """Действия при запуске бота"""
     logger.info("=" * 50)
     logger.info("🚀 VPN Bot starting...")
@@ -234,11 +234,16 @@ async def on_startup():
     except Exception as exc:
         logger.warning("Telegram command registration failed: %s",type(exc).__name__)
     
+    # Routine lifecycle notices are redundant during a locally requested release.
+    from release_screen import planned_restart
+    if release_restart_requested or planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine startup notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о запуске
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🤖 <b>VPN Bot запущен!</b>\n\n"
+            text=f"🤖 <b>VPN4US запущен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n"
                  f"📊 Статус: ✅ Работает",
             parse_mode="HTML"
@@ -251,11 +256,15 @@ async def on_shutdown():
     """Действия при завершении работы бота"""
     logger.info("🛑 VPN Bot shutting down...")
     
+    from release_screen import planned_restart
+    if planned_restart(bot.id,ADMIN_ID):
+        logger.info("Routine shutdown notice suppressed for pending release request")
+        return
     # Отправляем уведомление админу о остановке
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🛑 <b>VPN Bot остановлен</b>\n\n"
+            text=f"🛑 <b>VPN4US остановлен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
             parse_mode="HTML"
         )
@@ -277,17 +286,24 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
             # The worker is tied to this polling attempt; its queue survives restart.
             from screen_navigation import technical_notice_worker
             from broadcast_delivery import broadcast_worker
+            from release_screen import worker as release_screen_worker, planned_restart
+            # Snapshot before starting reconciliation: completion can clear the
+            # handoff before aiogram invokes its startup observer.
+            release_restart_requested=planned_restart(bot.id,ADMIN_ID)
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
             broadcast_task=asyncio.create_task(broadcast_worker(bot))
+            release_task=asyncio.create_task(release_screen_worker(bot,ADMIN_ID))
             try:
                 await dp.start_polling(
                     bot,
                     allowed_updates=["message", "callback_query", "inline_query"],
+                    release_restart_requested=release_restart_requested,
                 )
             finally:
                 cleanup_task.cancel()
                 broadcast_task.cancel()
-                await asyncio.gather(cleanup_task,broadcast_task,return_exceptions=True)
+                release_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,release_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:

@@ -65,6 +65,9 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(notes.stop)
         self.render=AsyncMock()
         self.promote=AsyncMock()
+        registration=patch("release_screen.register",return_value=None)
+        self.register=registration.start()
+        self.addCleanup(registration.stop)
         self.cb=SimpleNamespace(data="upd_ask_i_"+TARGET,message=object(),answer=AsyncMock())
         self.allowed=True
         self.current=True
@@ -88,6 +91,27 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["admin_check_updates"](self.cb)
             query.assert_awaited_once_with()
 
+    async def test_current_version_never_requests_download(self):
+        for candidate in (BASE, None):
+            with self.subTest(candidate=candidate):
+                discovery={"channel":"test","installed":BASE,"candidate":candidate}
+                current=ready(candidate=BASE,installable=False)
+                with patch("release_check.query",AsyncMock(return_value=discovery)), \
+                     patch.object(client,"query",AsyncMock(return_value=current)) as query:
+                    await self.env["admin_check_updates"](self.cb)
+                    query.assert_awaited_once_with()
+                self.assertNotIn("Загрузка подписанного пакета",self.render.await_args.args[1])
+                self.assertNotIn("Загрузчик занят",self.render.await_args.args[1])
+
+    async def test_discovery_unavailable_keeps_refresh_fallback(self):
+        current=ready(candidate=BASE,installable=False)
+        with patch("release_check.query",AsyncMock(side_effect=OSError)), \
+             patch.object(client,"query",AsyncMock(side_effect=[current,{"state":"refresh_requested"}])) as query:
+            await self.env["admin_check_updates"](self.cb)
+            self.assertEqual([x.args for x in query.await_args_list],[(),("refresh",)])
+        self.assertIn("Канал: не подтверждён",self.render.await_args.args[1])
+        self.assertIn("Канал GitHub недоступен",self.render.await_args.args[1])
+
     async def test_confirmation_does_not_install(self):
         with patch.object(client,"query",AsyncMock(return_value=ready())) as query:
             await self.env["release_confirm"](self.cb)
@@ -103,8 +127,21 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
             await self.env["release_execute"](self.cb)
             query.assert_awaited_once_with("install",TARGET)
         self.render.assert_awaited_once()
-        self.assertIn("По завершении вы получите отдельное уведомление",self.render.await_args.args[1])
+        self.assertIn("По завершении здесь появится результат",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
+
+    async def test_registered_screen_precedes_request_and_survives_lost_ack(self):
+        self.cb.data="upd_do_i_"+TARGET
+        self.register.return_value=(100,42,123.0)
+        async def lost(action,target):
+            self.register.assert_called_once_with(self.render.return_value,"install",TARGET)
+            raise TimeoutError
+        with patch.object(client,"query",AsyncMock(side_effect=lost)) as query, \
+             patch("release_screen.forget") as forget:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+            forget.assert_not_called()
+        self.render.assert_awaited_once()
 
     async def test_progress_uses_advisory_version_not_raw_commit(self):
         self.cb.data="upd_do_i_"+TARGET

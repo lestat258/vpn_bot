@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
+import json
 import asyncio
 from contextlib import closing
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -43,22 +44,24 @@ async def add_tariff_page(request: Request):
     """Страница добавления тарифа"""
     if not check_auth(request):
         return RedirectResponse("/")
-    return templates.TemplateResponse("add_tariff.html", {"request": request})
+    return templates.TemplateResponse("add_tariff.html", {"request": request,
+        "price_csrf":price_csrf.csrf(request.cookies["session_id"])}, headers={"Cache-Control":"no-store"})
 
 @tariffs_router.post("/tariffs/add")
 async def add_tariff(request: Request, name: str = Form(...), price_rub: float = Form(...),
                      duration_days: int = Form(...), traffic_gb: float = Form(0),
-                     ip_limit: int = Form(3)):
+                     ip_limit: int = Form(3), csrf: str = Form("")):
     """Добавление тарифа"""
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('INSERT INTO tariffs (name, price_rub, duration_days, traffic_gb, ip_limit) VALUES (?, ?, ?, ?, ?)',
-              (name, price_rub, duration_days, traffic_gb, ip_limit))
-    conn.commit()
-    conn.close()
+    if not price_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from catalog_admin import create_tariff
+    try:
+        await asyncio.to_thread(create_tariff,DB_PATH,name,price_rub,duration_days,traffic_gb,ip_limit)
+    except ValueError as exc:
+        return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
 
     log_admin_action(None, 'add_tariff', f'Добавлен тариф: {name}')
     return RedirectResponse("/tariffs", status_code=302)
@@ -78,7 +81,12 @@ async def edit_tariff_page(request: Request, tariff_id: int):
     if not tariff:
         return RedirectResponse("/tariffs")
 
-    return templates.TemplateResponse("edit_tariff.html", {"request": request, "tariff": tariff})
+    from manual_key_terms import is_admin_tariff
+    if is_admin_tariff(tariff[1]):
+        return RedirectResponse("/tariffs?"+urlencode({"error":"Admin Tariff предназначен только для ручной выдачи."}),status_code=303)
+    return templates.TemplateResponse("edit_tariff.html", {"request": request, "tariff": tariff,
+        "expected":json.dumps(tariff,ensure_ascii=False),
+        "price_csrf":price_csrf.csrf(request.cookies["session_id"])},headers={"Cache-Control":"no-store"})
 
 @tariffs_router.post("/tariffs/edit/{tariff_id}")
 async def edit_tariff(request: Request, tariff_id: int,
@@ -87,32 +95,36 @@ async def edit_tariff(request: Request, tariff_id: int,
                       duration_days: int = Form(...),
                       traffic_gb: float = Form(0),
                       ip_limit: int = Form(3),
-                      is_active: bool = Form(False)):
+                      is_active: bool = Form(False), expected: str = Form(""),
+                      csrf: str = Form("")):
     """Редактирование тарифа"""
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''UPDATE tariffs
-                 SET name = ?, price_rub = ?, duration_days = ?, traffic_gb = ?, ip_limit = ?, is_active = ?
-                 WHERE id = ?''',
-              (name, price_rub, duration_days, traffic_gb, ip_limit, 1 if is_active else 0, tariff_id))
-    conn.commit()
-    conn.close()
+    if not price_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from catalog_admin import update_tariff
+    try:
+        snapshot=json.loads(expected) if len(expected)<=16384 else None
+        await asyncio.to_thread(update_tariff,DB_PATH,tariff_id,name,price_rub,duration_days,traffic_gb,ip_limit,
+                                expected=snapshot,is_active=is_active)
+    except ValueError as exc:
+        return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
 
     log_admin_action(None, 'edit_tariff', f'Изменён тариф: {name} (ID: {tariff_id})')
     return RedirectResponse("/tariffs?edited=1", status_code=302)
 
 @tariffs_router.post("/tariffs/delete/{tariff_id}")
-async def delete_tariff(request: Request, tariff_id: int):
+async def delete_tariff(request: Request, tariff_id: int, csrf: str = Form("")):
     """Удаление тарифа"""
     if not check_auth(request):
         return RedirectResponse("/")
 
+    if not price_csrf.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
     from catalog_admin import archive_tariff
     try:
-        archive_tariff(DB_PATH,tariff_id)
+        await asyncio.to_thread(archive_tariff,DB_PATH,tariff_id)
     except ValueError as exc:
         return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
     log_admin_action(None,"archive_tariff",f"Тариф {tariff_id} снят с продажи")

@@ -12,6 +12,8 @@
     </div>
     <div class="card-body">
         <form method="POST" action="/tariffs/edit/{{ tariff[0] }}">
+            <input type="hidden" name="csrf" value="{{ price_csrf }}">
+            <input type="hidden" name="expected" value="{{ expected }}">
             <div class="mb-3">
                 <label class="form-label fw-semibold">📛 Название тарифа</label>
                 <input type="text" name="name" class="form-control form-control-lg" 

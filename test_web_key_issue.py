@@ -2,9 +2,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
-from web_key_issue import prepare, IssuePreviews, revalidate, issue
+from web_key_issue import prepare, IssuePreviews, revalidate, issue, notify_recipient, grant_context, GrantConflict
 from admin_broadcast import Previews
 
 
@@ -71,6 +71,56 @@ class WebGrantTests(unittest.IsolatedAsyncioTestCase):
             await issue(self.path,plan,vpn)
         vpn.create_subscription.assert_not_awaited()
 
+
+
+    async def test_single_revalidation_and_distinct_provisioning_error(self):
+        plan=prepare(self.path,43,2,"0","0","0")
+        vpn=SimpleNamespace(create_subscription=AsyncMock(side_effect=ValueError("remote error")))
+        with patch("web_key_issue.revalidate",wraps=revalidate) as check:
+            with self.assertRaises(ValueError) as caught:
+                await issue(self.path,plan,vpn)
+            self.assertNotIsInstance(caught.exception,GrantConflict)
+            check.assert_called_once_with(self.path,plan)
+        vpn.create_subscription.assert_awaited_once()
+
+    async def test_changed_owner_never_calls_panel(self):
+        plan=prepare(self.path,43,2,"0","0","0")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=43")
+        vpn=SimpleNamespace(create_subscription=AsyncMock())
+        with self.assertRaises(ValueError):
+            await issue(self.path,plan,vpn)
+        vpn.create_subscription.assert_not_awaited()
+
+    def test_snapshot_checked_before_next_form_step(self):
+        expected=grant_context(self.path,43,2)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE tariffs SET ip_limit=5 WHERE id=2")
+        with self.assertRaises(ValueError):
+            grant_context(self.path,43,2,expected=list(expected))
+        with self.assertRaises(ValueError):
+            prepare(self.path,43,2,"0","0","0",expected=expected)
+
+    async def test_shared_notice_uses_exact_owner_and_key(self):
+        plan=prepare(self.path,43,1,"0","0","0")
+        bot=SimpleNamespace(send_message=AsyncMock())
+        result=dict(success=True,email="a<b",link="https://sub.invalid/a?x=1&y=2",subscription_id=99)
+        self.assertTrue(await notify_recipient(bot,plan,result))
+        kwargs=bot.send_message.await_args.kwargs
+        self.assertEqual(kwargs["chat_id"],43)
+        self.assertIn("Бессрочно",kwargs["text"])
+        self.assertIn("a&lt;b",kwargs["text"])
+        self.assertIn("&amp;",kwargs["text"])
+        self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].callback_data,"notice_install_key_99")
+        bot.send_message.assert_awaited_once()
+
+    async def test_notice_failure_never_replayed_or_sent_on_failed_issue(self):
+        plan=prepare(self.path,43,1,"0","0","0")
+        bot=SimpleNamespace(send_message=AsyncMock(side_effect=TimeoutError))
+        self.assertFalse(await notify_recipient(bot,plan,{"success":False}))
+        bot.send_message.assert_not_awaited()
+        self.assertFalse(await notify_recipient(bot,plan,dict(success=True,link="https://sub.invalid/a")))
+        bot.send_message.assert_awaited_once()
 
 if __name__=="__main__":
     unittest.main()

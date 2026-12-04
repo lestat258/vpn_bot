@@ -66,12 +66,14 @@
                         <td data-label="Телеметрия">См. карточку выше</td>
                         <td data-label="Действия">
                             <form method="POST" action="/servers/check/{{ server[0] }}" style="display:inline;">
+                                <input type="hidden" name="csrf" value="{{ server_csrf }}">
                                 <button type="submit" class="btn btn-sm btn-info">🔄 Проверить</button>
                             </form>
                             <a href="/servers/edit/{{ server[0] }}" class="btn btn-sm btn-warning" aria-label="Редактировать сервер" title="Редактировать сервер">✏️</a>
                             <form method="POST" action="/servers/delete/{{ server[0] }}"
                                   onsubmit="return confirm('Удалить сервер «{{ server[1] }}»?');"
                                   style="display:inline;">
+                                <input type="hidden" name="csrf" value="{{ server_csrf }}">
                                 <button type="submit" class="btn btn-sm btn-danger">🗑</button>
                             </form>
                         </td>

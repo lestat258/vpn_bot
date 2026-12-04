@@ -1,7 +1,6 @@
 """Encrypted database backup administration."""
 import asyncio
-import os
-import sys
+from backup_sender import run_backup_job, secure_archives
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,7 +16,7 @@ from admin_number_format import register_number_filters
 register_number_filters(templates.env)
 
 def archives():
-    return sorted((Path(BACKUP_DIR) / "secure").glob("db-*.enc"), reverse=True)
+    return secure_archives()
 
 @backup_router.get("/backup", response_class=HTMLResponse)
 async def backup_page(request: Request):
@@ -39,20 +38,13 @@ async def create_backup_api(request: Request):
         return JSONResponse({"success": False}, status_code=401)
     if request.headers.get("x-backup-action") != "create":
         return JSONResponse({"success": False}, status_code=403)
-    env = dict(os.environ)
-    env.setdefault("VPN4US_BACKUP_KEY_FILE", str(Path(DATA_DIR) / "backup.key"))
-    env.setdefault("VPN4US_BACKUP_KEEP", "14")
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, str(Path(APP_DIR) / "secure_backup_job.py"),
-        cwd=str(APP_DIR), env=env,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
-        await asyncio.wait_for(process.wait(), timeout=300)
+        ok=await run_backup_job(deliver=True)
     except asyncio.TimeoutError:
-        process.kill()
-        await process.wait()
         return JSONResponse({"success": False, "message": "Превышено время ожидания"}, status_code=504)
-    if process.returncode:
+    except OSError:
+        ok=False
+    if not ok:
         return JSONResponse({"success": False, "message": "Ошибка резервирования или уже выполняется другая копия"}, status_code=503)
     log_admin_action(None, "create_backup", "Зашифрованная копия отправлена")
     return {"success": True}

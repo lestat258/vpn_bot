@@ -3,16 +3,13 @@
 Клиент для работы с 3X-UI API
 С поддержкой retry, SSL, кэширования и улучшенной обработкой ошибок
 """
-from panel_transport import request_json, inbound_list
+from panel_transport import request_json, inbound_snapshot, normalize_api_token, configure_session
+from copy import deepcopy
 import requests
 import json
 import logging
 import time
-import ssl
 from typing import Optional, Dict, List, Any
-from urllib3.exceptions import InsecureRequestWarning
-from encryption import decrypt
-import uuid
 
 # Настройка логирования
 logger = logging.getLogger(__name__)
@@ -41,41 +38,9 @@ class XUIClient:
         self.retry_delay = retry_delay
         self.verify_ssl = verify_ssl
         
-        # Расшифровываем токен
-        if api_token:
-            try:
-                self.api_token = decrypt(api_token)
-                logger.info(f"✅ API токен расшифрован для {self.url}")
-            except Exception as e:
-                logger.warning(f"⚠️ Не удалось расшифровать API токен: {e}")
-                self.api_token = api_token
-        else:
-            self.api_token = None
-        
-        # Создаем сессию с настройками
-        self.session = requests.Session()
-        
-        # Настройка SSL
-        if verify_ssl:
-            self.session.verify = True
-        else:
-            logger.warning(f"⚠️ SSL проверка ОТКЛЮЧЕНА для {self.url}")
-            self.session.verify = False
-            requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
-        
-        # Заголовки
-        if self.api_token:
-            self.session.headers.update({
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': f'Bearer {self.api_token}'
-            })
-        else:
-            self.session.headers.update({
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            })
-        
+        self.api_token = normalize_api_token(api_token, required=False)
+        self.session = configure_session(requests.Session(), self.api_token, verify_ssl=verify_ssl)
+
         # Кэш для инбаундов
         self._inbounds_cache = None
         self._cache_time = 0
@@ -83,6 +48,10 @@ class XUIClient:
     
     def _request(self, method: str, path: str, data: Optional[Dict] = None,
                  retries: Optional[int] = None) -> Optional[Dict]:
+        # A lost write response may still mean the panel changed. Never reuse
+        # a pre-write snapshot, even after an unsuccessful acknowledgment.
+        if method.upper() == "POST":
+            self._clear_cache()
         return request_json(self.session, method, self.url + "/" + path.lstrip("/"), data,
                             timeout=self.timeout, attempts=self.max_retries if retries is None else retries,
                             retry_delay=self.retry_delay)
@@ -93,25 +62,21 @@ class XUIClient:
         self._cache_time = 0
     
     def get_inbounds(self, use_cache: bool = True) -> List[Dict]:
-        """Получает список всех инбаундов с кэшированием"""
+        """Get a detached snapshot; explicit fresh reads never fall back to cache."""
         if use_cache and self._inbounds_cache is not None:
-            cache_age = time.time() - self._cache_time
-            if cache_age < self._cache_ttl:
-                logger.debug(f"📦 Используем кэш инбаундов (возраст: {cache_age:.1f}с)")
-                return self._inbounds_cache
-        
+            if time.monotonic() - self._cache_time < self._cache_ttl:
+                return deepcopy(self._inbounds_cache)
+
+        self._clear_cache()
         result = self._request('GET', '/panel/api/inbounds/list')
-        
-        if result and result.get('success'):
-            inbounds = inbound_list(result)
-            self._inbounds_cache = inbounds
-            self._cache_time = time.time()
-            logger.info(f"✅ Получено {len(inbounds)} инбаундов")
-            return inbounds
-        
-        logger.error("❌ Не удалось получить список инбаундов")
-        return []
-    
+        inbounds = inbound_snapshot(result, require_success=True)
+        if inbounds is None:
+            logger.warning("3x-ui inbound snapshot unavailable")
+            return []
+        self._inbounds_cache = deepcopy(inbounds)
+        self._cache_time = time.monotonic()
+        return inbounds
+
     def get_inbound(self, inbound_id: int) -> Optional[Dict]:
         """Получает информацию об инбаунде по ID"""
         result = self._request('GET', f'/panel/api/inbounds/get/{inbound_id}')
@@ -141,6 +106,7 @@ class XUIClient:
                 clients = settings.get('clients', [])
                 for client in clients:
                     if client.get('email') == email:
+                        client = deepcopy(client)
                         client['inbound_id'] = inbound.get('id')
                         client['subUrl'] = inbound.get('subUrl')
                         logger.info(f"✅ Найден клиент {email} в инбаунде {inbound.get('id')}")
@@ -151,244 +117,6 @@ class XUIClient:
         except Exception as e:
             logger.error(f"❌ Ошибка получения клиента {email}: {e}")
             return None
-    
-    def add_client(self, inbound_id: int, email: str, total_gb: float = 0, 
-                   expiry_time: int = 0, limit_ip: int = 3) -> Optional[Dict]:
-        """Добавляет нового клиента в инбаунд"""
-        new_uuid = str(uuid.uuid4())
-        
-        client_data = {
-            "client": {
-                "id": new_uuid,
-                "email": email,
-                "limitIp": int(limit_ip),
-                "totalGB": int(total_gb),
-                "expiryTime": int(expiry_time),
-                "enable": True,
-                "flow": "xtls-rprx-vision",
-                "subId": new_uuid
-            },
-            "inboundIds": [int(inbound_id)]
-        }
-        
-        logger.info(f"📤 Добавление клиента {email} в инбаунд {inbound_id}")
-        logger.debug(f"Данные клиента: {json.dumps(client_data, indent=2)}")
-        
-        result = self._request("POST", "/panel/api/clients/add", client_data)
-        
-        if result and result.get("success"):
-            data = result.get("data", {})
-            subid = data.get("subId", new_uuid)
-            
-            inbound = self.get_inbound(inbound_id)
-            sub_url = inbound.get("subUrl") if inbound else None
-            
-            if not sub_url:
-                from urllib.parse import urlparse
-                parsed = urlparse(self.url)
-                base = f"{parsed.scheme}://{parsed.netloc.split(':')[0]}"
-                sub_url = f"{base}:2096/sub/"
-                logger.warning(f"⚠️ subUrl не найден в инбаунде, используем: {sub_url}")
-            
-            logger.info(f"✅ Клиент {email} создан с subId {subid}")
-            
-            self._clear_cache()
-            
-            return {
-                "id": new_uuid,
-                "email": email,
-                "subId": subid,
-                "subUrl": sub_url
-            }
-        
-        logger.error(f"❌ Ошибка создания клиента {email}: {result}")
-        return None
-    
-    def attach_client_to_inbounds(self, email: str, inbound_ids: list) -> bool:
-        """
-        Прикрепляет существующего клиента ко всем инбаундам
-        
-        Args:
-            email: Email клиента
-            inbound_ids: Список ID инбаундов для прикрепления
-        
-        Returns:
-            True в случае успеха
-        """
-        try:
-            # Получаем клиента
-            client = self.get_client_by_email(email)
-            if not client:
-                logger.error(f"❌ Клиент {email} не найден")
-                return False
-            
-            client_uuid = client.get('id')
-            if not client_uuid:
-                logger.error(f"❌ Не найден UUID клиента {email}")
-                return False
-            
-            # Прикрепляем к каждому инбаунду
-            success_count = 0
-            for inbound_id in inbound_ids:
-                try:
-                    # Получаем инбаунд
-                    inbound = self.get_inbound(inbound_id)
-                    if not inbound:
-                        continue
-                    
-                    # Добавляем клиента в инбаунд
-                    settings = inbound.get('settings')
-                    if isinstance(settings, str):
-                        settings = json.loads(settings)
-                    
-                    clients = settings.get('clients', [])
-                    
-                    # Проверяем, есть ли уже клиент
-                    exists = any(c.get('email') == email for c in clients)
-                    if exists:
-                        success_count += 1
-                        continue
-                    
-                    # Создаём копию клиента для этого инбаунда
-                    new_client = client.copy()
-                    # Удаляем subId чтобы создать новый
-                    new_client.pop('subId', None)
-                    
-                    clients.append(new_client)
-                    settings['clients'] = clients
-                    inbound['settings'] = json.dumps(settings)
-                    
-                    # Обновляем инбаунд
-                    result = self._request('POST', f'/panel/api/inbounds/update/{inbound_id}', inbound)
-                    if result and result.get('success'):
-                        success_count += 1
-                        logger.info(f"✅ Клиент {email} прикреплён к инбаунду {inbound_id}")
-                    else:
-                        logger.warning(f"⚠️ Не удалось прикрепить клиента {email} к инбаунду {inbound_id}")
-                            
-                except Exception as e:
-                    logger.error(f"❌ Ошибка прикрепления к инбаунду {inbound_id}: {e}")
-            
-            if success_count > 0:
-                logger.info(f"✅ Клиент {email} прикреплён к {success_count} инбаундам")
-                return True
-            else:
-                logger.warning(f"⚠️ Клиент {email} не прикреплён ни к одному инбаунду")
-                return False
-                
-        except Exception as e:
-            logger.error(f"❌ Ошибка прикрепления клиента {email}: {e}")
-            return False
-    
-    def update_client_expiry(self, email: str, new_expiry_time: int) -> bool:
-        """Обновляет время истечения клиента"""
-        try:
-            client = self.get_client_by_email(email)
-            if not client:
-                logger.error(f"❌ Клиент {email} не найден в 3X-UI")
-                return False
-            
-            inbound_id = client.get('inbound_id')
-            if not inbound_id:
-                logger.error(f"❌ Не найден inbound_id для клиента {email}")
-                return False
-            
-            logger.info(f"📋 Обновление expiryTime для {email} в инбаунде {inbound_id}")
-            
-            inbound = self.get_inbound(inbound_id)
-            if not inbound:
-                logger.error(f"❌ Инбаунд {inbound_id} не найден")
-                return False
-            
-            settings = inbound.get('settings')
-            if isinstance(settings, str):
-                try:
-                    settings = json.loads(settings)
-                except json.JSONDecodeError:
-                    logger.error(f"❌ Ошибка парсинга settings для инбаунда {inbound_id}")
-                    return False
-            
-            clients = settings.get('clients', [])
-            updated = False
-            for client in clients:
-                if client.get('email') == email:
-                    client['expiryTime'] = int(new_expiry_time)
-                    updated = True
-                    break
-            
-            if not updated:
-                logger.error(f"❌ Клиент {email} не найден в настройках инбаунда")
-                return False
-            
-            settings['clients'] = clients
-            inbound['settings'] = json.dumps(settings)
-            
-            result = self._request('POST', f'/panel/api/inbounds/update/{inbound_id}', inbound)
-            
-            if result and result.get('success'):
-                logger.info(f"✅ expiryTime для {email} обновлён до {new_expiry_time}")
-                self._clear_cache()
-                return True
-            else:
-                logger.error(f"❌ Ошибка обновления: {result}")
-                return False
-        
-        except Exception as e:
-            logger.error(f"❌ Ошибка update_client_expiry: {e}")
-            return False
-    
-    def delete_client(self, email: str) -> bool:
-        """Удаляет клиента по email"""
-        try:
-            result = self._request('POST', f'/panel/api/clients/del/{email}')
-            if result and result.get('success'):
-                logger.info(f"✅ Клиент {email} удален через API")
-                self._clear_cache()
-                return True
-            
-            client = self.get_client_by_email(email)
-            if not client:
-                logger.error(f"❌ Клиент {email} не найден")
-                return False
-            
-            inbound_id = client.get('inbound_id')
-            if not inbound_id:
-                logger.error(f"❌ Не найден inbound_id для клиента {email}")
-                return False
-            
-            inbound = self.get_inbound(inbound_id)
-            if not inbound:
-                logger.error(f"❌ Инбаунд {inbound_id} не найден")
-                return False
-            
-            settings = inbound.get('settings')
-            if isinstance(settings, str):
-                try:
-                    settings = json.loads(settings)
-                except json.JSONDecodeError:
-                    logger.error(f"❌ Ошибка парсинга settings для инбаунда {inbound_id}")
-                    return False
-            
-            clients = settings.get('clients', [])
-            client_uuid = client.get('id')
-            
-            clients = [c for c in clients if c.get('id') != client_uuid]
-            settings['clients'] = clients
-            inbound['settings'] = json.dumps(settings)
-            
-            result = self._request('POST', f'/panel/api/inbounds/update/{inbound_id}', inbound)
-            
-            if result and result.get('success'):
-                logger.info(f"✅ Клиент {email} удален из инбаунда {inbound_id}")
-                self._clear_cache()
-                return True
-            
-            logger.error(f"❌ Не удалось удалить клиента {email}")
-            return False
-        
-        except Exception as e:
-            logger.error(f"❌ Ошибка удаления клиента {email}: {e}")
-            return False
     
     def test_connection(self) -> bool:
         """Проверяет соединение с API"""
