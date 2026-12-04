@@ -222,6 +222,22 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.run_payment('renew1', self.payload('renew1','renew'), vpn))
         self.assertEqual(vpn.extend_count, 1)
 
+    async def test_deleted_key_never_receives_late_payment(self):
+        from admin_key_removal import ensure_removal_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_removal_schema(db)
+            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(7,1001,1,'done')")
+            db.execute("UPDATE subscriptions SET is_active=0 WHERE id=7")
+            db.execute("INSERT INTO subscriptions VALUES(8,1001,1,'2099-12-31','other-key')")
+        vpn=FakeVpn()
+        self.assertFalse(await self.run_payment('renew1',self.payload('renew1','renew',7),vpn))
+        self.assertEqual(self.row('renew1')[1],'needs_review')
+        self.assertFalse(await self.run_payment('fail1',self.payload('fail1','renew'),vpn))
+        self.assertEqual(self.row('fail1')[1],'needs_review')
+        self.assertEqual((vpn.extend_count,vpn.create_count),(0,0))
+        # A new independent purchase is still allowed.
+        self.assertTrue(await self.run_payment('new1',self.payload('new1'),FakeVpn(existing_id=8)))
+
     async def test_error_marks_review_and_never_retries(self):
         vpn = FakeVpn(raise_error=True)
         self.assertFalse(await self.run_payment('fail1', self.payload('fail1'), vpn))
