@@ -97,7 +97,8 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_observed_isolated_panel_contract(self):
         import httpx
         from server_telemetry import collect,meter
-        row={"name":"Isolated","url":"http://127.0.0.1:18253/custom","api_token":"abc"}
+        row={"id":1,"name":"Isolated","url":"http://127.0.0.1:18253/custom","api_token":"abc"}
+        calls=[]
         endpoints={
             "inbounds/list":[inbound(1,None,["fixture"],10,20)],
             "server/status":{"cpu":12,"mem":{"current":40,"total":100},"disk":{"current":2,"total":10}},
@@ -108,11 +109,16 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.headers["authorization"],"Bearer abc")
             self.assertEqual(request.url.host,"127.0.0.1")
             endpoint=request.url.path.split("/panel/api/")[1]
+            calls.append(endpoint)
             if endpoint not in endpoints:
                 return httpx.Response(404,text="not found")
             return httpx.Response(200,json={"success":True,"obj":endpoints[endpoint]})
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler),trust_env=False,follow_redirects=False) as client:
-            out=await collect(client,row,None)
+            out,observation=await collect(client,row,None,monitor=True)
+            self.assertEqual(len(calls),5)
+            self.assertEqual(observation["state"],"API доступен")
+            self.assertEqual(observation["metrics"],{"cpu":12,"memory":40,"disk":20})
+            self.assertEqual(observation["linked_nodes"],[])
             self.assertTrue(out["nodes_known"])
             card=out["cards"][0]
             self.assertEqual((card["cpu"],card["memory"],card["disk"]),(12,40,20))

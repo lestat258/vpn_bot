@@ -19,7 +19,7 @@ from states import SendMessageToUser, AdminAddKey, AdminExtendKey, AdminEditKeyT
 from services import vpn_service
 from utils import get_user_by_telegram_id
 from xui_client import XUIClient
-from backup_manager import backup_manager  # Legacy process timezone initialization.
+import backup_manager  # Preserve process timezone during the V24 transition.
 from .admin_registry import ADMIN_ID, router
 
 from .admin_registry import extend_temp

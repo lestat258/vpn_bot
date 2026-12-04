@@ -33,8 +33,12 @@ class ServerManager:
 
         servers = []
         for row in rows:
-            # Keep encrypted credentials until the common transport resolves them.
-            api_token = row[3]
+            from panel_transport import normalize_api_token
+            try:
+                api_token=normalize_api_token(row[3])
+            except ValueError:
+                logger.warning("Skipping server with unavailable credentials (id=%s)",row[0])
+                continue
             servers.append({
                 'id': row[0],
                 'name': row[1],

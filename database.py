@@ -358,13 +358,10 @@ def init_db():
         # Заполняем настройки по умолчанию
         _init_default_settings()
         
-        # Создаем индексы
-        _create_indexes()
-        
-        # Запускаем миграции
+        # Миграции предшествуют индексам, чтобы новые колонки уже существовали.
         run_migrations()
-        
         _init_vpn_issue_schema()
+        _create_indexes()
         from payment_origin import ensure_schema as ensure_payment_origin
         with get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")

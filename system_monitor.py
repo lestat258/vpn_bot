@@ -180,7 +180,7 @@ def linked_observations(panel, now):
     return observations
 
 
-async def sample(path, previous=None):
+async def sample(path, previous=None, *, panel_probe=None):
     # The CPU observation is valid only across a recent contiguous interval.
     try:
         ticks=await asyncio.to_thread(cpu_ticks,Path("/proc"))
@@ -194,7 +194,7 @@ async def sample(path, previous=None):
     keys=None
     unavailable_parents = set()
     try:
-        result=await probe_panels(path, discover_nodes=True)
+        result=await (panel_probe(path) if panel_probe is not None else probe_panels(path, discover_nodes=True))
         now = time.time()
         observed=set()
         metric_labels={"cpu":"CPU","memory":"Память","disk":"Диск"}
@@ -232,12 +232,12 @@ async def sample(path, previous=None):
     return current,obs,keys
 
 
-async def monitor_worker(path):
+async def monitor_worker(path, *, panel_probe=None):
     previous=None
     while True:
         started=time.monotonic()
         try:
-            previous,obs,keys=await sample(path,previous)
+            previous,obs,keys=await sample(path,previous,panel_probe=panel_probe)
             await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys)
         except Exception as exc:
             previous=None

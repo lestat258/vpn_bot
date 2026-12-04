@@ -174,7 +174,7 @@ def make_cards(row,inbounds,metrics,nodes,online_by_node,online_union,now):
     return {"cards":cards,"nodes_known":linked_known}
 
 
-async def collect(client,row,key):
+async def collect(client,row,key,*,monitor=False):
     diagnostics={}
     inbound,metrics,nodes,by_node,union=await asyncio.gather(
         fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics),
@@ -185,7 +185,14 @@ async def collect(client,row,key):
     result=make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
     if not isinstance(inbound,list):
         result["cards"][0]["reason"]=diagnostics.get("inbounds/list","Не подтверждён формат ответа API")
-    return result
+    if not monitor:
+        return result
+    state=("Не проверен" if not panel_url_allowed(row["url"]) else
+           "API доступен" if isinstance(inbound,list) else "Не подтверждён")
+    # Only the existing telemetry projection is persisted. Monitor receives
+    # raw linked-node observations in memory, never API tokens in the snapshot.
+    return result,{"id":row["id"],"name":row["name"],"state":state,
+                   "metrics":metrics,"linked_nodes":nodes}
 
 
 def save(path,row,result,now):
@@ -211,9 +218,11 @@ async def refresh(path,server_id=None):
             limit=asyncio.Semaphore(8)
             async def one(row):
                 async with limit:
-                    result=await collect(client,row,key)
+                    result,observation=await collect(client,row,key,monitor=True)
                     await asyncio.to_thread(save,path,row,result,int(time.time()))
-            await asyncio.gather(*(one(row) for row in rows))
+                    return observation
+            observations=await asyncio.gather(*(one(row) for row in rows))
+        return {"panels":observations,"truncated":False}
 
 
 def snapshot(path,server_id=None,*,now=None):
