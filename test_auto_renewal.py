@@ -296,12 +296,12 @@ class AutoRenewalTests(unittest.TestCase):
         self.sql("UPDATE settings SET value='false' WHERE key='auto_renew_enabled'")
         self.sql("UPDATE subscriptions SET auto_renew=0 WHERE id=1")
         token=expiry_token(self.end)
-        end=pay(self.path,42,1,3,15025,3,token,self.factory)
+        end=pay(self.path,42,1,3,15025,3,token,self.factory,clock=lambda:NOW)
         self.assertEqual(self.balance(),49.75)
         self.assertEqual(self.state(),[("done",)])
         self.assertEqual(len(self.panel.writes),1)
         with self.assertRaises(ValueError):
-            pay(self.path,42,1,3,15025,3,token,self.factory)
+            pay(self.path,42,1,3,15025,3,token,self.factory,clock=lambda:NOW)
         self.assertEqual(self.balance(),49.75)
         self.assertEqual(len(self.panel.writes),1)
 
@@ -310,7 +310,7 @@ class AutoRenewalTests(unittest.TestCase):
         self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
         self.sql("INSERT INTO payments VALUES('pending-invoice',42,3,'pending')")
         with self.assertRaises(ValueError):
-            pay(self.path,42,1,3,15025,3,expiry_token(self.end),self.factory)
+            pay(self.path,42,1,3,15025,3,expiry_token(self.end),self.factory,clock=lambda:NOW)
         self.assert_untouched()
 
     def enable_referral_cash_proof(self):

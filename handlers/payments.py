@@ -398,6 +398,8 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
             details += f" → <b>{rubles(amount):.2f} ₽</b> (скидка {rubles(discount):.2f} ₽)"
             details += "\nПромокод зарезервирован до подтверждения или отмены оплаты."
         instruction = "Нажмите кнопку для оплаты:" if url else "Ссылка недоступна. Проверьте счёт или обратитесь в поддержку."
+        if action=="renew" and not provider_selected and not full_price_token:
+            instruction += "\nОплата с баланса недоступна: недостаточно средств, действует скидка или есть операция, требующая завершения/сверки."
         text = render(DB_PATH,"text_checkout",tariff=name,target_line=Fragment(target_text),
                       price=f"{price:.2f} ₽",checkout_details=Fragment(details),duration_days=days,
                       payment_instruction=instruction)

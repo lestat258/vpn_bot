@@ -65,7 +65,7 @@ def quote(path,owner,sid,tariff_id,price,days):
         return None
 
 
-def pay(path,owner,sid,tariff_id,price,days,token,api_factory):
+def pay(path,owner,sid,tariff_id,price,days,token,api_factory,*,clock=None):
     with owner_checkout_lock(path,owner):
         c=candidate(path,owner,sid,tariff_id,price,days,token)
-        return renew_subscription(path,sid,days,tariff_id,api_factory,auto=c)
+        return renew_subscription(path,sid,days,tariff_id,api_factory,auto=c,clock=clock)
