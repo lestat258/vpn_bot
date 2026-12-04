@@ -48,4 +48,13 @@ jobs:
           trap 'rm -rf "$testdir"' EXIT
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
-            "$(command -v python)" -m unittest -v test_bot_icons test_release_control_client test_persistent_navigation test_screen_navigation test_navigation_route_order test_panel_transport test_credential_formats test_v24_legacy_renewal test_subscription_renewal
+            "$(command -v python)" -m unittest -v test_bot_icons test_release_control_client test_persistent_navigation test_screen_navigation test_navigation_route_order test_panel_transport test_credential_formats test_v24_legacy_renewal test_subscription_renewal test_catalog_admin test_admin_form_navigation test_tariff_schedule
+      - name: Real web admin and immutable checkout smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" test_audit_regressions.py smoke

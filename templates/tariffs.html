@@ -40,10 +40,13 @@
                         <td data-label="IP">{{ t[5]|ru_number }}</td>
                         <td data-label="Статус">{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
                         <td data-label="Действия">
+                            {% if t[1]|trim|lower != "admin tariff" %}
                             <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning">✏️</a>
+                            {% else %}<span class="text-muted">Ручная выдача</span>{% endif %}
                             {% if t[6] and t[1]|trim|lower != "admin tariff" %}
                             <form method="POST" action="/tariffs/delete/{{ t[0] }}" style="display:inline;"
                                   onsubmit="return confirm('Снять тариф с продажи?');">
+                                <input type="hidden" name="csrf" value="{{ price_csrf }}">
                                 <button type="submit" class="btn btn-sm btn-secondary">Снять с продажи</button>
                             </form>
                             {% endif %}

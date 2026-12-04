@@ -62,22 +62,46 @@ def run_smoke():
         db.execute("""INSERT INTO subscriptions(telegram_id,tariff_id,server_id,xui_client_uid,xui_email,end_date)
                       VALUES(42,?,?,'local','example','2099-01-01')""",(tid,sid))
 
+    import re
+    from html import unescape
+    def fields(page):
+        assert page.status_code == 200
+        return {key:unescape(value) for key,value in re.findall(r'name="(csrf|expected)" value="([^"]*)"',page.text)}
+
+    add_fields=fields(client.get("/tariffs/add"))
+    invalid=dict(name="Invalid",price_rub=-1,duration_days=30,traffic_gb=0,ip_limit=3)
+    assert client.post("/tariffs/add",data=invalid).status_code==403
+    result=client.post("/tariffs/add",data={**invalid,**add_fields})
+    assert result.status_code==303 and "error=" in result.headers["location"]
+    assert client.post("/tariffs/add",data={**invalid,**add_fields,"name":"Valid","price_rub":150}).status_code==302
+    edit_fields=fields(client.get(f"/tariffs/edit/{tid}"))
+    with sqlite3.connect(DB_PATH) as db:
+        aid=db.execute("SELECT id FROM tariffs WHERE lower(trim(name))='admin tariff'").fetchone()[0]
+    assert client.get(f"/tariffs/edit/{aid}").status_code==303
+    assert client.post(f"/tariffs/edit/{tid}",data=dict(name="Week",price_rub=120,
+                         duration_days=7,traffic_gb=1,ip_limit=1,is_active="true")).status_code==403
+
     def provider_create(payload,checkout_id):
         # The catalog can change before the provider replies to checkout.
         changed = client.post(f"/tariffs/edit/{tid}",data=dict(name="Week",price_rub=120,
-                              duration_days=7,traffic_gb=1,ip_limit=1,is_active="true"))
+                              duration_days=7,traffic_gb=1,ip_limit=1,is_active="true",**edit_fields))
         assert changed.status_code == 302
         return SimpleNamespace(id="audit-order",metadata=payload["metadata"],
                                amount=SimpleNamespace(**payload["amount"]),confirmation=None)
 
     create_checkout(DB_PATH,SimpleNamespace(create=provider_create),"local-checkout",42,tid,"Month",120,"test")
-    assert client.post(f"/tariffs/delete/{tid}").status_code == 303
+    stale=client.post(f"/tariffs/edit/{tid}",data=dict(name="Stale",price_rub=999,
+                      duration_days=30,traffic_gb=2,ip_limit=2,is_active="true",**edit_fields))
+    assert stale.status_code==303 and "error=" in stale.headers["location"]
+    assert client.post(f"/tariffs/delete/{tid}").status_code == 403
+    assert client.post(f"/tariffs/delete/{tid}",data={"csrf":edit_fields["csrf"]}).status_code == 303
     order = _load_payment(DB_PATH,"audit-order")
     assert (order["name"],order["duration_days"],order["traffic_gb"],order["ip_limit"]) == ("Month",30,8,2)
     result = client.post(f"/servers/delete/{sid}")
     assert "error=" in result.headers["location"]
     with sqlite3.connect(DB_PATH) as db:
-        assert db.execute("SELECT is_active FROM tariffs WHERE id=?", (tid,)).fetchone() == (0,)
+        assert db.execute("SELECT name,price_rub,duration_days,is_active FROM tariffs WHERE id=?", (tid,)).fetchone() == ("Week",120,7,0)
+        assert db.execute("SELECT price_rub,duration_days,traffic_gb,ip_limit,is_active FROM tariffs WHERE id=?", (aid,)).fetchone()==(0,0,0,0,0)
         assert db.execute("SELECT COUNT(*) FROM servers WHERE id=?", (sid,)).fetchone() == (1,)
 
 
