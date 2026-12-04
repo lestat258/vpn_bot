@@ -1284,10 +1284,10 @@ document.addEventListener("click",function(event){
             };
             search.addEventListener("input",debounce);
             search.addEventListener("compositionend",debounce);
-            form.addEventListener("submit",event=>{
-                if(document.activeElement===search){event.preventDefault();live();}
-                else cancel();
+            search.addEventListener("keydown",event=>{
+                if(event.key==="Enter"&&!event.isComposing){event.preventDefault();live();}
             });
+            form.addEventListener("submit",cancel);
         }
         hideFallback();
     }
