@@ -3,6 +3,7 @@ from fastapi.responses import RedirectResponse
 """Модуль авторизации и аутентификации"""
 from datetime import datetime, timezone
 import hmac
+import admin_password
 import pyotp
 from web_admin_sessions import credentials, create, authenticated, revoke, revoke_all
 import logging
@@ -58,7 +59,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
     remember=form.get("remember")=="1"
     values=credentials(DB_PATH)
     admin_user,admin_pass,_,first_login,twofa,secret=values
-    if not admin_user or not admin_pass or not hmac.compare_digest(username.encode(),admin_user.encode()) or not hmac.compare_digest(password.encode(),admin_pass.encode()):
+    if not admin_user or not admin_pass or not hmac.compare_digest(username.encode(),admin_user.encode()) or not admin_password.verify(admin_pass,password):
         return login_form(request,error="Неверный логин или пароль",status=401,remember=remember)
     if twofa=="true":
         code=str(form.get("twofa_code",""))
@@ -84,6 +85,8 @@ async def change_password_page(request: Request):
     """Страница смены пароля"""
     if not check_auth(request):
         return RedirectResponse("/")
+    if get_setting("first_login") != "true":
+        return RedirectResponse("/change-credentials",status_code=303)
     return templates.TemplateResponse("change_password.html", {"request": request})
 
 @auth_router.post("/change-password")
@@ -91,12 +94,14 @@ async def change_password(request: Request, new_password: str = Form(...)):
     """Смена пароля"""
     if not check_auth(request):
         return RedirectResponse("/")
+    if get_setting("first_login") != "true":
+        return RedirectResponse("/change-credentials",status_code=303)
     if len(new_password) < 12:
         return templates.TemplateResponse("change_password.html", {
             "request": request,
             "error": "Пароль должен содержать минимум 12 символов"
         })
-    set_setting('admin_password', new_password)
+    set_setting('admin_password', admin_password.encode(new_password))
     set_setting('first_login', 'false')
     revoke_all(DB_PATH)
     log_admin_action(None, 'change_password', 'Смена пароля')

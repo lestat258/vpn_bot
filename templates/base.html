@@ -1033,8 +1033,7 @@
             <a class="nav-link {% if request.url.path == '/promocodes' %}active{% endif %}" href="/promocodes">
                 <i class="fas fa-ticket"></i> Промокоды
             </a>
-            <a class="nav-link {% if request.url.path == '/referrals' %}active{% endif %}" href="/referrals"><i class="fas fa-users"></i><span>Рефералы</span></a>
-            <a class="nav-link {% if request.url.path == '/referral-settings' %}active{% endif %}" href="/referral-settings"><i class="fas fa-gift"></i><span>Настройки рефералов</span></a>
+            <a class="nav-link {% if request.url.path in ('/referrals','/referral-settings') %}active{% endif %}" href="/referrals"><i class="fas fa-users"></i><span>Рефералы</span></a>
             <a class="nav-link {% if request.url.path == '/broadcast' %}active{% endif %}" href="/broadcast">
                 <i class="fas fa-bullhorn"></i> Рассылка
             </a>
@@ -1053,7 +1052,6 @@
             <a class="nav-link {% if request.url.path == '/monitoring' %}active{% endif %}" href="/monitoring">
                 <i class="fas fa-heart-pulse"></i> Мониторинг
             </a>
-            <a class="nav-link" href="/export/all"><i class="fas fa-file-excel"></i><span>Выгрузить Excel</span></a>
             <a class="nav-link {% if request.url.path == '/backup' %}active{% endif %}" href="/backup">
                 <i class="fas fa-archive"></i> Резервное копирование
             </a>

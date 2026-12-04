@@ -110,21 +110,13 @@ async def delete_tariff(request: Request, tariff_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE tariff_id = ? AND is_active = 1', (tariff_id,))
-    count = c.fetchone()[0]
-
-    if count > 0:
-        conn.close()
-        return RedirectResponse(f"/tariffs?error=Невозможно удалить тариф, есть {count} активных подписок", status_code=302)
-
-    c.execute('DELETE FROM tariffs WHERE id = ?', (tariff_id,))
-    conn.commit()
-    conn.close()
-
-    log_admin_action(None, 'delete_tariff', f'Удалён тариф ID: {tariff_id}')
-    return RedirectResponse("/tariffs?deleted=1", status_code=302)
+    from catalog_admin import archive_tariff
+    try:
+        archive_tariff(DB_PATH,tariff_id)
+    except ValueError as exc:
+        return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
+    log_admin_action(None,"archive_tariff",f"Тариф {tariff_id} снят с продажи")
+    return RedirectResponse("/tariffs?archived=1",status_code=303)
 
 
 @tariffs_router.post("/tariffs/price-schedule")

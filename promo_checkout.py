@@ -102,6 +102,8 @@ def _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
                     (pid,owner,tariff_id,str(rubles(amount))))
             elif existing[:2]!=(owner,tariff_id) or kopecks(existing[2])!=amount or existing[3]!="pending":
                 raise ReservationConflict("Existing payment differs")
+            from order_terms import bind
+            bind(db,checkout_id,pid)
             from promo_first_purchase import finish_ordinary
             finish_ordinary(db,checkout_id,pid)
     if action == "renew":

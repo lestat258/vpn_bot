@@ -1,4 +1,5 @@
 """Модуль безопасности (2FA, смена пароля, логи)"""
+import admin_password
 from runtime_config import DB_PATH, TEMPLATE_DIR
 import sqlite3
 from fastapi import APIRouter, Request, Form
@@ -75,7 +76,7 @@ async def regenerate_2fa(request: Request):
         return JSONResponse({"success": False}, status_code=409)
     data = await request.json()
     password = get_setting("admin_password")
-    if not password or data.get("password") != password:
+    if not admin_password.verify(password,data.get("password")):
         return JSONResponse({"success": False, "message": "Неверный пароль"}, status_code=403)
     two_factor_auth.generate_secret()
     revoke_all(DB_PATH)
@@ -108,7 +109,7 @@ async def change_credentials(request: Request,
     if not check_auth(request):
         return RedirectResponse("/")
     admin_pass = get_setting('admin_password')
-    if not admin_pass or current_password != admin_pass:
+    if not admin_password.verify(admin_pass,current_password):
         return templates.TemplateResponse("change_credentials.html", {
             "request": request,
             "error": "❌ Неверный текущий пароль"
@@ -125,7 +126,7 @@ async def change_credentials(request: Request,
         })
     if new_username:
         set_setting('admin_username', new_username)
-    set_setting('admin_password', new_password)
+    set_setting('admin_password', admin_password.encode(new_password))
     revoke_all(DB_PATH)
     log_admin_action(None, 'change_credentials', f'Смена логина/пароля')
     return templates.TemplateResponse("change_credentials.html", {

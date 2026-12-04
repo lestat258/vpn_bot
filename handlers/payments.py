@@ -525,16 +525,6 @@ async def back_to_tariffs(callback: types.CallbackQuery):
     )
     await callback.answer()
 
-@router.callback_query(F.data == "back_to_main")
-async def back_to_main(callback: types.CallbackQuery):
-    """Возврат в главное меню"""
-    await render_screen(callback.message, 
-        "Главное меню:",
-        reply_markup=get_main_keyboard(callback.from_user.id),
-        parse_mode="HTML"
-    )
-    await callback.answer()
-
 @router.callback_query(F.data == "back_to_renew_select")
 async def back_to_renew_select(callback: types.CallbackQuery):
     """Возврат к выбору ключа для продления"""

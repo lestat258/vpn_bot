@@ -31,3 +31,19 @@ def display_date(value, default="—", *, with_time=False):
     if with_time and isinstance(parsed,datetime):
         result+=f" {parsed.hour:02d}:{parsed.minute:02d}"
     return result
+
+
+def display_utc_msk(value, default="—"):
+    """Use only for fields known to store UTC; date-only values stay dates."""
+    from datetime import timezone,timedelta
+    try:
+        if not value:return default
+        if isinstance(value,str):
+            if len(value.strip())==10:return display_date(value,default)
+            parsed=datetime.fromisoformat(value.strip().replace("Z","+00:00"))
+        elif isinstance(value,datetime):parsed=value
+        else:return default
+        if parsed.tzinfo is None:parsed=parsed.replace(tzinfo=timezone.utc)
+        return display_date(parsed.astimezone(timezone(timedelta(hours=3))),default,with_time=True)+" МСК"
+    except (ValueError,TypeError,OverflowError):
+        return default

@@ -13,11 +13,12 @@ from promo_first_purchase import policy_for,overview,create_restricted,set_activ
 from .auth import check_auth, log_admin_action
 
 promocodes_router = APIRouter(tags=["promocodes"])
-from date_display import display_date
+from date_display import display_date,display_utc_msk
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 from admin_number_format import register_number_filters
 register_number_filters(templates.env)
 templates.env.filters['display_date'] = display_date
+templates.env.filters['display_utc_msk'] = display_utc_msk
 promo_csrf=Previews()
 
 @promocodes_router.get("/promocodes", response_class=HTMLResponse)

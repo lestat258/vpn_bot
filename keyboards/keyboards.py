@@ -192,9 +192,8 @@ def get_user_keys_admin_keyboard(user_id):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''
-        SELECT s.id, t.name, s.end_date, s.is_active
+        SELECT s.id, s.xui_email, s.end_date, s.is_active
         FROM subscriptions s
-        JOIN tariffs t ON t.id = s.tariff_id
         WHERE s.telegram_id = ?
         ORDER BY s.end_date DESC
     ''', (user_id,))
@@ -203,11 +202,11 @@ def get_user_keys_admin_keyboard(user_id):
 
     buttons = []
     for s in subs:
-        sub_id, tariff_name, end_date, is_active = s
+        sub_id, email, end_date, is_active = s
         status = "✅" if is_active else "❌"
         date_str = display_date(end_date, "∞")
         buttons.append([InlineKeyboardButton(
-            text=f"{status} {tariff_name} (до {date_str})",
+            text=f"{status} {email or 'без имени'} (до {date_str})",
             callback_data=f"admin_key_detail_{sub_id}"
         )])
     buttons.append([InlineKeyboardButton(text="➕ Добавить ключ", callback_data=f"user_add_key_{user_id}")])

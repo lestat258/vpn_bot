@@ -1,6 +1,7 @@
 """
 Клиент для работы с 3X-UI API
 """
+from panel_transport import request_json, inbound_list
 import requests
 import json
 import logging
@@ -49,46 +50,14 @@ class XUIClient:
         self.session.headers['Authorization'] = 'Bearer ' + _clear_server_token
     
     def _request(self, method: str, endpoint: str, data: Optional[Dict] = None) -> Optional[Dict]:
-        """Выполняет запрос к API"""
-        try:
-            url = f"{self.url}{endpoint}"
-            logger.debug(f"API Request: {method} {url}")
-            
-            if data:
-                logger.debug(f"Request data: {json.dumps(data, indent=2)}")
-            
-            response = self.session.request(method, url, json=data, timeout=12)
-            
-            if response.status_code == 200:
-                result = response.json()
-                if result.get('success'):
-                    return result.get('obj') or result
-                else:
-                    logger.error(f"API error: {result.get('msg', 'Unknown error')}")
-                    return None
-            else:
-                logger.error(f"HTTP error: {response.status_code} - {response.text}")
-                return None
-                
-        except Exception as e:
-            logger.error(f"Request error: {e}")
-            return None
-    
-    def get_inbounds(self) -> List[Dict]:
-        result = self._request('GET', '/panel/api/inbounds/list')
+        response = request_json(self.session, method, self.url + endpoint, data, timeout=12)
+        if response and response.get("success"):
+            return response.get("obj") or response
+        return None
 
-        if isinstance(result, list):
-            return result
+    def get_inbounds(self, use_cache: bool = True) -> List[Dict]:
+        return inbound_list(self._request("GET", "/panel/api/inbounds/list"))
 
-        if isinstance(result, dict):
-            items = result.get("inbounds")
-            if items is None:
-                items = result.get("obj")
-            if isinstance(items, list):
-                return items
-
-        return []
-    
     def add_client_to_all_inbounds(
         self,
         inbound_ids: List[int],

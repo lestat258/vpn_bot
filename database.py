@@ -359,6 +359,10 @@ def init_db():
             ensure_historical_attestation(conn)
             from v23_defaults import apply as apply_v23_defaults
             apply_v23_defaults(conn)
+            import order_terms
+            import admin_password
+            order_terms.ensure_schema(conn)
+            admin_password.migrate(conn)
             conn.commit()
 
         logger.info("✅ База данных инициализирована")

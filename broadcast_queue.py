@@ -4,6 +4,7 @@ Only one worker may hold the queue lock. An interrupted 'sending' recipient
 is UNKNOWN, never automatically retried; untouched recipients can continue.
 Legacy broadcast rows without a queue record are deliberately ignored.
 """
+import logging
 import json
 import secrets
 import sqlite3
@@ -24,7 +25,13 @@ FINAL = ("sent", "failed", "unknown", "skipped")
 @contextmanager
 def tx(path):
     with closing(sqlite3.connect(path,timeout=15)) as db:
-        db.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+        finally:
+            waited = time.monotonic() - started
+            if waited >= 0.25:
+                logging.getLogger(__name__).warning("Broadcast SQLite write lock wait %.3fs", waited)
         with db:
             yield db
 
@@ -109,6 +116,7 @@ def next_job(path,now):
         if row is None:
             return None
         bid,due,ids,photo,button,message,kind,generation,job_key=row
+        logging.getLogger(__name__).info("Broadcast %d queue delay %ds", bid, max(0, now-due))
         db.execute("UPDATE broadcasts SET status='sending' WHERE id=?",(bid,))
         update_counts(db,bid)
         if not current_generation or current_generation!=generation or not job_key:
@@ -129,20 +137,21 @@ def next_job(path,now):
 
 def claim_recipient(path,bid,now):
     with tx(path) as db:
-        # A user blocked after the audience check must not receive the message.
-        db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='user_unavailable',
-            updated_at=? WHERE broadcast_id=? AND state='pending'
-            AND NOT EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=broadcast_recipients_v23.telegram_id
-                AND u.is_blocked=0)""",(now,bid))
-        row=db.execute("""SELECT telegram_id FROM broadcast_recipients_v23
-            WHERE broadcast_id=? AND state='pending' ORDER BY telegram_id LIMIT 1""",(bid,)).fetchone()
-        if row is None:
-            return None
-        uid=row[0]
-        if db.execute("""UPDATE broadcast_recipients_v23 SET state='sending',updated_at=?
-            WHERE broadcast_id=? AND telegram_id=? AND state='pending'""",(now,bid,uid)).rowcount!=1:
-            raise RuntimeError("Recipient claim failed")
-        return uid
+        while True:
+            row = db.execute("""SELECT r.telegram_id,u.is_blocked FROM broadcast_recipients_v23 r
+                LEFT JOIN users u ON u.telegram_id=r.telegram_id
+                WHERE r.broadcast_id=? AND r.state='pending' ORDER BY r.telegram_id LIMIT 1""",
+                (bid,)).fetchone()
+            if row is None:
+                return None
+            uid, blocked = row
+            if blocked == 0:
+                db.execute("""UPDATE broadcast_recipients_v23 SET state='sending',updated_at=?
+                    WHERE broadcast_id=? AND telegram_id=?""", (now,bid,uid))
+                return uid
+            db.execute("""UPDATE broadcast_recipients_v23 SET state='skipped',reason='user_unavailable',
+                updated_at=? WHERE broadcast_id=? AND telegram_id=?""", (now,bid,uid))
+            db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?", (bid,))
 
 
 def record(path,bid,uid,state,reason,now):
@@ -153,7 +162,10 @@ def record(path,bid,uid,state,reason,now):
             WHERE broadcast_id=? AND telegram_id=? AND state='sending'""",
             (state,reason,now,bid,uid)).rowcount!=1:
             raise RuntimeError("Recipient result not committed")
-        update_counts(db,bid)
+        if state == "sent":
+            db.execute("UPDATE broadcasts SET total_sent=COALESCE(total_sent,0)+1 WHERE id=?", (bid,))
+        else:
+            db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?", (bid,))
 
 
 def update_counts(db,bid):
@@ -196,7 +208,7 @@ def cancel(path,bid,now):
             WHERE broadcast_id=?""",(now,bid))
 
 
-def delivery_page(path,bid,page=1,page_size=100):
+def delivery_page(path,bid,page=1,page_size=100,state="all"):
     """Read-only journal with bounded pagination; no credentials or message bytes."""
     if type(bid) is not int or bid<=0 or type(page) is not int or not 1<=page<=100:
         raise ValueError("Некорректный номер страницы")
@@ -212,9 +224,18 @@ def delivery_page(path,bid,page=1,page_size=100):
         counts=dict(db.execute("""SELECT state,COUNT(*) FROM broadcast_recipients_v23
             WHERE broadcast_id=? GROUP BY state""",(bid,)))
         total=sum(counts.values())
-        rows=db.execute("""SELECT telegram_id,state,reason,updated_at FROM broadcast_recipients_v23
-            WHERE broadcast_id=? ORDER BY telegram_id LIMIT ? OFFSET ?""",
-            (bid,page_size,(page-1)*page_size)).fetchall()
+        if state not in ("all","pending","sending","sent","failed","unknown","skipped"):
+            raise ValueError("Некорректный фильтр доставки")
+        cols={r[1] for r in db.execute("PRAGMA table_info(users)")}
+        names="u.first_name,u.username" if {"first_name","username"}<=cols else "NULL,NULL"
+        join="LEFT JOIN users u ON u.telegram_id=r.telegram_id" if {"first_name","username"}<=cols else ""
+        condition="" if state=="all" else " AND r.state=?"
+        args=(bid,) if state=="all" else (bid,state)
+        rows=db.execute(f"""SELECT r.telegram_id,r.state,r.reason,r.updated_at,{names}
+            FROM broadcast_recipients_v23 r {join}
+            WHERE r.broadcast_id=?{condition} ORDER BY r.telegram_id LIMIT ? OFFSET ?""",
+            (*args,page_size,(page-1)*page_size)).fetchall()
+        filtered=total if state=="all" else counts.get(state,0)
         return {"id":row[0],"status":row[1],"due":row[2],"completed":row[3],
-                "counts":counts,"total":total,"rows":rows,"page":page,
-                "pages":max(1,(total+page_size-1)//page_size)}
+                "counts":counts,"total":total,"rows":rows,"page":page,"state":state,
+                "pages":max(1,(filtered+page_size-1)//page_size)}
