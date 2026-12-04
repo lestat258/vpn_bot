@@ -25,7 +25,7 @@ from callback_navigation import CurrentCallbackNavigation
 from telegram_rate_limit import TelegramRateLimit
 from form_navigation import UserFormNavigation
 from admin_form_navigation import AdminFormNavigation
-from aiogram.types import BotCommand, BotCommandScopeDefault
+from aiogram.types import BotCommand, BotCommandScopeDefault, BotCommandScopeChat
 
 
 from database import init_db, get_setting, get_all_settings
@@ -187,10 +187,10 @@ async def set_commands():
         BotCommand(command="help", description="Помощь"),
     ]
     
-    if ADMIN_ID:
-        commands.append(BotCommand(command="admin", description="Админ-панель"))
-    
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+    if ADMIN_ID:
+        admin_commands = [*commands, BotCommand(command="admin", description="Админ-панель")]
+        await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=ADMIN_ID))
     logger.info("✅ Команды бота установлены")
 
 # ============================================================
@@ -229,7 +229,10 @@ async def on_startup():
     logger.info("=" * 50)
     
     # Устанавливаем команды
-    await set_commands()
+    try:
+        await set_commands()
+    except Exception as exc:
+        logger.warning("Telegram command registration failed: %s",type(exc).__name__)
     
     # Отправляем уведомление админу о запуске
     try:
@@ -259,14 +262,7 @@ async def on_shutdown():
     except Exception:
         pass
     
-    # Закрываем сессию бота
-    await bot.session.close()
-    logger.info("✅ Сессия бота закрыта")
-    
-    # Очищаем временные файлы
-    Config.cleanup()
-    logger.info("✅ Временные файлы очищены")
-    logger.info("👋 Бот остановлен")
+    # Dispatcher closes the network session after all shutdown observers finish.
 
 # ============================================================
 # ЗАПУСК С ПЕРЕЗАПУСКАМИ
@@ -286,9 +282,6 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
             try:
                 await dp.start_polling(
                     bot,
-                    on_startup=on_startup,
-                    on_shutdown=on_shutdown,
-                    skip_updates=True,  # Пропускаем старые обновления
                     allowed_updates=["message", "callback_query", "inline_query"],
                 )
             finally:
@@ -333,6 +326,8 @@ def main():
     """Главная функция"""
     try:
         register_handlers()
+        dp.startup.register(on_startup)
+        dp.shutdown.register(on_shutdown)
         
         # Запускаем бота с перезапусками
         asyncio.run(run_bot_with_retry())

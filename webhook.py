@@ -5,6 +5,7 @@ Webhook сервер для обработки платежей ЮKassa
 from runtime_config import DB_PATH
 from balance_ledger import is_registered, credit_verified, record_deposit_change, metadata_matches, kopecks, rubles
 import logging
+import time
 import os
 import json
 import sqlite3
@@ -377,6 +378,7 @@ async def tax_worker_context(app):
 
     async def worker():
         while True:
+            started = time.monotonic()
             try:
                 count = await asyncio.to_thread(interrupted_count, DB_PATH)
                 if count:
@@ -385,14 +387,21 @@ async def tax_worker_context(app):
                 await drain_refunds(DB_PATH, verify_full_refund)
             except Exception as exc:
                 logger.error("Fiscal queue unavailable: %s", type(exc).__name__)
+            elapsed = time.monotonic() - started
+            if elapsed >= 15:
+                logger.warning("Fiscal queue cycle took %.2fs", elapsed)
             await asyncio.sleep(15)
 
     async def access_worker():
         while True:
+            started = time.monotonic()
             try:
                 await drain_access_refunds(DB_PATH, verify_access_refund)
             except Exception as exc:
                 logger.error("Refund access queue unavailable: %s", type(exc).__name__)
+            elapsed = time.monotonic() - started
+            if elapsed >= 15:
+                logger.warning("Refund access queue cycle took %.2fs", elapsed)
             await asyncio.sleep(15)
 
     task = asyncio.create_task(worker())

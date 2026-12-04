@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 HANDLERS = ('handlers/users.py', 'handlers/profile.py',
-            'handlers/payments.py', 'handlers/admin.py', 'admin_broadcast_flow.py')
+            'handlers/payments.py', 'handlers/admin.py', 'admin_broadcast_flow.py') + tuple(str(p.relative_to(ROOT)) for p in (ROOT / 'handlers').glob('admin_*.py'))
 BUTTON_FILES = ('keyboards/keyboards.py',) + HANDLERS
 
 

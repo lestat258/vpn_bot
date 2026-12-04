@@ -98,6 +98,7 @@ install -d -o vpn4us -g vpn4us -m 0700 "$data_dir"
 cd "$app_dir"
 initial_password=$(runuser -u vpn4us -- env VPN4US_DATA_DIR="$data_dir" "$app_dir/venv/bin/python" - <<'PY'
 import secrets
+import admin_password
 import sys
 
 from database import get_db, init_db
@@ -106,7 +107,7 @@ password = secrets.token_urlsafe(24)
 init_db()
 with get_db() as conn:
     for key, value in (
-        ("admin_username", "admin"), ("admin_password", password), ("first_login", "true")
+        ("admin_username", "admin"), ("admin_password", admin_password.encode(password)), ("first_login", "true")
     ):
         conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value))
 print(password, file=sys.stdout)

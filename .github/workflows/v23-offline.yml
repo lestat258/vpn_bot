@@ -6,6 +6,7 @@ on:
   pull_request:
     branches:
       - validation/v23-base
+      - development/v23
 permissions:
   contents: read
 jobs:

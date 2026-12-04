@@ -3,6 +3,7 @@
 Клиент для работы с 3X-UI API
 С поддержкой retry, SSL, кэширования и улучшенной обработкой ошибок
 """
+from panel_transport import request_json, inbound_list
 import requests
 import json
 import logging
@@ -80,81 +81,12 @@ class XUIClient:
         self._cache_time = 0
         self._cache_ttl = 60
     
-    def _request(self, method: str, path: str, data: Optional[Dict] = None, 
+    def _request(self, method: str, path: str, data: Optional[Dict] = None,
                  retries: Optional[int] = None) -> Optional[Dict]:
-        """
-        Выполняет HTTP запрос к API с автоматическими повторами
-        """
-        if retries is None:
-            retries = self.max_retries
-        
-        if path.startswith('/'):
-            url = f"{self.url}{path}"
-        else:
-            url = f"{self.url}/{path}"
-        
-        last_error = None
-        
-        for attempt in range(retries):
-            try:
-                logger.debug(f"📤 {method} {url} (попытка {attempt+1}/{retries})")
-                
-                if method.upper() == 'GET':
-                    resp = self.session.get(url, timeout=self.timeout)
-                elif method.upper() == 'POST':
-                    resp = self.session.post(url, json=data, timeout=self.timeout)
-                else:
-                    logger.error(f"❌ Неподдерживаемый метод: {method}")
-                    return None
-                
-                if resp.status_code in [200, 201]:
-                    try:
-                        result = resp.json()
-                        if result.get('success', False) or result.get('obj') is not None:
-                            logger.debug(f"✅ Успешный ответ от {path}")
-                            return result
-                        else:
-                            logger.warning(f"⚠️ API вернул success=False: {result.get('msg', 'Unknown error')}")
-                            return result
-                    except json.JSONDecodeError as e:
-                        logger.error(f"❌ Ошибка парсинга JSON: {e}")
-                        return None
-                
-                if resp.status_code == 401:
-                    logger.error(f"❌ Ошибка авторизации (401) для {path}")
-                    return None
-                elif resp.status_code == 404:
-                    logger.error(f"❌ Ресурс не найден (404) для {path}")
-                    return None
-                elif resp.status_code >= 500:
-                    logger.error(f"❌ Ошибка сервера ({resp.status_code}) для {path}")
-                    raise requests.exceptions.RequestException(f"Server error: {resp.status_code}")
-                else:
-                    logger.error(f"❌ Ошибка HTTP {resp.status_code} для {path}")
-                    return None
-                
-            except requests.exceptions.Timeout as e:
-                last_error = f"Timeout: {e}"
-                logger.warning(f"⏱️ Таймаут (попытка {attempt+1}/{retries}): {path}")
-            except requests.exceptions.ConnectionError as e:
-                last_error = f"Connection error: {e}"
-                logger.warning(f"🔌 Ошибка соединения (попытка {attempt+1}/{retries}): {path}")
-            except requests.exceptions.SSLError as e:
-                last_error = f"SSL error: {e}"
-                logger.error(f"🔒 Ошибка SSL (попытка {attempt+1}/{retries}): {path}")
-                return None
-            except Exception as e:
-                last_error = str(e)
-                logger.error(f"❌ Неизвестная ошибка (попытка {attempt+1}/{retries}): {e}")
-            
-            if attempt < retries - 1:
-                wait_time = self.retry_delay * (attempt + 1)
-                logger.debug(f"⏳ Ожидание {wait_time}с перед повторным запросом...")
-                time.sleep(wait_time)
-        
-        logger.error(f"❌ Все попытки ({retries}) провалились для {path}. Последняя ошибка: {last_error}")
-        return None
-    
+        return request_json(self.session, method, self.url + "/" + path.lstrip("/"), data,
+                            timeout=self.timeout, attempts=self.max_retries if retries is None else retries,
+                            retry_delay=self.retry_delay)
+
     def _clear_cache(self):
         """Очищает кэш инбаундов"""
         self._inbounds_cache = None
@@ -171,7 +103,7 @@ class XUIClient:
         result = self._request('GET', '/panel/api/inbounds/list')
         
         if result and result.get('success'):
-            inbounds = result.get('obj', [])
+            inbounds = inbound_list(result)
             self._inbounds_cache = inbounds
             self._cache_time = time.time()
             logger.info(f"✅ Получено {len(inbounds)} инбаундов")

@@ -159,7 +159,7 @@ async def notify_key_recipient(telegram_id, plan, result):
         await bot.send_message(
             chat_id=telegram_id,
             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
-                 f"📦 Тариф: {escape(plan[1][1])}\n📅 Действует до: {date}\n\n"
+                 f"Ключ: {escape(result.get('email') or 'без имени')}\n📦 Тариф: {escape(plan[1][1])}\n📅 Действует до: {date}\n\n"
                  f"<code>{escape(result['link'])}</code>",
             parse_mode="HTML",
             reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
@@ -201,11 +201,11 @@ async def add_key_confirm(request: Request, telegram_id: int):
         return key_issue_page(request, telegram_id,
                               error="Выдача не подтверждена. Проверьте журнал выдачи перед повтором.",
                               status=409)
-    log_admin_action(None, "add_key", f"Выдан ключ #{result['subscription_id']} пользователю {telegram_id}")
+    log_admin_action(None, "add_key", f"Выдан ключ {result.get('email') or 'без имени'} пользователю {telegram_id}")
     delivered = await notify_key_recipient(telegram_id, plan, result)
     message = "Ключ добавлен" if delivered else "Ключ добавлен; уведомление не подтверждено"
     from urllib.parse import urlencode
-    return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": message}), status_code=303)
+    return RedirectResponse(f"/users/{telegram_id}?" + urlencode({"success": f"{message} · {result.get('email') or 'без имени'}"}), status_code=303)
 
 
 # ============ ИЗМЕНЕНИЕ ПАРАМЕТРОВ КЛЮЧА ============
@@ -275,7 +275,7 @@ async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
     if result=="review":
         return key_edit_page(request,telegram_id,sub_id,error="Изменение требует сверки. Повтор и продление заблокированы до проверки журнала.",status=409)
     if result=="done":
-        log_admin_action(None,"edit_key",f"Изменены параметры ключа #{sub_id} пользователя {telegram_id}")
+        log_admin_action(None,"edit_key",f"Изменены параметры ключа {plan['snapshot']['email']} пользователя {telegram_id}")
     from urllib.parse import urlencode
     return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Параметры сохранены" if result=="done" else "Изменений нет"}),status_code=303)
 

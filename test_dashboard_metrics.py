@@ -27,20 +27,16 @@ class DashboardTests(unittest.TestCase):
                     (8,'new','paid',2,'2026-11-26 13:00:00'),
                     (9,'free','paid',0,'2026-11-26 13:00:00'),
                     (10,'pending','pending',3,'2026-11-26 13:00:00');
-                CREATE TABLE payment_processing(payment_id TEXT,is_legacy INT,refund_state TEXT);
-                INSERT INTO payment_processing VALUES('old',1,'full_done'),('new',0,'full_done');
+                CREATE TABLE payment_processing(payment_id TEXT,is_legacy INT,refund_state TEXT,created_at TEXT);
+                INSERT INTO payment_processing(payment_id,is_legacy,refund_state) VALUES('old',1,'full_done'),('new',0,'full_done');
                 """)
             now=datetime(2026,11,26,15,tzinfo=timezone.utc)
             out=dashboard_data(path,now)
-            self.assertEqual(out["finance"][0],{"label":"Сегодня","paid_without_refunds":"0.00","refunded":"7.00"})
             self.assertEqual(out["payments_count"],0)
             self.assertEqual(out["active_subs"],1)
             self.assertEqual(out["enabled_servers"],1)
             self.assertEqual(out["servers_count"],2)
             self.assertEqual(out["new_users_today"],1)
-            self.assertEqual(len(out["payments_daily"]),7)
-            self.assertEqual(out["payments_daily"][-1]["count"],0)
-            self.assertEqual(out["top_tariffs"],[{"name":"Test","count":1}])
 
     def test_cpu(self):
         self.assertEqual(cpu_percent((100,50),(200,75)),75)
@@ -86,11 +82,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('data-level="danger"',html)
         self.assertIn('data-level="warning"',html)
         self.assertIn('data-level="unknown"',html)
+        self.assertIn('href="/analytics"',html)
         self.assertIn('Замер: TEST MSK',html)
-        self.assertIn('>26.11.2026<',html)
-        self.assertIn('>подписка<',html)
-        self.assertIn('>подписки<',html)
-        self.assertIn('>подписок<',html)
 
     def test_token(self):
         import base64

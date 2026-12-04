@@ -195,6 +195,127 @@ async def select(event,state,kind,ids=""):
     await show(event,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
 
 
+async def open_broadcast(callback,state,admin_id,value,current):
+    if value==PREFIX+"open":
+        if current is not None:
+            await callback.answer("Сначала завершите текущую форму.",show_alert=True)
+            return
+        try:
+            fields=await asyncio.to_thread(drafts.load,DB_PATH,"telegram",admin_id)
+        except Exception:
+            fields=None
+        if not fields:
+            await callback.answer("Сохранённый черновик недоступен.",show_alert=True)
+            return
+        await callback.answer()
+        fields["started"]=time.monotonic()
+        notice=("Срок сохранённого расписания истёк. Выберите время заново или подтвердите немедленную отправку.\n"
+                if fields.pop("expired_schedule") else "")
+        await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей сохранённого черновика:",
+                   audiences_keyboard(),fields)
+        return
+    if value==PREFIX+"start":
+        if current is not None:
+            await callback.answer("Сначала завершите текущую форму.",show_alert=True)
+            return
+        await callback.answer()
+        await render_screen(callback.message,"<b>Рассылки</b>",parse_mode="HTML",
+                            reply_markup=keyboard([[("Новая рассылка",PREFIX+"new")],
+                                [("Открыть черновик",PREFIX+"open")],
+                                [("Назад","admin_back_to_menu")]]))
+        return
+    if value==PREFIX+"new":
+        if current is not None:
+            await callback.answer("Сначала завершите текущую форму.",show_alert=True)
+            return
+        await callback.answer()
+        await show(callback,state,AdminBroadcast.content,
+                   "<b>Новая рассылка</b>\nОтправьте текст, фото с подписью или фото без текста.",
+                   cancel_keyboard(),{"started":time.monotonic()})
+        return
+
+
+async def choose_audience(callback,state,fields,value):
+    kind=value.removeprefix(PREFIX+"aud_")
+    if kind not in AUDIENCES:
+        await callback.answer("Неизвестный фильтр",show_alert=True)
+        return
+    await callback.answer()
+    if kind=="individual":
+        await show(callback,state,AdminBroadcast.individual,"Введите Telegram ID через пробел или запятую (до 100).",cancel_keyboard(),fields)
+    else:
+        await select(callback,state,kind)
+    return
+
+
+async def confirm_broadcast(callback,state,admin_id,fields,value):
+    if value==PREFIX+"save":
+        await callback.answer()
+        try:
+            ref=await asyncio.to_thread(drafts.save,DB_PATH,"telegram",admin_id,
+                fields["message"],fields["photo"],fields.get("button"),fields["kind"],fields["ids"],
+                fields.get("due_at"),expected=fields.get("draft_ref"))
+            fields["draft_ref"]=ref
+        except Exception:
+            await show(callback,state,AdminBroadcast.confirm,summary(fields)+"\n\nНе удалось сохранить черновик.",
+                       confirmation_keyboard(fields.get("due_at")),fields)
+            return
+        await finish(callback,state,"Черновик сохранён. Рассылка не запущена.")
+        return
+    if value==PREFIX+"schedule":
+        await callback.answer()
+        await show(callback,state,AdminBroadcast.schedule,
+                   "Введите дату и время по Москве (UTC+3): ДД.ММ.ГГГГ ЧЧ:ММ. Не более 90 дней вперёд.",
+                   keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
+        return
+    if value==PREFIX+"now":
+        await callback.answer()
+        fields["due_at"]=None
+        await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(),fields)
+        return
+    if value==PREFIX+"audiences":
+        await callback.answer()
+        await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
+        return
+    if value==PREFIX+"test":
+        last=fields.get("last_test")
+        now=time.monotonic()
+        if last is not None and now-last<15:
+            await callback.answer("Повторите тест не раньше чем через 15 секунд",show_alert=True)
+            return
+        fields["last_test"]=now
+        await state.set_data(fields)
+        await callback.answer("Отправляю только администратору")
+        try:
+            await asyncio.wait_for(deliver_content(callback.bot,admin_id,fields["message"],fields["photo"],fields.get("button")),timeout=30)
+            notice="\n\nТест доставлен администратору. Массовая рассылка не запущена."
+        except Exception as exc:
+            LOG.warning("Telegram broadcast test not confirmed: %s",type(exc).__name__)
+            notice="\n\nТест не подтверждён. Проверьте личный чат."
+        await show(callback,state,AdminBroadcast.confirm,summary(fields)+notice,confirmation_keyboard(fields.get("due_at")),fields)
+        return
+    if value==PREFIX+"send":
+        await callback.answer("Проверяю аудиторию")
+        try:
+            targets=await asyncio.to_thread(recipients,fields["kind"],fields["ids"])
+            if targets!=fields["targets"]:
+                raise ValueError("Аудитория изменилась")
+        except Exception:
+            await show(callback,state,AdminBroadcast.audience,"Список получателей изменился или недоступен. Выберите аудиторию заново.",audiences_keyboard(),fields)
+            return
+        # Consume the draft before starting an irreversible delivery.
+        await state.clear()
+        try:
+            bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"],due_at=fields.get("due_at"),draft_ref=fields.get("draft_ref"))
+            result=f"Рассылка #{bid} принята. Отправка: {schedule_label(fields.get('due_at'))}. Результаты — в истории веб-админки."
+        except Exception as exc:
+            LOG.warning("Telegram broadcast enqueue not confirmed: %s",type(exc).__name__)
+            result="Создание рассылки не подтверждено. Проверьте историю. Не повторяйте отправку вслепую."
+        await finish(callback,state,result)
+        return
+    await callback.answer("Кнопка устарела.",show_alert=True)
+
+
 def register(router,admin_id):
     @router.callback_query(F.data.startswith("bc23_"))
     async def action(callback:types.CallbackQuery,state:FSMContext):
@@ -203,43 +324,8 @@ def register(router,admin_id):
             return
         value=callback.data
         current=await state.get_state()
-        if value==PREFIX+"open":
-            if current is not None:
-                await callback.answer("Сначала завершите текущую форму.",show_alert=True)
-                return
-            try:
-                fields=await asyncio.to_thread(drafts.load,DB_PATH,"telegram",admin_id)
-            except Exception:
-                fields=None
-            if not fields:
-                await callback.answer("Сохранённый черновик недоступен.",show_alert=True)
-                return
-            await callback.answer()
-            fields["started"]=time.monotonic()
-            notice=("Срок сохранённого расписания истёк. Выберите время заново или подтвердите немедленную отправку.\n"
-                    if fields.pop("expired_schedule") else "")
-            await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей сохранённого черновика:",
-                       audiences_keyboard(),fields)
-            return
-        if value==PREFIX+"start":
-            if current is not None:
-                await callback.answer("Сначала завершите текущую форму.",show_alert=True)
-                return
-            await callback.answer()
-            await render_screen(callback.message,"<b>Рассылки</b>",parse_mode="HTML",
-                                reply_markup=keyboard([[("Новая рассылка",PREFIX+"new")],
-                                    [("Открыть черновик",PREFIX+"open")],
-                                    [("Назад","admin_back_to_menu")]]))
-            return
-        if value==PREFIX+"new":
-            if current is not None:
-                await callback.answer("Сначала завершите текущую форму.",show_alert=True)
-                return
-            await callback.answer()
-            await show(callback,state,AdminBroadcast.content,
-                       "<b>Новая рассылка</b>\nОтправьте текст, фото с подписью или фото без текста.",
-                       cancel_keyboard(),{"started":time.monotonic()})
-            return
+        if value in {PREFIX+"open",PREFIX+"start",PREFIX+"new"}:
+            return await open_broadcast(callback,state,admin_id,value,current)
         fields=await state.get_data()
         if current not in STATES or not draft_fresh(fields):
             await callback.answer("Черновик закрыт.",show_alert=True)
@@ -254,85 +340,13 @@ def register(router,admin_id):
             await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
             return
         if current==AdminBroadcast.audience.state and value.startswith(PREFIX+"aud_"):
-            kind=value.removeprefix(PREFIX+"aud_")
-            if kind not in AUDIENCES:
-                await callback.answer("Неизвестный фильтр",show_alert=True)
-                return
-            await callback.answer()
-            if kind=="individual":
-                await show(callback,state,AdminBroadcast.individual,"Введите Telegram ID через пробел или запятую (до 100).",cancel_keyboard(),fields)
-            else:
-                await select(callback,state,kind)
-            return
+            return await choose_audience(callback,state,fields,value)
         if current==AdminBroadcast.schedule.state and value==PREFIX+"back_confirm":
             await callback.answer()
             await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
             return
         if current==AdminBroadcast.confirm.state:
-            if value==PREFIX+"save":
-                await callback.answer()
-                try:
-                    ref=await asyncio.to_thread(drafts.save,DB_PATH,"telegram",admin_id,
-                        fields["message"],fields["photo"],fields.get("button"),fields["kind"],fields["ids"],
-                        fields.get("due_at"),expected=fields.get("draft_ref"))
-                    fields["draft_ref"]=ref
-                except Exception:
-                    await show(callback,state,AdminBroadcast.confirm,summary(fields)+"\n\nНе удалось сохранить черновик.",
-                               confirmation_keyboard(fields.get("due_at")),fields)
-                    return
-                await finish(callback,state,"Черновик сохранён. Рассылка не запущена.")
-                return
-            if value==PREFIX+"schedule":
-                await callback.answer()
-                await show(callback,state,AdminBroadcast.schedule,
-                           "Введите дату и время по Москве (UTC+3): ДД.ММ.ГГГГ ЧЧ:ММ. Не более 90 дней вперёд.",
-                           keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
-                return
-            if value==PREFIX+"now":
-                await callback.answer()
-                fields["due_at"]=None
-                await show(callback,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(),fields)
-                return
-            if value==PREFIX+"audiences":
-                await callback.answer()
-                await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
-                return
-            if value==PREFIX+"test":
-                last=fields.get("last_test")
-                now=time.monotonic()
-                if last is not None and now-last<15:
-                    await callback.answer("Повторите тест не раньше чем через 15 секунд",show_alert=True)
-                    return
-                fields["last_test"]=now
-                await state.set_data(fields)
-                await callback.answer("Отправляю только администратору")
-                try:
-                    await asyncio.wait_for(deliver_content(callback.bot,admin_id,fields["message"],fields["photo"],fields.get("button")),timeout=30)
-                    notice="\n\nТест доставлен администратору. Массовая рассылка не запущена."
-                except Exception as exc:
-                    LOG.warning("Telegram broadcast test not confirmed: %s",type(exc).__name__)
-                    notice="\n\nТест не подтверждён. Проверьте личный чат."
-                await show(callback,state,AdminBroadcast.confirm,summary(fields)+notice,confirmation_keyboard(fields.get("due_at")),fields)
-                return
-            if value==PREFIX+"send":
-                await callback.answer("Проверяю аудиторию")
-                try:
-                    targets=await asyncio.to_thread(recipients,fields["kind"],fields["ids"])
-                    if targets!=fields["targets"]:
-                        raise ValueError("Аудитория изменилась")
-                except Exception:
-                    await show(callback,state,AdminBroadcast.audience,"Список получателей изменился или недоступен. Выберите аудиторию заново.",audiences_keyboard(),fields)
-                    return
-                # Consume the draft before starting an irreversible delivery.
-                await state.clear()
-                try:
-                    bid=enqueue_broadcast(fields["message"],fields["kind"],targets,fields["photo"],fields.get("button"),ids=fields["ids"],due_at=fields.get("due_at"),draft_ref=fields.get("draft_ref"))
-                    result=f"Рассылка #{bid} принята. Отправка: {schedule_label(fields.get('due_at'))}. Результаты — в истории веб-админки."
-                except Exception as exc:
-                    LOG.warning("Telegram broadcast enqueue not confirmed: %s",type(exc).__name__)
-                    result="Создание рассылки не подтверждено. Проверьте историю. Не повторяйте отправку вслепую."
-                await finish(callback,state,result)
-                return
+            return await confirm_broadcast(callback,state,admin_id,fields,value)
         await callback.answer("Кнопка устарела.",show_alert=True)
 
     @router.message(AdminBroadcast.content)

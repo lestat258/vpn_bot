@@ -41,7 +41,6 @@ from utils import (
     find_subid_by_email,
     has_used_trial,
     get_active_subscriptions,
-    create_vpn_client,
     get_server_link,
     get_user_balance,
     get_tariff_by_id,

@@ -68,6 +68,10 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO payments VALUES ('bad1',1001,5,120,'pending');
                 INSERT INTO subscriptions VALUES (7,1001,1,'2026-12-01','key<&>7');
             ''')
+            from order_terms import ensure_schema
+            ensure_schema(db)
+            db.execute("""INSERT INTO checkout_terms SELECT p.payment_id,p.payment_id,p.telegram_id,
+                t.id,t.name,t.duration_days,t.traffic_gb,t.ip_limit FROM payments p JOIN tariffs t ON p.tariff_id=t.id""")
         self.messages = []
 
     async def asyncTearDown(self):
@@ -93,6 +97,14 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
             return db.execute('''SELECT p.status, l.vpn_state, l.subscription_id
                 FROM payments p LEFT JOIN payment_processing l
                   ON p.payment_id=l.payment_id WHERE p.payment_id=?''', (pid,)).fetchone()
+
+    async def test_missing_original_terms_require_review(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM checkout_terms WHERE payment_id='new1'")
+        vpn = FakeVpn()
+        self.assertFalse(await self.run_payment('new1', self.payload('new1'), vpn))
+        self.assertEqual(self.row('new1')[1], 'needs_review')
+        self.assertEqual(vpn.create_count, 0)
 
     async def test_new_and_duplicate_webhook(self):
         with sqlite3.connect(self.path) as db:

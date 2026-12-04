@@ -17,6 +17,9 @@ def load_functions(path,names,env):
     from date_display import display_date
     env.setdefault("display_date",display_date)
     tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
+    if path == "handlers/admin.py":
+        for module in sorted((ROOT/"handlers").glob("admin_*.py")):
+            tree.body.extend(ast.parse(module.read_text()).body)
     nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
         node.decorator_list=[]
@@ -397,6 +400,6 @@ class AdminUiCleanupTests(unittest.TestCase):
         base=(ROOT/"templates/base.html").read_text(encoding="utf-8")
         referral=(ROOT/"templates/referral_settings.html").read_text(encoding="utf-8")
         self.assertIn('class="fas fa-gift"',base)
-        self.assertIn('href="/referral-settings"',base)
+        self.assertIn('href="/referral-settings"',(ROOT/'templates/referrals.html').read_text())
         self.assertIn(".referral-tier-grid",referral)
         self.assertIn(".main-content .table-responsive",base)
