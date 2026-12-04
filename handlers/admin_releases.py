@@ -198,9 +198,10 @@ async def release_execute(callback: types.CallbackQuery):
         "По завершении здесь появится результат. Если окно закрыто, придёт отдельное уведомление.",
         reply_markup=release_buttons({}))
     from release_screen import register, forget
+    import sqlite3
     try:
         handle=register(screen,action,target)
-    except (OSError,ValueError,RuntimeError,TypeError):
+    except (OSError,ValueError,RuntimeError,TypeError,sqlite3.Error):
         handle=None
     try:
         outcome = await control.query(action, target)
@@ -214,7 +215,10 @@ async def release_execute(callback: types.CallbackQuery):
             # The installer may stop this very process immediately after its
             # acknowledgement. The durable screen is already in place.
             return
-        forget(handle)
+        try:
+            forget(handle)
+        except (OSError,sqlite3.Error):
+            pass
         text = "Не удалось начать операцию. Проверьте состояние обновлений."
     await render_screen(screen or callback.message, title + text, reply_markup=release_buttons({}))
 

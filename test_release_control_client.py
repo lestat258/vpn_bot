@@ -130,6 +130,19 @@ class AdminUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("По завершении здесь появится результат",self.render.await_args.args[1])
         self.assertNotIn("успешно установлено",self.render.await_args.args[1])
 
+    async def test_registered_screen_precedes_request_and_survives_lost_ack(self):
+        self.cb.data="upd_do_i_"+TARGET
+        self.register.return_value=(100,42,123.0)
+        async def lost(action,target):
+            self.register.assert_called_once_with(self.render.return_value,"install",TARGET)
+            raise TimeoutError
+        with patch.object(client,"query",AsyncMock(side_effect=lost)) as query, \
+             patch("release_screen.forget") as forget:
+            await self.env["release_execute"](self.cb)
+            query.assert_awaited_once_with("install",TARGET)
+            forget.assert_not_called()
+        self.render.assert_awaited_once()
+
     async def test_progress_uses_advisory_version_not_raw_commit(self):
         self.cb.data="upd_do_i_"+TARGET
         self.cb.message=SimpleNamespace(text="Что нового в V23:\n• Изменения")
