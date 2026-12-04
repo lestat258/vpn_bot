@@ -1,0 +1,48 @@
+name: V24.2 exact candidate and signed-package rehearsal
+on:
+  push:
+    branches: [automation/v24.2-candidate-validation]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'f71cf45c8214294cbaf77d03286dfc648bd41554'
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '500eda0cb5d2a776615f1bd4759aac6b69932a1c'
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'b2d98fd0dbc69c0bcd91dcb3e87003ea51a81df4'
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r candidate/requirements.txt openpyxl==3.1.5
+      - name: Exact source-only delta, ephemeral signing, migration, installation and rollback
+        run: python deploy/v24_candidate_rehearsal.py
+      - name: Exact candidate targeted regression and ASGI smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v test_release_invariants test_panel_transport test_catalog_admin test_v24_server_catalog test_web_key_issue test_release_screen test_v24_db_health test_v24_monitor_backup test_server_telemetry test_secure_backup_job test_admin_user_list test_payment_admin_view test_referral_admin_view test_admin_form_navigation test_bot_icons test_referral_redemption test_referral_accrual test_promo_reservations test_renewal_checkout test_subscription_renewal test_payment_fulfillment test_refund_fulfillment test_persistent_navigation test_expiry_reminders test_customer_texts test_auto_renewal test_install_navigation test_deposit_form_navigation
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" test_audit_regressions.py smoke
