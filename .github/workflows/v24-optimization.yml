@@ -17,6 +17,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Inventory panel client call sites
+        run: |
+          python - <<'PY'
+          import ast
+          import pathlib
+          import subprocess
+          methods = {"add_client", "add_client_to_all_inbounds", "attach_client_to_inbounds",
+                     "update_client_expiry", "delete_client", "get_client_by_email",
+                     "get_client_traffic", "reset_client_traffic", "get_inbound", "test_connection"}
+          for path in subprocess.check_output(["git", "ls-files", "*.py"], text=True).splitlines():
+              if pathlib.Path(path).name.startswith("test_") or path.startswith("tests/"):
+                  continue
+              tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.ImportFrom) and node.module in {"xui_client", "services.xui_client"}:
+                      print(f"{path}:{node.lineno}: import {node.module}")
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in methods:
+                      print(f"{path}:{node.lineno}: call {node.func.attr}")
+                  if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in methods:
+                      print(f"{path}:{node.lineno}: method-name literal {node.value}")
+          PY
       - name: Install pinned application dependencies
         run: python -m pip install -r requirements.txt
       - name: Isolated UI and updater regression tests
