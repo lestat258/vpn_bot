@@ -201,14 +201,13 @@ async def admin_key_detail(callback: types.CallbackQuery):
     await callback.answer()
 
 def admin_issue_tariff(tariff_id):
-    from manual_key_terms import admin_tariff
-    with closing(sqlite3.connect(DB_PATH)) as db:
-        return admin_tariff(db, tariff_id)
+    from web_key_issue import selected_tariff
+    return selected_tariff(DB_PATH, tariff_id)
 
 
 def admin_issue_owner(user_id):
-    with closing(sqlite3.connect(DB_PATH)) as db:
-        return bool(db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(user_id,)).fetchone())
+    from web_key_issue import owner_available
+    return owner_available(DB_PATH, user_id)
 
 
 @router.callback_query(F.data.startswith("user_add_key_"))
@@ -264,8 +263,10 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
 async def admin_add_key_days(message: types.Message, state: FSMContext):
     from manual_key_terms import parse_term
     data=await state.get_data()
-    tariff=admin_issue_tariff(data["tariff_id"])
-    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+    from web_key_issue import grant_context
+    try:
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+    except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
         return
     try:
@@ -281,8 +282,10 @@ async def admin_add_key_days(message: types.Message, state: FSMContext):
 async def admin_add_key_traffic(message: types.Message, state: FSMContext):
     from manual_key_terms import parse_term
     data=await state.get_data()
-    tariff=admin_issue_tariff(data["tariff_id"])
-    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+    from web_key_issue import grant_context
+    try:
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+    except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
         return
     try:
@@ -298,8 +301,10 @@ async def admin_add_key_traffic(message: types.Message, state: FSMContext):
 async def admin_add_key_ip(message: types.Message, state: FSMContext):
     from manual_key_terms import parse_term, validate_terms, limit_label
     data=await state.get_data()
-    tariff=admin_issue_tariff(data["tariff_id"])
-    if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(data["user_id"]):
+    from web_key_issue import grant_context
+    try:
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+    except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
         return
     try:
@@ -718,25 +723,19 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     days=data["days"]
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]
-        tariff=admin_issue_tariff(data["tariff_id"])
-        if not tariff or tuple(data["tariff"])!=tariff or not admin_issue_owner(user_id):
+        from web_key_issue import revalidate, issue, notify_recipient
+        plan=(user_id,tuple(data["tariff"]),(days,data["traffic_gb"],data["ip_limit"]))
+        try:
+            revalidate(DB_PATH,plan)
+        except (ValueError,TypeError):
             result_text="Пользователь или тариф изменились. Откройте форму заново."
         else:
             try:
-                from manual_key_terms import validate_terms
-                days,traffic_gb,ip_limit=validate_terms(days,data["traffic_gb"],data["ip_limit"])
-                result=await vpn_service.create_subscription(telegram_id=user_id,tariff_id=tariff[0],days=days,
-                    traffic_gb=traffic_gb,ip_limit=ip_limit,allow_additional_key=True,manual_issue=True)
+                result=await issue(DB_PATH,plan,vpn_service)
                 if result.get("success"):
                     date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
-                    result_text=f"✅ Ключ создан: {escape(result.get('email') or 'без имени')}\nПользователь: {user_id}\nТариф: {escape(tariff[1])}\nДо: {date}\n\n{escape(result['link'])}"
-                    try:
-                        await callback.bot.send_message(chat_id=user_id,
-                            text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\nКлюч: {escape(result.get('email') or 'без имени')}\n📦 Тариф: {escape(tariff[1])}\n"
-                                 f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
-                            parse_mode="HTML",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
-                                 types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")]]))
-                    except Exception:
+                    result_text=f"✅ Ключ создан: {escape(result.get('email') or 'без имени')}\nПользователь: {user_id}\nТариф: {escape(plan[1][1])}\nДо: {date}\n\n{escape(result['link'])}"
+                    if not await notify_recipient(callback.bot,plan,result):
                         result_text+="\nНе удалось подтвердить доставку уведомления."
                 else:
                     result_text="Выдача не подтверждена. Проверьте ключи и журнал выдачи перед повтором."
