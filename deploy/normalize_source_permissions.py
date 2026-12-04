@@ -167,6 +167,7 @@ def main():
     parser.add_argument("--repo",required=True)
     parser.add_argument("--revision",required=True)
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--lock",help="Exact deployment lock from the trusted installed adapter; required for STABLE")
     args=parser.parse_args()
     if os.geteuid()!=0 or not root_group_exclusive():
         raise SystemExit("Root-only group required")
@@ -184,9 +185,17 @@ def main():
     # Root-owned updater lock: do not race a release installation or download.
     # This utility is intended for a maintenance window, with update timers idle.
     import fcntl
-    lock=STATE.parent/"deploy.lock"
-    with lock.open("a") as stream:
+    lock=args.lock or ("/run/vpn4us-test-release.lock" if args.channel=="test" else "")
+    if not re.fullmatch(r"/run/vpn4us-[A-Za-z0-9_-]+release\.lock",lock):
+        raise SystemExit("Exact trusted deployment lock required")
+    fd=os.open(lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"a") as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+            raise SystemExit("Untrusted deployment lock")
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if STATE.read_text().strip()!=args.revision:
+            raise SystemExit("Installed revision changed")
         result=normalize(CHANNELS[args.channel],entries,apply=args.apply,exclusive=True)
     for path,before,after in result:
         print(f"{path}: {before:04o} -> {after:04o}")
