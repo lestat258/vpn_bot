@@ -113,6 +113,9 @@ def get_admin_keyboard():
         [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin_settings_menu")],
         [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="back_to_main")]
     ]
+    from runtime_config import admin_public_url
+    if url:=admin_public_url():
+        buttons.insert(-1,[InlineKeyboardButton(text="Веб-админка",url=url)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_keys_keyboard(telegram_id):

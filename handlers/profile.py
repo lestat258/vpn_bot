@@ -195,8 +195,9 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     if admin_view:
         from admin_form_navigation import private_admin, callback_is_current
         from admin_key_removal import status as removal_status
-        if (not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
-                or await asyncio.to_thread(removal_status,DB_PATH,sub_id)):
+        if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+            return
+        if await asyncio.to_thread(removal_status,DB_PATH,sub_id):
             await render_screen(callback.message,"Карточка недоступна.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]))
             return
     sub = get_subscription_details(sub_id)

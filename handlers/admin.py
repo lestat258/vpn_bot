@@ -169,9 +169,14 @@ async def admin_key_detail(callback: types.CallbackQuery):
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id = sub
-    term = (f"📅 Истекает: {display_date(end_date)}\n"
-            f"⏳ Осталось: {(datetime.fromisoformat(end_date) - datetime.now()).days} дн.\n"
-            if end_date else "📅 Срок действия: бессрочно\n")
+    from subscription_renewal import expiry_presentation
+    try:
+        current, expiry, remaining = expiry_presentation(end_date)
+        term = (f"📅 Истекает: {expiry}\n"
+                f"⏳ {('Осталось: ' if current else '')}{remaining}\n"
+                if end_date else "📅 Срок действия: бессрочно\n")
+    except (ValueError,TypeError):
+        term="📅 Срок действия требует проверки\n"
 
     text = (
         f"🔑 <b>Карточка ключа</b>\n\n"

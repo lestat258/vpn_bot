@@ -81,8 +81,11 @@ def active_keyboard(current,fields):
     return types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def new_back_token(fields):
-    fields[SKIP_TOKEN]="admin_form_skip_"+secrets.token_hex(12)
+def new_back_token(fields,current):
+    if current in TARIFF_SKIP_STATES:
+        fields[SKIP_TOKEN]="admin_form_skip_"+secrets.token_hex(12)
+    else:
+        fields.pop(SKIP_TOKEN,None)
     if fields.get(HISTORY):
         fields[BACK_TOKEN]="admin_form_back_"+secrets.token_hex(12)
     else:
@@ -109,7 +112,7 @@ async def go_back(callback,state,current,fields):
         restored[field]=fields[field]
         value=str(fields[field])[:500]
         prompt+=f"\n\nРанее введено: {value}\nВведите значение заново."
-    new_back_token(restored)
+    new_back_token(restored,previous)
     await render_screen(callback.message,prompt,reply_markup=active_keyboard(previous,restored))
     restored[FORM_SCREEN]=tracked_id(callback.message,command=False)
     await state.set_data(restored)
@@ -159,7 +162,7 @@ async def begin(callback, state, target, text, *, fields=None, keyboard=None):
         data[HISTORY]=[*old.get(HISTORY,[]),snapshot(current,old)]
     if keyboard is not None:
         data[SELECT_KEYBOARD]=keyboard.model_dump(exclude_none=True)
-    new_back_token(data)
+    new_back_token(data,target.state)
     await state.clear()
     await render_screen(callback.message,text,reply_markup=active_keyboard(target.state,data))
     data[FORM_SCREEN]=tracked_id(callback.message,command=False)
@@ -175,7 +178,7 @@ async def step(message, state, target, text, *, callback=None, **fields):
     if target.state in CONFIRM_STATES:
         prefix="admin_balance_apply_" if target.state in BALANCE_CONFIRM_STATES else "admin_key_apply_"
         data[CONFIRM_TOKEN]=prefix+secrets.token_hex(12)
-    new_back_token(data)
+    new_back_token(data,target.state)
     if callback is not None:
         await render_screen(callback.message,text,reply_markup=active_keyboard(target.state,data))
         data[FORM_SCREEN]=tracked_id(callback.message,command=False)
@@ -190,7 +193,7 @@ async def retry(message, state, error):
     current=await state.get_state()
     data=await state.get_data()
     text=error+"\n\n"+data[PROMPT]
-    new_back_token(data)
+    new_back_token(data,current)
     await render_command(message,text,reply_markup=active_keyboard(current,data))
     data[FORM_SCREEN]=tracked_id(message,command=True)
     await state.set_data(data)

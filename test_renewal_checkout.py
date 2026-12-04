@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock,Mock
+from unittest.mock import AsyncMock,Mock,patch
 from html import escape
 from subscription_renewal import renewable_subscriptions,renewal_tariff,expiry_presentation
 
@@ -96,6 +96,54 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[0]["callback_data"] for r in direct],["extend_tariff_1_2","key_2"])
         self.assertIn("tariff_1",[r[0]["callback_data"] for r in buy])
         self.assertIn("tariff_2",[r[0]["callback_data"] for r in buy])
+
+    async def test_admin_card_reuses_owner_context_and_has_no_customer_actions(self):
+        import asyncio
+        from aiogram import types
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0")
+            db.execute("UPDATE subscriptions SET end_date='2099-01-01' WHERE id=3")
+        vpn=SimpleNamespace(get_subscription_link=AsyncMock(return_value="https://example.invalid/sub/test"))
+        usage=AsyncMock(return_value=None)
+        lookup=Mock(return_value=(3,"example","2099-01-01","Test","uid",0,1,"2026-01-01",43))
+        photo=AsyncMock()
+        render=Mock(return_value="Card")
+        env=load_functions("handlers/profile.py",{"render_key_detail"},
+            dict(DB_PATH=self.path,ADMIN_ID=42,sqlite3=sqlite3,asyncio=asyncio,
+                types=types,escape=escape,expiry_presentation=expiry_presentation,
+                get_subscription_details=lookup,get_tariff_by_id=lambda _: (1,"Test",1,3,0,3),
+                live_subscription_usage=usage,usage_label=lambda _:"0",
+                vpn_service=vpn,get_user_balance=lambda _:0,render_screen=AsyncMock(),
+                render_photo_screen=photo,_subscription_qr=lambda _:b"synthetic"))
+        with patch("admin_form_navigation.private_admin",return_value=False):
+            await env["render_key_detail"](self.callback,3,admin_view=True)
+        lookup.assert_not_called()
+        vpn.get_subscription_link.assert_not_awaited()
+        with patch("admin_form_navigation.private_admin",return_value=True),\
+             patch("admin_form_navigation.callback_is_current",return_value=True),\
+             patch("admin_key_removal.status",return_value=None),\
+             patch("manual_key_terms.effective_limits",return_value=(0,3)),\
+             patch("customer_texts.render",render):
+            await env["render_key_detail"](self.callback,3,admin_view=True)
+        vpn.get_subscription_link.assert_awaited_once_with(3)
+        usage.assert_awaited_once_with(self.path,3,43)
+        self.assertEqual(render.call_args.kwargs["subscription_url"],"https://example.invalid/sub/test")
+        kb=photo.await_args.kwargs["reply_markup"]
+        self.assertEqual([b.callback_data for row in kb.inline_keyboard for b in row],["admin_key_detail_3"])
+
+    async def test_web_admin_link_uses_separate_optional_https_setting(self):
+        import os
+        from runtime_config import admin_public_url
+        env=load_functions("keyboards/keyboards.py",{"get_admin_keyboard"},
+            dict(InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        with patch.dict(os.environ,{"VPN4US_ADMIN_PUBLIC_URL":"https://bot-test.vpn4us.ru:8446"}):
+            self.assertEqual(admin_public_url(),"https://bot-test.vpn4us.ru:8446")
+            rows=env["get_admin_keyboard"]()["inline_keyboard"]
+            self.assertEqual([b["url"] for row in rows for b in row if "url" in b],
+                ["https://bot-test.vpn4us.ru:8446"])
+        for value in ("","http://example.invalid","https://u:p@example.invalid","https://example.invalid/hook"):
+            with patch.dict(os.environ,{"VPN4US_ADMIN_PUBLIC_URL":value}):
+                self.assertIsNone(admin_public_url())
 
     async def test_tariff_list_indicates_actual_promo_without_reservation(self):
         with closing(sqlite3.connect(self.path)) as db,db:
