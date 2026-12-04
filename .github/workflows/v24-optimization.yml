@@ -50,7 +50,7 @@ jobs:
           trap 'rm -rf "$testdir"' EXIT
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
-            "$(command -v python)" -m unittest -v test_bot_icons test_release_control_client test_persistent_navigation test_screen_navigation test_navigation_route_order test_panel_transport test_credential_formats test_v24_legacy_renewal test_subscription_renewal test_catalog_admin test_admin_form_navigation test_tariff_schedule test_v24_server_catalog test_server_telemetry test_web_key_issue test_manual_key_terms test_admin_key_edit test_admin_key_removal test_release_screen test_release_watch_history test_release_notes test_v24_db_health test_secure_backup_job test_system_monitor test_dashboard_metrics test_v24_monitor_backup
+            "$(command -v python)" -m unittest -v test_bot_icons test_release_control_client test_persistent_navigation test_screen_navigation test_navigation_route_order test_panel_transport test_credential_formats test_v24_legacy_renewal test_subscription_renewal test_catalog_admin test_admin_form_navigation test_tariff_schedule test_v24_server_catalog test_server_telemetry test_web_key_issue test_manual_key_terms test_admin_key_edit test_admin_key_removal test_release_screen test_release_watch_history test_release_notes test_v24_db_health test_secure_backup_job test_system_monitor test_dashboard_metrics test_v24_monitor_backup test_v24_panel_backup
       - name: Real web admin and immutable checkout smoke
         shell: bash
         run: |
@@ -60,3 +60,33 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" test_audit_regressions.py smoke
+      - name: All root unittest modules in independent temporary data directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,pathlib,subprocess,sys,tempfile,re
+          failures=[]
+          total=0
+          skipped=0
+          paths=sorted(pathlib.Path(".").glob("test_*.py"))
+          for path in paths:
+              with tempfile.TemporaryDirectory() as d:
+                  data=pathlib.Path(d)/"data"
+                  data.mkdir()
+                  run=subprocess.run([sys.executable,"-m","unittest",path.stem],
+                    env={"PATH":os.environ["PATH"],"HOME":d,"VPN4US_DATA_DIR":str(data),"PYTHONDONTWRITEBYTECODE":"1"},
+                    capture_output=True,text=True,timeout=90)
+                  output=run.stdout+run.stderr
+                  count=re.search(r"Ran (\d+) tests?",output)
+                  if count: total+=int(count[1])
+                  skip=re.search(r"skipped=(\d+)",output)
+                  if skip: skipped+=int(skip[1])
+                  if run.returncode:
+                      failures.append(path.name)
+                      print(path.name,output[-10000:],flush=True)
+                  else:
+                      print(path.name,"OK",count[1] if count else "0",flush=True)
+          print("ROOT TOTAL",total,"SKIPPED",skipped,"FAILED MODULES",failures,flush=True)
+          sys.exit(bool(failures))
+          PY
