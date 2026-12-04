@@ -161,7 +161,7 @@ async def server_delete_handler(callback: types.CallbackQuery):
 
         await render_screen(callback.message,
             f"⚠️ <b>Удаление сервера</b>\n\n"
-            f"Сервер: <b>{server[0]}</b>\n\n"
+            f"Сервер: <b>{escape(server[0])}</b>\n\n"
             f"<b>ВНИМАНИЕ!</b> Это действие удалит сервер из базы данных.\n\n"
             f"Вы уверены?",
             reply_markup=kb,
@@ -181,23 +181,18 @@ async def admin_add_server_start(callback: types.CallbackQuery, state: FSMContex
 
 @router.message(AddServer.name)
 async def server_name(message: types.Message, state: FSMContext):
-    name=message.text.strip()
-    if len(name)>100:
-        await form_retry(message,state,"❌ Название должно быть не длиннее 100 символов.")
+    from catalog_admin import server_name_value
+    try:
+        name=server_name_value(message.text)
+    except ValueError as exc:
+        await form_retry(message,state,str(exc))
         return
-    await form_step(message,state,AddServer.url,"URL панели (https:// или http://):",name=name)
+    await form_step(message,state,AddServer.url,"URL панели (https://):",name=name)
 
 
 def panel_url(value):
-    value=value.strip()
-    parsed=urlsplit(value)
-    if (len(value)>2048 or any(c.isspace() for c in value)
-            or parsed.scheme not in ("http","https") or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or parsed.query or parsed.fragment
-            or parsed.port==0):
-        raise ValueError("Invalid panel URL")
-    return value.rstrip("/")
+    from catalog_admin import panel_url_value
+    return panel_url_value(value)
 
 
 @router.message(AddServer.url)
@@ -214,26 +209,24 @@ async def server_url(message: types.Message, state: FSMContext):
 @router.message(AddServer.token)
 async def server_token(message: types.Message, state: FSMContext):
     data=await state.get_data()
-    token=message.text.strip()
+    token=message.text or ""
     removed=True
     try:
         await message.delete()
     except TelegramAPIError:
         removed=False
     notice="" if removed else "\nУдалите сообщение с токеном вручную."
-    if not token or len(token)>4096 or any(c.isspace() for c in token):
+    from catalog_admin import create_server,server_token_value
+    try:
+        token=server_token_value(token)
+    except ValueError:
         await form_retry(message,state,"❌ Некорректный токен."+notice)
         return
     try:
-        encoded=encrypt(token)
-        with closing(sqlite3.connect(DB_PATH)) as conn,conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if conn.execute("SELECT 1 FROM servers WHERE rtrim(url,'/')=?",(data["url"],)).fetchone():
-                result="Сервер с таким URL уже есть. Новый сервер не добавлен."
-            else:
-                conn.execute("INSERT INTO servers(name,url,api_token,is_active,status) VALUES(?,?,?,?,?)",
-                    (data["name"],data["url"],encoded,1,"pending"))
-                result=f"✅ Сервер «{data['name']}» добавлен. Проверка соединения ещё не выполнена."
+        await asyncio.to_thread(create_server,DB_PATH,data["name"],data["url"],token,encode=encrypt)
+        result=f"✅ Сервер «{data['name']}» добавлен. Проверка соединения ещё не выполнена."
+    except ValueError as exc:
+        result=str(exc)
     except Exception as exc:
         logging.warning("Admin server insert requires review: %s",type(exc).__name__)
         result="Не удалось подтвердить добавление сервера. Проверьте список перед повтором."

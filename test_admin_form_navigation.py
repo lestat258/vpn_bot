@@ -62,7 +62,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,
                   duration_days INTEGER,traffic_gb REAL,ip_limit INTEGER,is_active INTEGER DEFAULT 1);
                 INSERT INTO tariffs VALUES(1,'Existing',150,30,0,3,1);
-                CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER,status TEXT);
+                CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER,status TEXT,sub_url TEXT DEFAULT '');
                 CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,is_blocked INTEGER);
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,
                     end_date TEXT,server_id INTEGER,xui_client_uid TEXT,xui_subid TEXT,is_active INTEGER,managed_by_vpn4us INTEGER,xui_email TEXT);
@@ -382,7 +382,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_duplicate_url_does_not_overwrite(self):
         await self.server_to_token()
         with closing(sqlite3.connect(self.db)) as db,db:
-            db.execute("INSERT INTO servers VALUES(1,'Old','https://example.invalid/panel/','old',1,'online')")
+            db.execute("INSERT INTO servers(id,name,url,api_token,is_active,status) VALUES(1,'Old','https://example.invalid/panel/','old',1,'online')")
         await self.enter("fake-token","server_token")
         self.assertEqual(self.servers(),[("Old","https://example.invalid/panel/","old",1,"online")])
 

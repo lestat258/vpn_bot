@@ -97,7 +97,9 @@ def run_smoke():
     assert client.post(f"/tariffs/delete/{tid}",data={"csrf":edit_fields["csrf"]}).status_code == 303
     order = _load_payment(DB_PATH,"audit-order")
     assert (order["name"],order["duration_days"],order["traffic_gb"],order["ip_limit"]) == ("Month",30,8,2)
-    result = client.post(f"/servers/delete/{sid}")
+    server_fields=fields(client.get("/servers/add"))
+    assert client.post(f"/servers/delete/{sid}").status_code==403
+    result = client.post(f"/servers/delete/{sid}",data=server_fields)
     assert "error=" in result.headers["location"]
     with sqlite3.connect(DB_PATH) as db:
         assert db.execute("SELECT name,price_rub,duration_days,is_active FROM tariffs WHERE id=?", (tid,)).fetchone() == ("Week",120,7,0)

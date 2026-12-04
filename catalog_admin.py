@@ -77,19 +77,122 @@ def archive_tariff(path, tariff_id):
             raise ValueError("Тариф отсутствует или предназначен для ручной выдачи.")
 
 
+SERVER_REFERENCES = ("subscriptions", "server_assignments", "subscription_inbound_memberships",
+    "vpn4us_issue_journal", "vpn4us_sync_journal", "orphan_key_removals", "admin_key_removals",
+    "admin_key_edits", "expired_key_archives", "auto_renewal_operations", "referral_redemptions",
+    "lifecycle_sync_edits")
+
+
+def server_has_references(db, server_id):
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return any(db.execute(f"SELECT 1 FROM {table} WHERE server_id=? LIMIT 1", (server_id,)).fetchone()
+               for table in SERVER_REFERENCES if table in tables)
+
+
+def server_name_value(name):
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+        raise ValueError("Укажите название сервера (до 120 символов).")
+    return name.strip()
+
+
+def panel_url_value(value):
+    from urllib.parse import urlsplit
+    if not isinstance(value, str):
+        raise ValueError("Укажите HTTPS URL панели.")
+    value = value.strip()
+    try:
+        p = urlsplit(value)
+        if (len(value)>2048 or any(ord(c)<33 or ord(c)==127 for c in value) or
+                p.scheme!="https" or not p.hostname or p.username is not None or
+                p.password is not None or "?" in value or "#" in value or
+                "\\" in value or p.port==0):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Введите HTTPS URL панели без учётных данных, параметров и фрагмента.") from None
+    return value.rstrip("/")
+
+
+def server_token_value(token):
+    if not isinstance(token, str):
+        raise ValueError("Некорректный API-токен.")
+    token=token.strip()
+    if token.lower().startswith("bearer "):
+        token=token[7:].strip()
+    if (not token or token.lower()=="bearer" or len(token)>4096 or
+            any(ord(c)<33 or ord(c)>126 for c in token)):
+        raise ValueError("Некорректный API-токен.")
+    return token
+
+
+def subscription_base_value(value):
+    from subscription_links import validate_subscription_base
+    if not isinstance(value,str) or len(value)>2048:
+        raise ValueError("Некорректный URL подписки.")
+    return validate_subscription_base(value) if value.strip() else ""
+
+
+def _unique_server(db,url,exclude=0):
+    if db.execute("SELECT 1 FROM servers WHERE rtrim(trim(url),'/')=? AND id!=?",(url,exclude)).fetchone():
+        raise ValueError("Сервер с таким URL уже есть. Изменения не сохранены.")
+
+
+def _encrypt_server_token(path, token, encode):
+    if encode is None:
+        from encryption import EncryptionManager
+        encode=EncryptionManager(path).encrypt
+    try:
+        result=encode(token)
+        if not isinstance(result,str) or not result or result==token:
+            raise ValueError
+        return result
+    except Exception:
+        raise RuntimeError("Не удалось зашифровать API-токен.") from None
+
+
+def create_server(path,name,url,token,sub_url="",*,encode=None):
+    name,url,token,sub_url=(server_name_value(name),panel_url_value(url),server_token_value(token),
+                            subscription_base_value(sub_url))
+    # Encryption initialization may open its own transaction. Do not nest it.
+    encoded=_encrypt_server_token(path,token,encode)
+    with catalog_transaction(path) as db:
+        _unique_server(db,url)
+        return db.execute("""INSERT INTO servers(name,url,api_token,is_active,status,sub_url)
+            VALUES(?,?,?,1,'pending',?)""",(name,url,encoded,sub_url)).lastrowid
+
+
+def server_revision(row, secret):
+    import hmac
+    import json
+    return hmac.digest(secret,json.dumps(tuple(row),ensure_ascii=False).encode(),"sha256").hex()
+
+
+def edit_server_snapshot(path,server_id,secret):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        row=db.execute("SELECT id,name,url,sub_url,api_token,is_active FROM servers WHERE id=?",(server_id,)).fetchone()
+    if not row:
+        raise CatalogConflict("Сервер не найден.")
+    return dict(zip(("id","name","url","sub_url"),row[:4])),server_revision(row,secret)
+
+
+def update_server(path,server_id,name,url,token,sub_url,*,expected,secret,encode=None):
+    import hmac
+    name,url,sub_url=server_name_value(name),panel_url_value(url),subscription_base_value(sub_url)
+    encoded=_encrypt_server_token(path,server_token_value(token),encode) if token.strip() else None
+    with catalog_transaction(path) as db:
+        row=db.execute("SELECT id,name,url,sub_url,api_token,is_active FROM servers WHERE id=?",(server_id,)).fetchone()
+        if not row or not isinstance(expected,str) or not hmac.compare_digest(server_revision(row,secret),expected):
+            raise CatalogConflict("Настройки сервера изменились. Откройте редактор заново.")
+        _unique_server(db,url,server_id)
+        if url!=row[2].rstrip("/") and server_has_references(db,server_id):
+            raise ValueError("С сервером связаны ключи или операции. Смена адреса требует отдельной миграции.")
+        db.execute("""UPDATE servers SET name=?,url=?,sub_url=?,api_token=?,status='unknown' WHERE id=?""",
+                   (name,url,sub_url,encoded if encoded is not None else row[4],server_id))
+
+
 def remove_server(path, server_id):
-    with closing(sqlite3.connect(path, timeout=15)) as db, db:
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("BEGIN IMMEDIATE")
-        journals = ("subscriptions", "vpn4us_issue_journal", "vpn4us_sync_journal",
-                    "orphan_key_removals", "admin_key_removals", "admin_key_edits",
-                    "expired_key_archives", "auto_renewal_operations", "referral_redemptions",
-                    "lifecycle_sync_edits")
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in journals:
-            if table in tables and db.execute(f"SELECT 1 FROM {table} WHERE server_id=? LIMIT 1",
-                                              (server_id,)).fetchone():
-                raise ValueError("С сервером связаны ключи или операции. Удаление недоступно.")
+    with catalog_transaction(path) as db:
+        if server_has_references(db,server_id):
+            raise ValueError("С сервером связаны ключи или операции. Удаление недоступно.")
         try:
             removed = db.execute("DELETE FROM servers WHERE id=?", (server_id,))
         except sqlite3.IntegrityError as exc:
