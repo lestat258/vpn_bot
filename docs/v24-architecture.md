@@ -1,0 +1,21 @@
+# V24 — architecture optimization
+
+Baseline: 8ede25fbb8eaa231cf76db683c945611afb979d8 (installed TEST V23). No user-facing feature expansion. The signed TEST/STABLE branches and independent updater are not modified by this development branch.
+
+## Invariants
+- Preserve paid orders, existing subscription identifiers, tariff terms, balances, refund journals and manual/unmanaged clients.
+- Keep TEST isolated, YooKassa only, exact source signatures, explicit approval and source rollback without losing financial history.
+- No unrestricted sync, no automatic destructive repair, no retries of unconfirmed external writes.
+- All existing public callbacks and routes stay compatible unless a migration is tested.
+
+## Stages
+1. Release UI correctness: remove stale download prompts on a current release, use the common icon skin, normalize product branding. Verify existing authorization, exact revision and rollback controls.
+2. One-message release lifecycle: persist an operation-bound bot/chat/message reference before the request; reconcile the actual updater result; prevent separate routine restart notices for a verified matching operation. Keep independent durable completion delivery as a fallback if the interactive screen was removed, superseded or cannot be edited. Never infer completion from bot startup. Do not retry an uncertain installation request. Review separate notification worker deployment, including its current on-host version; no privilege escalation or trust-policy weakening. Cover concurrent navigation, rejected/ambiguous requests, update/rollback, restart, duplicate event and fallback scenarios.
+3. Inventory callers of both XUIClient implementations, compare method contracts and payload shapes; consolidate shared transport and identity/read semantics first, then migrate callers gradually. Keep no-retry writes and panel-side identity checks.
+4. Extract shared admin business operations (tariffs, servers, keys) from handlers and HTTP routes. Keep authorization at each interface and enforce data invariants in the shared service.
+5. Inventory SQLite access and transaction boundaries; unify ownership without changing ledger atomicity or weakening cross-process locks.
+6. Audit scheduler and backups on host (TEST and STABLE provenance, timers, retention). Design encrypted panel backups with restore drill; distinguish backups by channel.
+7. Only then consider directory moves. Current signed source-only release format rejects source removals and new unapproved directories; separate trusted migration procedure needed. Do not broaden manifest or bypass checks simply for cosmetic reorganization.
+
+## Release gates
+Run existing CI plus targeted regression tests at every phase. Full offline application tests, exact baseline package/migration/rollback checks, isolated TEST runtime checks, user acceptance and separate production approval are required before promotion.

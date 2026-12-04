@@ -26,6 +26,18 @@ class IconTests(unittest.TestCase):
             self.assertEqual(b.style,style)
             self.assertEqual(b.icon_custom_emoji_id,ICONS[kind])
 
+    def test_release_rollback_icon_is_monochrome(self):
+        from bot_icons import clean_label
+        for label in ("↩️ Откатить обновление","↩ Откатить обновление","Откатить обновление"):
+            with self.subTest(label=label):
+                result=decorate_button(InlineKeyboardButton(text=label,callback_data="upd_ask_r_"+"a"*40))
+                self.assertEqual(result.text,"Откатить обновление")
+                self.assertEqual(result.icon_custom_emoji_id,ICONS["back"])
+                self.assertEqual(result.callback_data,"upd_ask_r_"+"a"*40)
+        self.assertEqual(clean_label("↩️ Отмена"),"Отмена")
+        self.assertIn(ICONS["back"],decorate_html("↩️ Откат"))
+        self.assertEqual(clean_label("БД → панель"),"БД → панель")
+
     def test_reply_compatibility(self):
         b=KeyboardButton(text="👤 Профиль")
         result=decorate_button(b,True)

@@ -1,0 +1,30 @@
+name: V24 optimization regressions
+on:
+  push:
+    branches: [automation/v24-optimization]
+  pull_request:
+    branches: [automation/v24-optimization]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned application dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Isolated UI and updater regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v test_bot_icons test_release_control_client test_persistent_navigation test_screen_navigation test_navigation_route_order

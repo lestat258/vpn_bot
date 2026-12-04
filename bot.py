@@ -238,7 +238,7 @@ async def on_startup():
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🤖 <b>VPN Bot запущен!</b>\n\n"
+            text=f"🤖 <b>VPN4US запущен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n"
                  f"📊 Статус: ✅ Работает",
             parse_mode="HTML"
@@ -255,7 +255,7 @@ async def on_shutdown():
     try:
         await bot.send_message(
             chat_id=ADMIN_ID,
-            text=f"🛑 <b>VPN Bot остановлен</b>\n\n"
+            text=f"🛑 <b>VPN4US остановлен</b>\n\n"
                  f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
             parse_mode="HTML"
         )
