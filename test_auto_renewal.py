@@ -290,6 +290,29 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertNotIn("№1",notice["text"])
         self.assertEqual(self.state(),[("done",)])
 
+    def test_explicit_balance_renewal_and_stale_confirmation(self):
+        from manual_balance_renewal import pay,expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        self.sql("UPDATE settings SET value='false' WHERE key='auto_renew_enabled'")
+        self.sql("UPDATE subscriptions SET auto_renew=0 WHERE id=1")
+        token=expiry_token(self.end)
+        end=pay(self.path,42,1,3,15025,3,token,self.factory)
+        self.assertEqual(self.balance(),49.75)
+        self.assertEqual(self.state(),[("done",)])
+        self.assertEqual(len(self.panel.writes),1)
+        with self.assertRaises(ValueError):
+            pay(self.path,42,1,3,15025,3,token,self.factory)
+        self.assertEqual(self.balance(),49.75)
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_balance_renewal_rejects_pending_invoice(self):
+        from manual_balance_renewal import pay,expiry_token
+        self.sql("CREATE TABLE user_promocodes(id INTEGER,promocode_id INTEGER,discount_percent INTEGER,discount_amount REAL,expires_at TEXT,user_id INTEGER,is_used INTEGER)")
+        self.sql("INSERT INTO payments VALUES('pending-invoice',42,3,'pending')")
+        with self.assertRaises(ValueError):
+            pay(self.path,42,1,3,15025,3,expiry_token(self.end),self.factory)
+        self.assert_untouched()
+
     def enable_referral_cash_proof(self):
         self.sql("INSERT INTO settings VALUES('referral_accrual_enabled','true')")
         self.sql("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")
