@@ -116,8 +116,9 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
             predicates.append("""(instr(CAST(id AS TEXT),?)>0 OR instr(CAST(telegram_id AS TEXT),?)>0
                 OR instr(fold(customer),?)>0
                 OR instr(fold(payment_id),?)>0
-                OR instr(fold(customer_username),?)>0)""")
-            args.extend((needle,)*5)
+                OR instr(fold(customer_username),?)>0
+                OR instr(fold(key_name),?)>0)""")
+            args.extend((needle,)*6)
     predicate = " AND ".join(predicates)
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.row_factory=sqlite3.Row

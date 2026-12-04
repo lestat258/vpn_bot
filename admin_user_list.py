@@ -53,15 +53,19 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
     if month:
         predicates.append("month=?")
         values.append(month)
-    if query:
-        needle = query.removeprefix("@").casefold()
-        if needle:
-            predicates.append("(instr(fold(first_name),?)>0 OR instr(fold(username),?)>0 OR instr(CAST(telegram_id AS TEXT),?)>0)")
-            values.extend((needle, needle, needle))
-    where = " AND ".join(predicates)
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.create_function("fold", 1, fold)
         db.execute("BEGIN")
+        if query:
+            needle = query.removeprefix("@").casefold()
+            if needle:
+                clauses = ["instr(fold(first_name),?)>0","instr(fold(username),?)>0","instr(CAST(telegram_id AS TEXT),?)>0"]
+                values.extend((needle,)*3)
+                if "xui_email" in {r[1] for r in db.execute("PRAGMA table_info(subscriptions)")}:
+                    clauses.append("EXISTS(SELECT 1 FROM subscriptions s WHERE s.telegram_id=listing.telegram_id AND instr(fold(s.xui_email),?)>0)")
+                    values.append(needle)
+                predicates.append("("+" OR ".join(clauses)+")")
+        where = " AND ".join(predicates)
         total, active, inactive, blocked = db.execute(USER_ROWS + """
             SELECT COUNT(*), COUNT(CASE WHEN has_active=1 AND is_blocked=0 THEN 1 END),
                    COUNT(CASE WHEN has_active=0 AND is_blocked=0 THEN 1 END),
