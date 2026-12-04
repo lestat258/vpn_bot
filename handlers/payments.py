@@ -339,7 +339,7 @@ async def send_trial_card(message,result):
 # ОБРАБОТКА ПЛАТЕЖА
 # ============================================================
 
-async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None, provider_selected=False, provider_intent=None):
+async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
     """Обрабатывает создание платежа"""
     from tariff_schedule import PriceChanged
     target_text = ""
@@ -353,31 +353,6 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         from subscription_renewal import owned_key_names
         key_name=owned_key_names(DB_PATH,callback.from_user.id).get(target_id,"Без имени").removeprefix("user_")
         target_text = f"🔑 Продление ключа {escape(key_name)} ({'до' if current else 'истёк'} {date_label})\n"
-    # Rendering a tariff never creates an invoice or reserves a discount.
-    # An explicit provider button press is required even with zero balance.
-    if not provider_selected and not full_price_token:
-        from manual_balance_renewal import quote, expiry_token
-        from customer_texts import render, Fragment
-        from secrets import token_hex
-        amount=kopecks(price,positive=True)
-        nonce=token_hex(5)
-        buttons=[]
-        if action=="renew":
-            expiry=expiry_token(end_date)
-            suffix=f"{subscription_id}:{tariff_id}:{amount}:{days}:{expiry}:{nonce}"
-            buttons.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",callback_data="pr:"+suffix)])
-            token=await asyncio.to_thread(quote,DB_PATH,callback.from_user.id,subscription_id,tariff_id,amount,days)
-            if token==expiry:
-                buttons.append([types.InlineKeyboardButton(text=f"💰 Оплатить с баланса {rubles(amount):.2f} ₽",callback_data="br:"+suffix)])
-        else:
-            buttons.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",callback_data=f"pb:{tariff_id}:{amount}:{days}:{nonce}")])
-        buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)])
-        text=render(DB_PATH,"text_checkout",tariff=name,target_line=Fragment(target_text),
-            price=f"{price:.2f} ₽",checkout_details=Fragment(""),duration_days=days,
-            payment_instruction="Выберите способ оплаты:")
-        await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
-        await callback.answer()
-        return
     try:
         username = (await callback.bot.get_me()).username
         if not username:
@@ -385,7 +360,7 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
         from payment_provider import get_yookassa_client
         provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
         checkout = await asyncio.to_thread(
-            create_checkout, DB_PATH, provider, request_key(callback.bot.id, full_price_token or provider_intent or callback.id),
+            create_checkout, DB_PATH, provider, request_key(callback.bot.id, full_price_token or callback.id),
             callback.from_user.id, tariff_id, name, price, username,
             action=action, subscription_id=subscription_id, full_price_token=full_price_token)
         amount, discount, url = checkout
@@ -448,64 +423,6 @@ def current_checkout_button(callback):
         return False
     markup=getattr(message,"reply_markup",None)
     return any(b.callback_data==callback.data for row in getattr(markup,"inline_keyboard",[]) for b in row)
-
-
-@router.callback_query(F.data.startswith("pr:") | F.data.startswith("br:") | F.data.startswith("pb:"))
-async def select_renewal_payment(callback: types.CallbackQuery):
-    from manual_balance_renewal import candidate, pay, expiry_token
-    if not current_checkout_button(callback):
-        await callback.answer("Выберите тариф заново.",show_alert=True)
-        return
-    try:
-        parts=callback.data.split(":")
-        method=parts[0]
-        if method=="pb":
-            _,tid,amount,days,nonce=parts
-            tid,amount,days=map(int,(tid,amount,days))
-            sid=None
-        elif method in ("pr","br"):
-            _,sid,tid,amount,days,token,nonce=parts
-            sid,tid,amount,days=map(int,(sid,tid,amount,days))
-            rows=renewable_subscriptions(DB_PATH,callback.from_user.id,sid)
-            if not rows or expiry_token(rows[0][1])!=token:
-                raise ValueError("Subscription changed")
-        else:
-            raise ValueError("Invalid payment method")
-        tariff=renewal_tariff(DB_PATH,tid)
-        if not tariff or kopecks(tariff[2])!=amount or tariff[3]!=days:
-            raise ValueError("Price changed")
-        if method=="br":
-            await asyncio.to_thread(candidate,DB_PATH,callback.from_user.id,sid,tid,amount,days,token)
-    except (ValueError,TypeError,sqlite3.Error):
-        await callback.answer("Условия оплаты изменились. Выберите тариф заново.",show_alert=True)
-        return
-    if method in ("pr","pb"):
-        # The same displayed button maps to one provider idempotency key.
-        intent=f"{callback.from_user.id}:{callback.data}"
-        await process_payment(callback,*tariff,action="renew" if sid else "new_key",subscription_id=sid,
-            back_to=f"renew_from_key_{sid}" if sid else "back_to_tariffs",provider_selected=True,provider_intent=intent)
-        return
-    await callback.answer("Проверяем оплату с баланса")
-    from xui_client import XUIClient
-    from subscription_renewal import owned_key_names,display_key_name
-    try:
-        end=await asyncio.to_thread(pay,DB_PATH,callback.from_user.id,sid,tid,amount,days,token,XUIClient)
-    except Exception as exc:
-        logging.warning("Balance renewal not confirmed: %s",type(exc).__name__)
-        await render_screen(callback.message,
-            "Продление не подтверждено. Проверьте баланс и срок ключа; при необходимости обратитесь в поддержку. Повторно не оплачивайте до сверки.",
-            reply_markup=get_back_keyboard_for_renewal(sid))
-        return
-    name=display_key_name(owned_key_names(DB_PATH,callback.from_user.id).get(sid))
-    await render_screen(callback.message,
-        f"✅ <b>Ключ продлён!</b>\n\nКлюч: {escape(name)}\nСписано с баланса: {rubles(amount):.2f} ₽\n"
-        f"Новый срок: {end:%d.%m.%Y}",
-        parse_mode="HTML",reply_markup=get_back_keyboard_for_renewal(sid))
-
-
-def get_back_keyboard_for_renewal(sid):
-    return types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="⬅️ К ключу",callback_data=f"key_{sid}")]])
 
 
 @router.callback_query(F.data.startswith("promo_full_"))

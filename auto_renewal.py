@@ -26,8 +26,6 @@ class Candidate:
     end_date: str
     price: int
     days: int
-    manual: bool = False
-    original_tariff_id: int | None = None
 
 
 def activated():
@@ -186,28 +184,24 @@ def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, ur
         ensure_review_schema(db)
         from tariff_schedule import check_checkout
         check_checkout(db,c.tariff_id,c.price)
-        if ((not c.manual and (not enabled(db) or not due(c.end_date,now)))
-                or pending(db,c.subscription_id) or attempted_cycle(db,c.subscription_id,c.end_date)
+        if (not enabled(db) or not due(c.end_date,now) or pending(db,c.subscription_id)
+                or attempted_cycle(db,c.subscription_id,c.end_date)
                 or open_payment(db,c.owner) or type(c.days) is not int or not 0<c.days<=3660):
             raise ValueError("Auto renewal disabled, not due or awaiting review")
-        if c.manual:
-            from manual_balance_renewal import require_full_price
-            require_full_price(db,c.owner,c.tariff_id,c.price)
         row = db.execute("""SELECT s.telegram_id,s.tariff_id,s.end_date,t.price_rub,t.duration_days,
                  s.server_id,s.xui_client_uid,s.xui_subid,s.xui_email,v.url,v.api_token
           FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
-          JOIN tariffs t ON t.id=? JOIN servers v ON v.id=s.server_id
-          WHERE s.id=? AND s.is_active=1 AND s.managed_by_vpn4us=1 AND (?=1 OR s.auto_renew=1)
-          AND u.is_blocked=0 AND v.is_active=1 AND t.is_active=1""",(c.tariff_id,c.subscription_id,int(c.manual))).fetchone()
-        original_tariff=c.original_tariff_id if c.manual else c.tariff_id
+          JOIN tariffs t ON t.id=s.tariff_id JOIN servers v ON v.id=s.server_id
+          WHERE s.id=? AND s.is_active=1 AND s.managed_by_vpn4us=1 AND s.auto_renew=1
+          AND u.is_blocked=0 AND v.is_active=1 AND t.is_active=1""",(c.subscription_id,)).fetchone()
         if not row or (row[0],row[1],row[2],kopecks(row[3],positive=True,maximum=MAX_KOPECKS),
-                       *tuple(row)[4:]) != (c.owner,original_tariff,c.end_date,c.price,c.days,server_id,uid,subid,email,url,token):
+                       *tuple(row)[4:]) != (c.owner,c.tariff_id,c.end_date,c.price,c.days,server_id,uid,subid,email,url,token):
             raise ValueError("Auto renewal facts changed")
         actual = tuple(r[0] for r in db.execute("""SELECT inbound_id FROM subscription_inbound_memberships
             WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(c.subscription_id,server_id)))
         if actual != inbounds:
             raise ValueError("Automatic renewal membership changed")
-        operation_id = ("balance-renew:" if c.manual else "auto-renew:") + sha256(f"{c.subscription_id}:{c.end_date}".encode()).hexdigest()
+        operation_id = "auto-renew:" + sha256(f"{c.subscription_id}:{c.end_date}".encode()).hexdigest()
         db.execute("""INSERT INTO auto_renewal_operations(operation_id,subscription_id,telegram_id,
             tariff_id,original_end,target_ms,amount_kopecks,duration_days,server_id,client_uid,client_subid,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')""",
@@ -216,14 +210,9 @@ def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, ur
             server_hash,inbounds,total_gb,enabled) VALUES(?,?,?,?,?,?,?)""",
             (operation_id,before["expiryTime"],email,sha256(url.encode()).hexdigest(),
              json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
-        if c.manual:
-            db.execute("""CREATE TABLE IF NOT EXISTS manual_balance_renewals(
-                operation_id TEXT PRIMARY KEY, original_tariff_id INTEGER NOT NULL)""")
-            db.execute("INSERT INTO manual_balance_renewals VALUES(?,?)",(operation_id,original_tariff))
-        else:
-            from auto_renewal_cash import capture
-            from referral_accrual import record_safely
-            record_safely(db,operation_id,"cash_capture",capture,c.owner,c.price)
+        from auto_renewal_cash import capture
+        from referral_accrual import record_safely
+        record_safely(db,operation_id,"cash_capture",capture,c.owner,c.price)
         _,changed = apply_operation(db,operation_id,c.owner,"auto_renew_reserve",-c.price)
         if not changed:
             raise ValueError("Duplicate auto renewal reservation")
@@ -251,8 +240,6 @@ def review(path, operation_id):
 
 
 def process_one(path, candidate, api_factory, *, clock=None):
-    if candidate.manual:
-        raise ValueError("Manual renewal requires explicit checkout confirmation")
     if not activated():
         raise ValueError("Automatic renewal not activated")
     with closing(sqlite3.connect(path)) as db:
