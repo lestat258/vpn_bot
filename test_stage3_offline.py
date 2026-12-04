@@ -24,16 +24,30 @@ def check_code():
     print('OK: routes, authorization, CSRF and edit form')
 
 def check_token_adapter():
-    from encryption import encrypt
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from unittest.mock import patch
+    import encryption
     from services.xui_client import XUIClient
-    plain = 'vpn4us-offline-dummy-token'
-    encrypted = encrypt(plain)
-    for label, token in [('legacy', plain), ('encrypted', encrypted)]:
-        client = XUIClient('https://example.invalid', token)
-        assert client.session.headers['Authorization'] == 'Bearer ' + plain, label
-        assert client.session.verify is True, label
-        client.session.close()
-        print('OK:', label, 'API token and TLS verification')
+    # The encryption layer deliberately refuses to create a missing database.
+    # This script must not touch the actual application's DB even if run by an operator.
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/"fixture.db"
+        with closing(sqlite3.connect(path)) as db,db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+        with patch.object(encryption,"encryption_manager",encryption.EncryptionManager(path)):
+            plain = 'vpn4us-offline-dummy-token'
+            encrypted = encryption.encrypt(plain)
+            for label, token in [('legacy', plain), ('encrypted', encrypted)]:
+                client = XUIClient('https://example.invalid', token)
+                try:
+                    assert client.session.headers['Authorization'] == 'Bearer ' + plain, label
+                    assert client.session.verify is True, label
+                finally:
+                    client.session.close()
+                print('OK:', label, 'API token and TLS verification')
+
 
 if __name__ == '__main__':
     check_code()
