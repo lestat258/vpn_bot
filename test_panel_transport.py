@@ -114,8 +114,31 @@ class PanelTransportTests(unittest.TestCase):
         obj = ServiceClient("https://panel.invalid", "synthetic-token")
         self.addCleanup(obj.session.close)
         with patch.object(obj, "_request", side_effect=[
-                [{"id": 92}], {"inbounds": [{"id": 93}]}, {"success": False}]) as request:
+                {"success": True, "obj": [{"id": 92}]},
+                {"success": True, "obj": {"inbounds": [{"id": 93}]}},
+                {"success": False}]) as request:
             self.assertEqual(obj.get_inbounds(), [{"id": 92}])
             self.assertEqual(obj.get_inbounds(), [{"id": 93}])
             self.assertEqual(obj.get_inbounds(), [])
             self.assertEqual(request.call_count, 3)
+
+
+    def test_compatibility_profile_uses_canonical_transport(self):
+        obj = ServiceClient("https://panel.invalid", "synthetic-token")
+        self.addCleanup(obj.session.close)
+        self.assertIsInstance(obj, RootClient)
+        self.assertEqual(obj.timeout, 12)
+        self.assertEqual(obj.max_retries, 1)
+        with patch("xui_client.request_json", return_value={"success": True, "obj": []}) as transport:
+            obj.get_inbounds()
+            obj.get_inbounds()
+            self.assertEqual(transport.call_count, 2)
+            self.assertEqual(transport.call_args.kwargs["timeout"], 12)
+            self.assertEqual(transport.call_args.kwargs["attempts"], 1)
+
+    def test_legacy_unverified_mutation_methods_removed(self):
+        for cls in (RootClient, ServiceClient):
+            for name in ("add_client", "add_client_to_all_inbounds", "attach_client_to_inbounds",
+                         "update_client_expiry", "delete_client", "reset_client_traffic"):
+                with self.subTest(cls=cls, method=name):
+                    self.assertFalse(hasattr(cls, name))

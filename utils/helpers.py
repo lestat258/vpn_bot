@@ -111,36 +111,15 @@ def get_server_link(server_id, subid):
     return f"{sub_url}{subid}"
 
 def extend_subscription(subscription_id, days_to_add):
-    """Продлевает подписку"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT end_date, xui_email FROM subscriptions WHERE id = ?', (subscription_id,))
-    sub = c.fetchone()
-    
-    if not sub:
-        conn.close()
-        return {'success': False, 'error': 'Подписка не найдена'}
-    
-    end_date, xui_email = sub
-    if not end_date:
-        return None
-    new_end_date = datetime.fromisoformat(end_date) + timedelta(days=days_to_add)
-    
-    c.execute('UPDATE subscriptions SET end_date = ? WHERE id = ?', (new_end_date.isoformat(), subscription_id))
-    conn.commit()
-    conn.close()
-    
-    # Обновляем в 3X-UI
-    from xui_client import XUIClient
-    server = server_manager.get_best_server()
-    if server:
-        xui = XUIClient(url=server['url'], api_token=server['api_token'])
-        xui.update_client_expiry(xui_email, int(new_end_date.timestamp() * 1000))
-    
-    return {
-        'success': True,
-        'new_end_date': new_end_date
-    }
+    """Compatibility entry point; all renewal checks live in the canonical service."""
+    from subscription_renewal import renew_subscription
+    try:
+        end = renew_subscription(DB_PATH, subscription_id, days_to_add, None, XUIClient)
+        return {"success": True, "new_end_date": end}
+    except Exception as exc:
+        logging.warning("Legacy renewal requires reconciliation: %s", type(exc).__name__)
+        return {"success": False, "error": "Требуется сверка продления"}
+
 
 def get_subscription_details(subscription_id):
     """Получает детали подписки"""
