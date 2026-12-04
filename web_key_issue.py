@@ -109,7 +109,7 @@ async def notify_recipient(bot, plan, result):
         await bot.send_message(
             chat_id=owner,
             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
-                 f"Ключ: {escape(result.get('email') or 'без имени')}\n📦 Тариф: {escape(tariff[1])}\n"
+                 f"Ключ: {escape((result.get('email') or 'без имени').removeprefix('user_'))}\n📦 Тариф: {escape(tariff[1])}\n"
                  f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
             parse_mode="HTML",
             reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[

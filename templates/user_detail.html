@@ -66,7 +66,7 @@
                     {% for sub in subscriptions %}
                     <tr>
                         <td data-label="Тариф">{{ sub[1] }}</td>
-                        <td data-label="Имя ключа"><code style="white-space:normal;overflow-wrap:anywhere">{{ sub[2] or 'Имя не указано' }}</code></td>
+                        <td data-label="Имя ключа"><code style="white-space:normal;overflow-wrap:anywhere">{{ (sub[2] or 'Имя не указано').removeprefix('user_') }}</code></td>
                         <td data-label="Действует до">{% if sub[3] == '' %}Без срока{% else %}{{ sub[3]|display_date('Неизвестно', with_time=true) }}{% endif %}</td>
                         <td data-label="Статус">
                             {% if sub[8] == 'active' %}

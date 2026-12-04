@@ -181,7 +181,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     text = (
         f"🔑 <b>Карточка ключа</b>\n\n"
         f"📦 Тариф: {escape(tariff_name)}\n"
-        f"📧 Email: <code>{escape(email or '')}</code>\n"
+        f"📧 Email: <code>{escape((email or '').removeprefix('user_'))}</code>\n"
         f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
@@ -664,7 +664,7 @@ async def admin_edit_key_terms_start(callback: types.CallbackQuery, state: FSMCo
         return
     current="Бессрочно" if snapshot["end"]=="" else display_date(snapshot["end"],with_time=True)
     await form_begin(callback,state,AdminEditKeyTerms.days,
-        f"✏️ Ключ {escape(snapshot['email'])}\nТекущий срок: {current}\n\nВведите срок в днях с текущего дня.\n"
+        f"✏️ Ключ {escape(snapshot['email'].removeprefix('user_'))}\nТекущий срок: {current}\n\nВведите срок в днях с текущего дня.\n"
         "0 — бессрочно; /skip — сохранить прежнюю дату.",
         fields={"subscription_id":sid,"snapshot":snapshot})
 
@@ -710,7 +710,7 @@ async def admin_edit_key_terms_ip(message: types.Message,state: FSMContext):
         return
     expiry="Бессрочно" if plan["end"]=="" else display_date(plan["end"],with_time=True)
     await form_step(message,state,AdminEditKeyTerms.confirm,
-        f"Подтвердите параметры ключа {escape(data['snapshot']['email'])}\n"
+        f"Подтвердите параметры ключа {escape(data['snapshot']['email'].removeprefix('user_'))}\n"
         f"Срок: {expiry}\nТрафик: {limit_label(plan['traffic_gb'],' ГБ')}\n"
         f"IP: {limit_label(plan['ip_limit'])}\n\nСсылка и идентификаторы сохраняются. Оплата не списывается.",
         ip_limit=ip,plan=plan)
@@ -741,7 +741,7 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
                      "unchanged":"Параметры не изменились.",
                      "review":"⚠️ Результат требует сверки. Повтор и продление заблокированы.",
                      "blocked":"⚠️ Изменение не выполнено. Проверьте ключ и панель."}[outcome]
-        result_text += "\nКлюч: " + escape(data["plan"]["snapshot"]["email"])
+        result_text += "\nКлюч: " + escape(data["plan"]["snapshot"]["email"].removeprefix("user_"))
         await render_screen(callback.message,result_text,reply_markup=back_keyboard(parent))
         return
     days=data["days"]
@@ -755,7 +755,7 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
             result=await issue(DB_PATH,plan,vpn_service)
             if result.get("success"):
                 date="Бессрочно" if days==0 else result["end_date"].strftime("%d.%m.%Y")
-                result_text=f"✅ Ключ создан: {escape(result.get('email') or 'без имени')}\nПользователь: {user_id}\nТариф: {escape(plan[1][1])}\nДо: {date}\n\n{escape(result['link'])}"
+                result_text=f"✅ Ключ создан: {escape((result.get('email') or 'без имени').removeprefix('user_'))}\nПользователь: {user_id}\nТариф: {escape(plan[1][1])}\nДо: {date}\n\n{escape(result['link'])}"
                 if not await notify_recipient(callback.bot,plan,result):
                     result_text+="\nНе удалось подтвердить доставку уведомления."
             else:
@@ -810,7 +810,7 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         [types.InlineKeyboardButton(text="⬅️ Отмена",callback_data=f"admin_key_detail_{sid}")]
     ])
     await render_screen(callback.message,
-        f"Удалить ключ {escape(expected[0]['xui_email'])}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется.",
+        f"Удалить ключ {escape(expected[0]['xui_email'].removeprefix('user_'))}?\n\nДоступ будет прекращён. Если клиент существует, он будет удалён из 3x-ui. Если его отсутствие подтверждено во всех настроенных панелях, будет закрыта только подписка в базе. История платежей сохранится. Возврат денег автоматически не выполняется.",
         reply_markup=kb)
     await callback.answer()
 
@@ -838,7 +838,7 @@ async def admin_remove_apply(callback: types.CallbackQuery):
              "review":"⚠️ Результат удаления требует сверки. Повторное удаление и продление заблокированы.",
              "held":"⚠️ Операция уже зарегистрирована. Требуется сверка.",
              "blocked":"⚠️ Удаление не подтверждено. Проверьте принадлежность ключа и незавершённые операции."}[outcome]
-    message += "\nКлюч: " + escape(expected[0]["xui_email"])
+    message += "\nКлюч: " + escape(expected[0]["xui_email"].removeprefix("user_"))
     await render_screen(callback.message,message,reply_markup=back_keyboard(f"user_list_keys_{owner}"))
 
 @router.callback_query(F.data.startswith("admin_delete_execute_"))

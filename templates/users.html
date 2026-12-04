@@ -111,7 +111,7 @@
                             <div class="user-keys">
                                 {% for key in keys_by_user.get(user[1], []) %}
                                 <div class="user-key">
-                                    <code>{{ key.name or 'Имя не указано' }}</code>
+                                    <code>{{ (key.name or 'Имя не указано').removeprefix('user_') }}</code>
                                     <small>{% if key.end_date == '' %}Без срока{% else %}До {{ key.end_date|display_date('неизвестно') }}{% endif %}
                                     · {% if key.state == 'active' %}Активен{% elif key.state == 'expired' %}Истёк{% else %}Неактивен{% endif %}</small>
                                 </div>
