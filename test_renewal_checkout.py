@@ -14,6 +14,8 @@ ROOT=Path(__file__).resolve().parent
 
 
 def load_functions(path,names,env):
+    from date_display import display_date
+    env.setdefault("display_date",display_date)
     tree=ast.parse((ROOT/path).read_text(encoding="utf-8"))
     nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
@@ -87,6 +89,42 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[0]["callback_data"] for r in direct],["extend_tariff_1_2","key_2"])
         self.assertIn("tariff_1",[r[0]["callback_data"] for r in buy])
         self.assertIn("tariff_2",[r[0]["callback_data"] for r in buy])
+
+    async def test_reminder_selects_only_own_renewable_keys_and_existing_checkout(self):
+        import asyncio
+        from aiogram import types
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.executescript("""
+                INSERT INTO subscriptions VALUES(4,42,1,2,'2099-02-01',1,1);
+                INSERT INTO subscriptions VALUES(5,42,1,1,'2099-03-01',0,1);
+                INSERT INTO subscriptions VALUES(6,42,1,1,'2099-04-01',1,0);
+                INSERT INTO subscriptions VALUES(7,42,1,3,'2099-05-01',1,1);
+            """)
+        render=AsyncMock()
+        env=load_functions("handlers/profile.py",{"expiry_renewal_choices","expiry_renew_select"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,asyncio=asyncio,
+                 renewable_subscriptions=renewable_subscriptions,renewal_tariff=renewal_tariff,
+                 expiry_presentation=expiry_presentation,render_screen=render,types=types))
+        self.callback.data="expiry_renew_select"
+        await env["expiry_renew_select"](self.callback)
+        buttons=render.await_args.kwargs["reply_markup"].inline_keyboard
+        actions=[row[0].callback_data for row in buttons]
+        self.assertEqual(actions,["renew_from_key_7","renew_from_key_4","extend_tariff_1_1",
+                                  "extend_tariff_1_2","back_to_profile"])
+        self.assertEqual([row[0].text for row in buttons[:-1]],[
+            "🔑 №7 · до 01.05.2099","🔑 №4 · до 01.02.2099",
+            "🔑 №1 · до 01.01.2099","🔑 №2 · истёк 01.01.2000"])
+        self.pay.assert_not_awaited()
+        self.callback.data=actions[3]
+        await self.env["handle_direct_renewal"](self.callback)
+        self.pay.assert_awaited_once_with(self.callback,1,"Test",1,3,0,3,
+            action="renew",subscription_id=2,back_to="renew_from_key_2")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=42")
+        await env["expiry_renew_select"](self.callback)
+        self.assertIn("Нет доступных ключей",render.await_args.args[1])
+        self.assertEqual([r[0].callback_data for r in render.await_args.kwargs["reply_markup"].inline_keyboard],
+                         ["back_to_profile"])
 
     async def test_list_expired_and_active_but_not_foreign(self):
         self.assertEqual([r[0] for r in renewable_subscriptions(self.path,42)],[1,2])
@@ -167,6 +205,13 @@ class AutoRenewNavigationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TrialCardTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+
     async def test_trial_qr_guide_and_known_rejection(self):
         import logging
         from datetime import datetime
@@ -174,7 +219,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         from aiogram.exceptions import TelegramBadRequest
         from aiogram.types import BufferedInputFile
         env=load_functions("handlers/payments.py",{"send_trial_card"},
-            dict(logging=logging,escape=escape,types=SimpleNamespace(
+            dict(DB_PATH=self.path,logging=logging,escape=escape,types=SimpleNamespace(
                 BufferedInputFile=BufferedInputFile,InlineKeyboardButton=lambda **kw:kw,
                 InlineKeyboardMarkup=lambda **kw:kw)))
         link="https://example.invalid/sub?a=1&b=2"
@@ -204,7 +249,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         from aiogram.exceptions import TelegramNetworkError
         env=load_functions("handlers/payments.py",{"send_trial_card"},
-            dict(logging=logging,escape=escape,types=SimpleNamespace(
+            dict(DB_PATH=self.path,logging=logging,escape=escape,types=SimpleNamespace(
                 BufferedInputFile=lambda *a,**kw:object(),InlineKeyboardButton=lambda **kw:kw,
                 InlineKeyboardMarkup=lambda **kw:kw)))
         msg=SimpleNamespace(answer_photo=AsyncMock(side_effect=TelegramNetworkError(method=None,message="timeout")),

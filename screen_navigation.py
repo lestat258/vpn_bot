@@ -245,6 +245,44 @@ async def render_screen(message,text,**kwargs):
         return result
 
 
+async def render_update_notice(message, value, text, **kwargs):
+    """Promote a validated availability notice into the single active screen.
+
+    The original notice becomes the confirmation screen; previously active
+    navigation is retired only after the new screen is registered. Ordinary
+    business notices always retain their original preservation semantics.
+    """
+    from callback_navigation import notice_button
+    key=_key(message)
+    if key is None or not value.startswith("upd_notice_") or not notice_button(message,value):
+        raise ValueError("Invalid update notice")
+    async with _lock(key):
+        previous=_read(key)
+        if previous and previous[0]==message.message_id:
+            raise ValueError("Update notice already opened")
+        kwargs,buttons=prepare_buttons(kwargs)
+        invalidate(key)
+        try:
+            result=await message.edit_text(text,**kwargs)
+            if result is True:
+                result=message
+        except TelegramBadRequest as exc:
+            reason=str(exc).lower()
+            if "message is not modified" in reason:
+                result=message
+            elif any(part in reason for part in ("message can't be edited","message to edit not found","there is no text in the message to edit")):
+                result=await message.answer(text,**kwargs)
+            else:
+                raise
+        mid=getattr(result,"message_id",None)
+        if not isinstance(mid,int) or mid<=0:
+            raise RuntimeError("Update screen ID unavailable")
+        await _remember(key,message,result,previous,"text",buttons=buttons)
+        if mid!=message.message_id and (not previous or previous[0]!=message.message_id):
+            await retire_screen(message)
+        return result
+
+
 async def _render_command_locked(message,key,text,kwargs,*,force_new=False):
     previous=_read(key)
     reply=kwargs.get("reply_markup")

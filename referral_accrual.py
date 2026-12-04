@@ -119,9 +119,24 @@ def valid_sql(db):
 
 
 def qualified(db,recipient):
-    if not table_exists(db,"referral_purchase_awards"):
-        return set()
-    return {r[0] for r in db.execute("SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,))}
+    """Count distinct verified payers, including explicitly audited legacy status.
+
+    Legacy qualifications never enter the award ledger or spendable balance.
+    Require the restored direct relationship to still exist.
+    """
+    result=set()
+    if table_exists(db,"referral_purchase_awards"):
+        result.update(r[0] for r in db.execute(
+            "SELECT DISTINCT a.payer_id "+valid_sql(db),(recipient,)))
+    if table_exists(db,"referral_legacy_qualified"):
+        result.update(r[0] for r in db.execute("""
+            SELECT l.payer_id FROM referral_legacy_qualified l
+            JOIN users u ON u.telegram_id=l.payer_id AND u.referrer_id=l.recipient_id
+            JOIN users r ON r.telegram_id=l.recipient_id
+            WHERE l.recipient_id=? AND l.payer_id<>l.recipient_id
+              AND l.historical_payment_count>0 AND l.source='yadreno-cutover'
+        """,(recipient,)))
+    return result
 
 
 class AwardEnqueueError(RuntimeError):

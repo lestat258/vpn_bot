@@ -91,6 +91,7 @@ async def back_to_keys(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("tariff_"))
 async def process_tariff(callback: types.CallbackQuery):
+    from customer_texts import render
     tariff_id = int(callback.data.split("_")[1])
 
     tariff = get_tariff_by_id(tariff_id)
@@ -105,8 +106,7 @@ async def process_tariff(callback: types.CallbackQuery):
     if price == 0:
         if has_used_trial(callback.from_user.id):
             await render_screen(callback.message, 
-                "❌ Вы уже использовали пробный доступ.\n\n"
-                "Для продолжения выберите платный тариф в разделе «📋 Купить ключ».",
+                render(DB_PATH,"text_trial_unavailable"),
                 reply_markup=get_tariffs_keyboard(),
                 parse_mode="HTML"
             )
@@ -135,9 +135,7 @@ async def process_tariff(callback: types.CallbackQuery):
         ])
 
         await render_screen(callback.message, 
-            f"📋 <b>{name}</b>\n\n"
-            f"У вас уже есть ключ.\n"
-            f"Выберите действие:",
+            render(DB_PATH,"text_existing_key",tariff=name),
             reply_markup=kb,
             parse_mode="HTML"
         )
@@ -154,6 +152,7 @@ async def process_tariff(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("renew_select_"))
 async def handle_renew_select(callback: types.CallbackQuery):
     """Показывает список активных подписок для выбора, какую продлить"""
+    from customer_texts import render
     tariff_id = int(callback.data.split("_")[2])
 
     tariff = renewal_tariff(DB_PATH, tariff_id)
@@ -169,8 +168,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
 
     if not active_subs:
         await render_screen(callback.message, 
-            "❌ У вас нет доступных подписок для продления.\n\n"
-            "Вы можете купить новый ключ.",
+            render(DB_PATH,"text_renew_none"),
             reply_markup=get_tariffs_keyboard(),
             parse_mode="HTML"
         )
@@ -195,8 +193,7 @@ async def handle_renew_select(callback: types.CallbackQuery):
     kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
 
     await render_screen(callback.message, 
-        f"📋 <b>Выберите подписку для продления</b>\n\n"
-        f"Выберите, какую подписку вы хотите продлить:",
+        render(DB_PATH,"text_renew_select"),
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -307,22 +304,18 @@ async def send_trial_card(message,result):
     from aiogram.exceptions import TelegramBadRequest
     from payment_fulfillment import _subscription_qr
     from vpn_issue_journal import TRIAL_NAME
+    from customer_texts import render
 
     link=result["link"]
     if not isinstance(link,str) or not link.startswith("https://"):
-        await message.answer("Пробный ключ создан. Откройте «Профиль» → «Мои ключи», чтобы получить ссылку.")
+        await message.answer(render(DB_PATH,"text_trial_link_missing"),parse_mode="HTML")
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="⚙️ Настройки подключения",callback_data="paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
-    text=(
-        f"✅ <b>Пробная подписка создана!</b>\n\n"
-        f"📦 Тариф: {TRIAL_NAME}\n"
-        f"📅 Действует до: {result['end_date']:%d.%m.%Y}\n"
-        "📦 Трафик: 20 ГБ\n📱 Лимит IP: 10\n\n"
-        f"🔗 <b>Ссылка для подключения:</b>\n<code>{escape(link)}</code>\n"
-        "☝️ Нажмите, чтобы скопировать."
-    )
+    text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
+        DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=result['end_date'].strftime('%d.%m.%Y'),
+        subscription_url=link)
     try:
         png=_subscription_qr(link)
     except Exception:
@@ -371,14 +364,17 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
             buttons.append([types.InlineKeyboardButton(text="Проверить счёт",callback_data="promo_pending")])
         buttons.append([types.InlineKeyboardButton(text="🔙 Назад",callback_data=back_to)])
         kb = types.InlineKeyboardMarkup(inline_keyboard=buttons)
-        text = f"📋 <b>{escape(name)}</b>\n" + target_text + f"💰 {price:.2f} ₽"
+        from customer_texts import render, Fragment
+        details = ""
         if full_price_token:
-            text += "\nНовый счёт без скидки. Отложенный счёт остаётся действующим до отмены ЮKassa."
+            details += "\nНовый счёт без скидки. Отложенный счёт остаётся действующим до отмены ЮKassa."
         if discount:
-            text += f" → <b>{rubles(amount):.2f} ₽</b> (скидка {rubles(discount):.2f} ₽)"
-            text += "\nПромокод зарезервирован до подтверждения или отмены оплаты."
-        text += f"\n📅 {days} дней\n\n"
-        text += "Нажмите кнопку для оплаты:" if url else "Ссылка недоступна. Проверьте счёт или обратитесь в поддержку."
+            details += f" → <b>{rubles(amount):.2f} ₽</b> (скидка {rubles(discount):.2f} ₽)"
+            details += "\nПромокод зарезервирован до подтверждения или отмены оплаты."
+        instruction = "Нажмите кнопку для оплаты:" if url else "Ссылка недоступна. Проверьте счёт или обратитесь в поддержку."
+        text = render(DB_PATH,"text_checkout",tariff=name,target_line=Fragment(target_text),
+                      price=f"{price:.2f} ₽",checkout_details=Fragment(details),duration_days=days,
+                      payment_instruction=instruction)
         await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML")
     except ReservationBusy:
         token=await asyncio.to_thread(prepare_full_price,DB_PATH,callback.from_user.id,
@@ -515,8 +511,9 @@ async def handle_renew(callback: types.CallbackQuery):
 @router.callback_query(F.data == "back_to_tariffs")
 async def back_to_tariffs(callback: types.CallbackQuery):
     """Возврат к списку тарифов"""
-    await render_screen(callback.message, 
-        "Выберите подходящий тариф:",
+    from customer_texts import render
+    await render_screen(callback.message,
+        render(DB_PATH,"text_choose_tariff"),
         reply_markup=get_tariffs_keyboard(),
         parse_mode="HTML"
     )
