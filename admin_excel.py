@@ -89,12 +89,13 @@ def text_id(v):
 
 def payment_report(path,**filters):
     from payment_admin_view import load_journal
+    from subscription_renewal import display_key_name
     data=load_journal(path,all_rows=True,**filters)
     rows=[]
     for p in data["payments"]:
         rows.append((p["id"],p["payment_id"],text_id(p["telegram_id"]),p["customer"],p["tariff"],p["amount_rub"],
                      p["payment_display"]["label"],p["provider_display"]["label"],p["vpn_display"]["label"],
-                     p["tax_display"]["label"],p["refund_display"]["label"],p["subscription_id"],p["display_date"],
+                     p["tax_display"]["label"],p["refund_display"]["label"],display_key_name(p["key_name"]) if p["key_name"] else None,p["display_date"],
                      "Пробный" if p["is_trial"] else "Новый" if p["is_new"] else "Исторический"))
     stats=data["stats"]
     summary=[("Фильтр",data["filters"][data["selected"]]),("Начало периода",data["start"] or "Все даты"),
@@ -102,17 +103,18 @@ def payment_report(path,**filters):
              ("Оплачено без возвратов, руб.",data["paid_without_refunds"]),("Полные завершённые возвраты, руб.",stats["completed_refunds"]),
              ("Важно","Даты создания заказа. Оплачено без возвратов: исключены все заказы с записью о возврате, включая частичные и незавершённые. Отсутствие записи не подтверждает отсутствие возврата у провайдера.")]
     return workbook([("Сводка",("Показатель","Значение"),summary),
-                     ("Оплаты",("Заказ","ID платежа","Telegram ID","Покупатель","Тариф","Сумма, руб.","Оплата","ЮKassa","Исполнение","Чек ФНС","Возврат","Подписка","Дата заказа","Тип записи"),rows)])
+                     ("Оплаты",("Заказ","ID платежа","Telegram ID","Покупатель","Тариф","Сумма, руб.","Оплата","ЮKassa","Исполнение","Чек ФНС","Возврат","Имя ключа","Дата заказа","Тип записи"),rows)])
 
 def user_report(path,**filters):
     from admin_user_list import load_users
+    from subscription_renewal import display_key_name
     data=load_users(path,include_keys=True,all_rows=True,**filters)
     users=[];keys=[]
     for u in data["users"]:
         balance,referrer=data["export_details"][u[1]]
         users.append((text_id(u[1]),u[3],u[2],u[7],"Да" if u[4] else "Нет","Да" if u[6] else "Нет",balance,text_id(referrer)))
         for k in data["keys_by_user"].get(u[1],[]):
-            keys.append((text_id(u[1]),k["name"],k["end_date"],{"active":"Активен","expired":"Истёк","inactive":"Неактивен"}[k["state"]]))
+            keys.append((text_id(u[1]),display_key_name(k["name"]),k["end_date"],{"active":"Активен","expired":"Истёк","inactive":"Неактивен"}[k["state"]]))
     return workbook([("Пользователи",("Telegram ID","Имя","Username","Регистрация","Активный ключ","Заблокирован","Баланс, руб.","Пригласил"),users),
                      ("Подписки",("Telegram ID","Имя ключа","Дата окончания","Статус"),keys)])
 
@@ -147,7 +149,12 @@ def full_report(path):
             columns,headers=zip(*fields)
             if table=="referral_purchase_awards" and "credited_centidays" in {r[1] for r in db.execute("PRAGMA table_info(referral_purchase_awards)")}:
                 columns=tuple("COALESCE(credited_centidays,centidays)/100.0" if c=="centidays/100.0" else c for c in columns)
-            sheets.append((name,headers,select_rows(db,"SELECT "+",".join(columns)+" FROM "+table)))
+            rows=select_rows(db,"SELECT "+",".join(columns)+" FROM "+table)
+            if table=="subscriptions" and "xui_email" in columns:
+                from subscription_renewal import display_key_name
+                index=columns.index("xui_email")
+                rows=[tuple(display_key_name(value) if i==index else value for i,value in enumerate(row)) for row in rows]
+            sheets.append((name,headers,rows))
         sheets.insert(2,("Оплаты",("Заказ","ID платежа","Telegram ID","Тариф ID","Сумма, руб.","Статус","Дата заказа","Происхождение","Статус провайдера","Исполнение","ФНС","Возврат","Подписка"),
             select_rows(db,"""SELECT p.id,p.payment_id,CAST(p.telegram_id AS TEXT),p.tariff_id,p.amount_rub,p.status,p.created_at,p.origin,
             j.payment_state,j.vpn_state,j.tax_state,j.refund_state,j.subscription_id
