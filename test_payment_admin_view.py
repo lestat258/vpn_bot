@@ -149,7 +149,12 @@ class JournalPagePeriodTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         from admin_date_range import date_range
         from test_renewal_checkout import load_functions
-        from fastapi import HTTPException
+        # This extracted-handler test supplies its own framework doubles.
+        # The lightweight smoke runner intentionally has no FastAPI installed.
+        class HTTPException(Exception):
+            def __init__(self, status_code, detail=None, headers=None):
+                super().__init__(detail)
+                self.status_code, self.detail, self.headers = status_code, detail, headers
 
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE payments SET created_at='2026-11-30 21:00:00' WHERE id=11")
