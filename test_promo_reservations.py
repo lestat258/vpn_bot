@@ -58,6 +58,32 @@ class PromoReservationTests(unittest.TestCase):
                 db.execute("UPDATE payments SET status='canceled' WHERE payment_id=?",(payment,))
             return result
 
+    def preview(self):
+        from promo_reservations import preview_price
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True)) as db:
+            db.row_factory=sqlite3.Row
+            return preview_price(db,42,1,100)
+
+    def test_preview_matches_reservation_without_writing(self):
+        self.reward()
+        self.assertEqual(self.preview(),8000)
+        self.assertEqual(self.query("SELECT name FROM sqlite_master WHERE name='promo_reservations'"),[])
+        self.assertEqual(self.query("SELECT value FROM settings"),[("15|0",)])
+        row,_=self.reserve()
+        self.assertEqual(payable(row),8000)
+        self.assertIsNone(self.preview())
+
+    def test_expired_manual_preview_ignores_only_stale_grant(self):
+        from promo_reservations import ensure_manual_schema,save_manual_grant
+        with closing(sqlite3.connect(self.path)) as db,db:
+            ensure_manual_schema(db)
+            save_manual_grant(db,42,9,"15|0","2000-01-01")
+        self.assertIsNone(self.preview())
+        self.assertEqual(self.query("SELECT value FROM settings"),[("15|0",)])
+        self.reward(percent=10)
+        self.assertEqual(self.preview(),9000)
+        self.assertEqual(payable(self.reserve()[0]),9000)
+
     def test_manual_reserved_not_consumed(self):
         row,new=self.reserve()
         self.assertTrue(new)

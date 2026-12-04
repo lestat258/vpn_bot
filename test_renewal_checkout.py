@@ -84,7 +84,7 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                  types=SimpleNamespace(CallbackQuery=object)))
         self.callback.data="renew_from_key_2"
         await env["renew_from_key"](self.callback)
-        kb.assert_called_once_with(subscription_id=2)
+        kb.assert_called_once_with(subscription_id=2,telegram_id=42)
         self.assertIn("№2",env["render_screen"].await_args.args[1])
 
     async def test_keyboards_keep_target_and_buy_separate(self):
@@ -96,6 +96,23 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[0]["callback_data"] for r in direct],["extend_tariff_1_2","key_2"])
         self.assertIn("tariff_1",[r[0]["callback_data"] for r in buy])
         self.assertIn("tariff_2",[r[0]["callback_data"] for r in buy])
+
+    async def test_tariff_list_indicates_actual_promo_without_reservation(self):
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.executescript("""
+                CREATE TABLE user_promocodes(id INTEGER,user_id INTEGER,promocode_id INTEGER,
+                    discount_percent INTEGER,discount_amount REAL,expires_at TEXT,is_used INTEGER);
+                INSERT INTO settings VALUES('promocode_user_42','50|0');
+                UPDATE tariffs SET price_rub=222 WHERE id=1;
+            """)
+        env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},
+            dict(DB_PATH=self.path,sqlite3=sqlite3,
+                InlineKeyboardButton=lambda **kw:kw,InlineKeyboardMarkup=lambda **kw:kw))
+        buttons=env["get_tariffs_keyboard"](telegram_id=42)["inline_keyboard"]
+        selected=next(r[0] for r in buttons if r[0]["callback_data"]=="tariff_1")
+        self.assertIn("111 ₽ вместо 222 ₽",selected["text"])
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='promo_reservations'").fetchone())
 
     async def test_trial_visibility_uses_history_not_active_key(self):
         env=load_functions("keyboards/keyboards.py",{"get_tariffs_keyboard"},

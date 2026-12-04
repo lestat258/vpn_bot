@@ -33,7 +33,9 @@ def screen(path,user_id,username,page):
             suffix=" — ваш уровень" if target==threshold else ""
             lines.append(f"{mark} {i}. <b>{escape(label)}</b> — {percent}%{suffix}\nПлатящих друзей: от {target}")
         lines.extend(["",render(path,"text_referral_terms")])
-        return "\n".join(lines)+policy_note,keyboard(back)
+        availability=("\n\nНачисление бонусов пока не активировано." if not s["enabled"] else
+                      "\n\nАвтоматическое применение бонусов пока не активировано." if not s["application_enabled"] else "")
+        return "\n".join(lines)+policy_note+availability,keyboard(back)
     if page=="history":
         lines=[]
         for date,action,duration,percent,units,valid in s["history"]:

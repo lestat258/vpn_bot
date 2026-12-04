@@ -106,7 +106,7 @@ PREFIX={
 }
 # Keycaps, flags, joined pictographs and presentation selectors form one unit.
 # Deliberately keep ordinary text symbols (arrows, checkmarks, mathematics).
-BASE=r"[\U0001F000-\U0001FAFF\u21a9\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff]"
+BASE=r"[\U0001F000-\U0001FAFF\u2139\u21a9\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff]"
 UNIT=BASE+r"[\ufe0e\ufe0f]?[\U0001F3FB-\U0001F3FF]?"
 EMOJI=re.compile(r"[0-9#*]\ufe0f?\u20e3|[\U0001F1E6-\U0001F1FF]{2}|(?:"+UNIT+r")(?:\u200d"+UNIT+r")*[\U000E0020-\U000E007F]*")
 TOKENS=re.compile(r"(<[^>]*>)")

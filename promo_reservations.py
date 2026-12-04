@@ -119,7 +119,7 @@ def expire_manual_grant(db,owner):
     return True
 
 
-def _select(db,owner,price,tariff_id=None):
+def _select(db,owner,price,tariff_id=None,*,expired_manual_value=None):
     """Retain prior policy: first valid reward versus manual, larger wins.
     Equal discounts prefer the reward. Never combine discounts."""
     manual=db.execute("SELECT value FROM settings WHERE key=?",
@@ -133,7 +133,7 @@ def _select(db,owner,price,tariff_id=None):
         if discount:
             candidate=(discount,"reward",None,row["id"],row["promocode_id"])
             break
-    if manual and manual[0]:
+    if manual and manual[0] and manual[0]!=expired_manual_value:
         from promo_first_purchase import restricted_grant, first_paid_eligible
         restricted=restricted_grant(db,owner,manual[0])
         if restricted is not None and (restricted[1]!=tariff_id or not first_paid_eligible(db,owner)):
@@ -145,6 +145,27 @@ def _select(db,owner,price,tariff_id=None):
         if discount and (candidate is None or discount>candidate[0]):
             candidate=(discount,"manual",manual[0],None,None)
     return candidate
+
+
+def preview_price(db,owner,tariff_id,price):
+    """Read-only indicative price; never reserve, expire or consume a discount.
+    Caller uses a consistent SQLite snapshot with sqlite3.Row.
+    An outstanding reservation or unsupported zero-price checkout suppresses the quote.
+    """
+    if not _positive_id(owner) or not _positive_id(tariff_id):
+        return None
+    original=kopecks(price,positive=True)
+    if has_open(db,owner):
+        return None
+    expired=None
+    if _table_exists(db,"manual_promo_grants"):
+        grant=db.execute("SELECT value,valid_until FROM manual_promo_grants WHERE telegram_id=?",(owner,)).fetchone()
+        if grant and grant[1] is not None and not _unexpired(grant[1]):
+            expired=grant[0]
+    candidate=_select(db,owner,original,tariff_id,expired_manual_value=expired)
+    if candidate is None or not 0<candidate[0]<original:
+        return None
+    return original-candidate[0]
 
 
 def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscription_id=None,full_price_token=None):

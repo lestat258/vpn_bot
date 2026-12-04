@@ -215,8 +215,8 @@ async def admin_show_key(callback: types.CallbackQuery):
         await callback.answer("Некорректный ключ.",show_alert=True)
         return
     from .profile import render_key_detail
-    await render_key_detail(callback,sid,admin_view=True)
     await callback.answer()
+    await render_key_detail(callback,sid,admin_view=True)
 
 
 def admin_issue_tariff(tariff_id):

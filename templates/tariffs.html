@@ -2,12 +2,12 @@
 
 {% block content %}
 <div class="page-header">
-    <h2>📦 Тарифы</h2>
-    <a href="/tariffs/add" class="btn btn-primary">➕ Добавить тариф</a>
+    <h2><i class="fas fa-tags" aria-hidden="true"></i> Тарифы</h2>
+    <a href="/tariffs/add" class="btn btn-primary"><i class="fas fa-plus" aria-hidden="true"></i> Добавить тариф</a>
 </div>
 
 {% if request.query_params.get("archived") %}
-<div class="alert alert-success">✅ Тариф снят с продажи.</div>
+<div class="alert alert-success"><i class="fas fa-check" aria-hidden="true"></i> Тариф снят с продажи.</div>
 {% endif %}
 
 {% if error %}
@@ -15,7 +15,7 @@
 {% endif %}
 
 <div class="card">
-    <div class="card-header">📋 Список тарифов</div>
+    <div class="card-header"><i class="fas fa-list" aria-hidden="true"></i> Список тарифов</div>
     <div class="card-body p-0">
         <div class="table-responsive">
             <table class="mobile-records table table-striped table-hover">
@@ -38,10 +38,10 @@
                         <td data-label="Дней">{{ t[3]|ru_number }} дн.</td>
                         <td data-label="Трафик">{% if t[4] %}{{ t[4]|ru_number }} ГБ{% else %}∞{% endif %}</td>
                         <td data-label="IP">{{ t[5]|ru_number }}</td>
-                        <td data-label="Статус">{% if t[6] %}✅ Активен{% else %}❌ Неактивен{% endif %}</td>
+                        <td data-label="Статус">{% if t[6] %}<i class="fas fa-check" aria-hidden="true"></i> Активен{% else %}<i class="fas fa-times" aria-hidden="true"></i> Неактивен{% endif %}</td>
                         <td data-label="Действия">
                             {% if t[1]|trim|lower != "admin tariff" %}
-                            <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning">✏️</a>
+                            <a href="/tariffs/edit/{{ t[0] }}" class="btn btn-sm btn-warning" aria-label="Редактировать тариф"><i class="fas fa-pen" aria-hidden="true"></i></a>
                             {% else %}<span class="text-muted">Ручная выдача</span>{% endif %}
                             {% if t[6] and t[1]|trim|lower != "admin tariff" %}
                             <form method="POST" action="/tariffs/delete/{{ t[0] }}" style="display:inline;"

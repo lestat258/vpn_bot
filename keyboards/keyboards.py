@@ -73,11 +73,28 @@ def get_tariffs_keyboard(subscription_id=None, *, telegram_id=None):
         query += ")"
         c.execute(query + " ORDER BY price_rub,id",args)
         tariffs = c.fetchall()
+        prices={}
+        if type(telegram_id) is int and telegram_id>0:
+            from promo_reservations import preview_price
+            conn.row_factory=sqlite3.Row
+            try:
+                for tid,_,price,_ in tariffs:
+                    if price>0:
+                        quote=preview_price(conn,telegram_id,tid,price)
+                        if quote is not None:
+                            prices[tid]=quote
+            except (sqlite3.Error,ValueError,TypeError,OverflowError):
+                prices={}
+
+    def money_label(value):
+        return f"{value:.2f}".rstrip("0").rstrip(".").replace(".",",")
 
     buttons = []
     for t in tariffs:
         buttons.append([InlineKeyboardButton(
-            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else f"📦 {t[1]} — {t[2]:.0f} ₽ / {t[3]} дн."),
+            text=(f"🎁 {t[1]} — бесплатно / {t[3]} дн." if t[2]==0 else
+                f"📦 {t[1]} — {money_label(prices[t[0]]/100)} ₽ вместо {money_label(t[2])} ₽ / {t[3]} дн." if t[0] in prices else
+                f"📦 {t[1]} — {money_label(t[2])} ₽ / {t[3]} дн."),
             callback_data=(f"tariff_{t[0]}" if subscription_id is None
                            else f"extend_tariff_{t[0]}_{subscription_id}")
         )])

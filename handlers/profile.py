@@ -131,15 +131,17 @@ async def balance_auto_renew_menu(callback: types.CallbackQuery):
             rows.append(f"\n📦 {escape(tariff_name)} — бессрочно")
             continue
         status = "✅" if auto_renew else "❌"
-        rows.append(f"\n📦 {escape(tariff_name)} (до {date}, {remaining}) — {status} автопродление")
+        rows.append(f"\n{status} {escape(tariff_name)} · до {date} · {remaining}")
     if not rows:
         rows.append("\n❌ У вас нет активных подписок")
+    else:
+        rows.append("\n\nАвтопродление: ✅ включено · ❌ выключено")
     text=render(DB_PATH,"text_balance",balance=f"{balance:.2f}",subscriptions=Fragment("".join(rows)))
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="💰 Пополнить баланс", callback_data="deposit")],
         [types.InlineKeyboardButton(text="🔄 Автопродление", callback_data="autorenew_menu")],
-        [types.InlineKeyboardButton(text="ℹ️ Как это работает", callback_data="balance_help")],
+        [types.InlineKeyboardButton(text="Как это работает", callback_data="balance_help")],
         [types.InlineKeyboardButton(text="⬅️ Назад в профиль", callback_data="back_to_profile")]
     ])
 
@@ -195,7 +197,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         from admin_key_removal import status as removal_status
         if (not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
                 or await asyncio.to_thread(removal_status,DB_PATH,sub_id)):
-            await callback.answer("Карточка недоступна.",show_alert=True)
+            await render_screen(callback.message,"Карточка недоступна.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]))
             return
     sub = get_subscription_details(sub_id)
 
@@ -322,7 +324,7 @@ async def renew_from_key(callback: types.CallbackQuery):
     from customer_texts import render
     await render_screen(callback.message,
         render(DB_PATH,"text_renew_tariff",key_id=sub_id,key_name=name,status=status,end_date=date_label),
-        reply_markup=get_tariffs_keyboard(subscription_id=sub_id),
+        reply_markup=get_tariffs_keyboard(subscription_id=sub_id,telegram_id=callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()

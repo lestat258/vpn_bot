@@ -38,6 +38,18 @@ class IconTests(unittest.TestCase):
         self.assertIn(ICONS["back"],decorate_html("↩️ Откат"))
         self.assertEqual(clean_label("БД → панель"),"БД → панель")
 
+    def test_information_sign_and_new_button_labels(self):
+        for label,expected,kind in (
+            ("ℹ️ Как это работает","Как это работает","info"),
+            ("Пропустить","Пропустить","next"),
+            ("Показать карточку ключа","Показать карточку ключа","file"),
+            ("Снять тариф с продажи","Снять тариф с продажи","archive"),
+        ):
+            b=decorate_button(InlineKeyboardButton(text=label,callback_data="x"))
+            self.assertEqual(b.text,expected)
+            self.assertEqual(b.icon_custom_emoji_id,ICONS[kind])
+        self.assertIn(ICONS["info"],decorate_html("ℹ️ Информация"))
+
     def test_reply_compatibility(self):
         b=KeyboardButton(text="👤 Профиль")
         result=decorate_button(b,True)
