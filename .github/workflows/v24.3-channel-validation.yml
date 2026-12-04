@@ -1,0 +1,65 @@
+name: V24.3 exact channel package rehearsal
+on:
+  push:
+    branches: [automation/v24.3-channel-validation]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: stable
+            base: adf407b6a2f80d0a9521b0a85663f37db659bf2a
+            target: dad1860d97070c69e9b8da86ec3abcdf21a1a2f7
+            trusted: d4c4b3b360445cbff9f813f5a33fbce1b0ae178c
+          - channel: test
+            base: 500eda0cb5d2a776615f1bd4759aac6b69932a1c
+            target: 38d9669fc8313a7d0f929e0ff6fc15218f1ef2bf
+            trusted: b2d98fd0dbc69c0bcd91dcb3e87003ea51a81df4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.base }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.target }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.trusted }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r candidate/requirements.txt openpyxl==3.1.5
+      - name: Exact source delta, disposable signature, installation and rollback
+        env:
+          BASE_SHA: ${{ matrix.base }}
+          TARGET_SHA: ${{ matrix.target }}
+          TRUSTED_SHA: ${{ matrix.trusted }}
+          RELEASE_CHANNEL: ${{ matrix.channel }}
+        run: python deploy/v24_candidate_rehearsal.py
+      - name: Exact candidate targeted regressions and ASGI smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v test_release_invariants test_panel_transport test_catalog_admin test_v24_server_catalog test_web_key_issue test_release_screen test_v24_db_health test_v24_monitor_backup test_server_telemetry test_secure_backup_job test_admin_user_list test_payment_admin_view test_admin_number_key_display test_admin_excel test_referral_admin_view test_admin_form_navigation test_bot_icons test_referral_redemption test_referral_accrual test_promo_reservations test_renewal_checkout test_subscription_renewal test_payment_fulfillment test_refund_fulfillment test_persistent_navigation test_expiry_reminders test_customer_texts test_auto_renewal test_auto_renewal_review test_install_navigation test_deposit_form_navigation
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" test_audit_regressions.py smoke
