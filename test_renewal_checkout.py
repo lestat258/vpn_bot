@@ -54,6 +54,30 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
             dict(DB_PATH=self.path,renewable_subscriptions=renewable_subscriptions,renewal_tariff=renewal_tariff,
                  process_payment=self.pay,types=SimpleNamespace(CallbackQuery=object)))
 
+    async def test_payment_screen_never_creates_invoice_before_explicit_choice(self):
+        import asyncio
+        from aiogram import types
+        from balance_ledger import kopecks,rubles
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN xui_email TEXT")
+            db.execute("UPDATE subscriptions SET xui_email='user_example' WHERE id=1")
+        create=Mock(side_effect=AssertionError("Invoice created while previewing"))
+        render=AsyncMock()
+        env=load_functions("handlers/payments.py",{"process_payment"},
+            dict(DB_PATH=self.path,renewable_subscriptions=renewable_subscriptions,renewal_tariff=renewal_tariff,
+                 expiry_presentation=expiry_presentation,escape=escape,types=types,asyncio=asyncio,
+                 kopecks=kopecks,rubles=rubles,create_checkout=create,render_screen=render))
+        for token in (None,"0123456789abcdef"):
+            with patch("manual_balance_renewal.quote",return_value=token),patch("manual_balance_renewal.expiry_token",return_value="0123456789abcdef"):
+                await env["process_payment"](self.callback,1,"Test",1,3,0,3,action="renew",subscription_id=1)
+            buttons=render.await_args.kwargs["reply_markup"].inline_keyboard
+            self.assertTrue(buttons[0][0].callback_data.startswith("pr:"))
+            self.assertEqual(len(buttons),3 if token else 2)
+            self.assertTrue(all(b.url is None for row in buttons for b in row))
+        await env["process_payment"](self.callback,1,"Test",1,3,0,3)
+        self.assertTrue(render.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data.startswith("pb:"))
+        create.assert_not_called()
+
     async def test_direct_expired_target(self):
         await self.env["handle_direct_renewal"](self.callback)
         self.pay.assert_awaited_once_with(self.callback,1,"Test",1,3,0,3,action="renew",subscription_id=2,back_to="renew_from_key_2")
