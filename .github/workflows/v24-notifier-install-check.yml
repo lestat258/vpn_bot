@@ -1,0 +1,19 @@
+name: V24 guarded notifier installation checks
+on:
+  push:
+    branches: [automation/v24-notifier-install]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          bash -n deploy/upgrade_test_notifier_v24.sh
+          test "$(git rev-parse 1d27e4bd56421897a4e624a111652a66f4beda95:release_completion_notify.py)" = 92e80bfe998900cd947ffa64f00bf25afa288fdb
+          test "$(git rev-parse ec9895e2aa5acdc9ab7bfdd391f203bf0628305c:release_completion_notify.py)" = 3cdf3ce7b69190c495cf076672e3bfb7d6ee1f5b
+          python -m py_compile release_completion_notify.py
