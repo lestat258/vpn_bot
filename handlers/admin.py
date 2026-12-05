@@ -798,13 +798,13 @@ async def admin_delete_key_confirm(callback: types.CallbackQuery):
         return
     _delete_confirmation=None
     import secrets,time
-    from admin_key_removal import preview
+    from admin_key_removal import preview, preview_error
     try:
         sid,owner=map(int,callback.data.removeprefix("admin_delete_key_confirm_").split("|"))
         if min(sid,owner)<=0:raise ValueError("Invalid identity")
         expected=await asyncio.to_thread(preview,DB_PATH,sid,owner)
-    except Exception:
-        await callback.answer("Не удалось подтвердить ключ или завершить операцию по нему. Проверьте незавершённые продления.",show_alert=True)
+    except Exception as exc:
+        await callback.answer(preview_error(exc),show_alert=True)
         return
     token="admin_remove_apply_"+secrets.token_hex(16)
     _delete_confirmation=(token,sid,owner,expected,time.monotonic()+180)

@@ -182,6 +182,10 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     if not sub or (not admin_view and sub[8] != callback.from_user.id):
         await render_screen(callback.message, "❌ Подписка не найдена", parse_mode="HTML")
         return
+    from admin_key_removal import status as removal_status
+    if await asyncio.to_thread(removal_status,DB_PATH,sub_id)=="done":
+        await render_screen(callback.message,"Ключ уже удалён.",reply_markup=get_back_keyboard("my_keys"))
+        return
 
     sub_id, email, end_date, tariff_name, xui_client_uid, traffic_used, tariff_id, start_date, user_id = sub
     current, expiry_label, remaining = expiry_presentation(end_date)
@@ -329,7 +333,7 @@ def _private_current_key_action(callback):
 
 @router.callback_query(F.data.startswith("delete_key_"))
 async def user_delete_key(callback: types.CallbackQuery):
-    from admin_key_removal import preview
+    from admin_key_removal import preview, preview_error
     from subscription_renewal import display_key_name
     if not _private_current_key_action(callback):
         await callback.answer("Откройте актуальную карточку ключа",show_alert=True)
@@ -341,8 +345,8 @@ async def user_delete_key(callback: types.CallbackQuery):
         if expected[0]["is_active"]!=1:
             raise ValueError("Key unavailable")
         token=_user_key_removals.create(str(owner),expected,"remove",sid,owner)
-    except Exception:
-        await callback.answer("Удаление сейчас недоступно. Проверьте незавершённое продление или обратитесь в поддержку.",show_alert=True)
+    except Exception as exc:
+        await callback.answer(preview_error(exc),show_alert=True)
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="🗑️ Подтвердить удаление",callback_data=f"confirm_delete_key_{token}")],
