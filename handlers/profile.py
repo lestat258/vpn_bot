@@ -177,14 +177,14 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         if await asyncio.to_thread(removal_status,DB_PATH,sub_id):
             await render_screen(callback.message,"Карточка недоступна.",reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="Назад",callback_data=f"admin_key_detail_{sub_id}")]]))
             return
-    from admin_key_removal import status as removal_status
-    if await asyncio.to_thread(removal_status,DB_PATH,sub_id)=="done":
-        await render_screen(callback.message,"Ключ уже удалён.",reply_markup=get_back_keyboard("my_keys"))
-        return
     sub = get_subscription_details(sub_id)
 
     if not sub or (not admin_view and sub[8] != callback.from_user.id):
         await render_screen(callback.message, "❌ Подписка не найдена", parse_mode="HTML")
+        return
+    from admin_key_removal import status as removal_status
+    if await asyncio.to_thread(removal_status,DB_PATH,sub_id)=="done":
+        await render_screen(callback.message,"Ключ уже удалён.",reply_markup=get_back_keyboard("my_keys"))
         return
 
     sub_id, email, end_date, tariff_name, xui_client_uid, traffic_used, tariff_id, start_date, user_id = sub

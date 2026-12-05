@@ -111,3 +111,14 @@ class EditTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+    def test_completed_refund_does_not_authorize_edit(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE payment_processing ADD COLUMN subscription_id INTEGER")
+            db.execute("ALTER TABLE payment_processing ADD COLUMN refund_state TEXT")
+            db.execute("INSERT INTO payments VALUES('refunded',10,1,'paid')")
+            db.execute("INSERT INTO payment_processing VALUES('refunded','done',1,'full_done')")
+        with self.assertRaises(ValueError):
+            read(self.path,1,10,self.factory)
+        self.factory.assert_not_called()
