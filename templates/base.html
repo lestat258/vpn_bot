@@ -1312,7 +1312,10 @@ document.addEventListener("click",function(event){
         }
         function navigate(){
             cancel();
-            if(valid())form.requestSubmit();
+            if(valid()){
+                if(search && document.activeElement===search)search.blur();
+                form.requestSubmit();
+            }
         }
         function hideFallback(){
             if(fallback){fallback.hidden=true;fallback.style.display="none";}
@@ -1368,5 +1371,6 @@ document.addEventListener("click",function(event){
     }
 })();
 </script>
+{% include "admin_focus_policy.html" %}
 </body>
 </html>

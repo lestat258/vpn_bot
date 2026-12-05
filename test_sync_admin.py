@@ -57,6 +57,22 @@ class SyncAdminTests(unittest.TestCase):
         p.take("one",token)
         with self.assertRaises(ValueError):p.take("one",token)
 
+    def test_push_is_scoped_and_confirmation_is_revalidated(self):
+        from sync_admin import push_preview,push_apply
+        factory=Mock()
+        plan={"action":"repair","sid":1,"owner":42,"receipt":{"fingerprint":"a"}}
+        report={"status":"OK","subscriptions":[{"subscription_id":1,"status":"EXPIRY_DIFFERS"}],
+                "unlinked_panel_clients":[{"status":"UNLINKED_USER_PREFIX_REVIEW"}]}
+        with patch("lifecycle_sync.run_cycle",return_value=report),patch("sync_admin.preview",return_value=plan):
+            result=push_preview(self.path,factory)
+        self.assertEqual(result["plans"],[plan])
+        with patch.dict("os.environ",{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("sync_admin.preview",return_value=plan),patch("sync_admin.apply",return_value="EXPIRY_REPAIRED") as fn:
+            self.assertIn("выполнено 1",push_apply(self.path,result,factory))
+            fn.assert_called_once_with(self.path,plan,factory)
+        with patch.dict("os.environ",{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("sync_admin.preview",return_value={**plan,"owner":43}),patch("sync_admin.apply") as fn:
+            with self.assertRaises(ValueError):push_apply(self.path,result,factory)
+            fn.assert_not_called()
+
     def test_template_renders(self):
         from jinja2 import Environment,FileSystemLoader
         from sync_admin import label
@@ -67,7 +83,10 @@ class SyncAdminTests(unittest.TestCase):
         request=SimpleNamespace(url=SimpleNamespace(path="/synchronization"))
         html=env.get_template("synchronization.html").render(request=request,data=overview(self.path),csrf="test",message=None,confirmation=None)
         self.assertIn("Синхронизация",html)
-        self.assertIn("Предпросмотр архивирования",html)
+        self.assertIn("Панель → БД",html)
+        self.assertIn("БД → Панель",html)
+        self.assertNotIn("Предпросмотр архивирования",html)
+        self.assertNotIn("Лишние ключи",html)
 
 if __name__=="__main__":
     unittest.main()

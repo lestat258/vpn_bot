@@ -17,32 +17,23 @@ async def _sync_show(callback,notice=""):
     import sync_admin as service
     data=await asyncio.to_thread(service.overview,DB_PATH)
     cfg=data["config"]
-    lines=["🔁 Синхронизация",escape(notice),
-        f"Сверка: {cfg['sync_interval_minutes']} мин.",
-        f"Исправление: {cfg['repair_interval_minutes']} мин. — {'вкл' if data['repair_active'] else 'выкл'}",
-        f"Очистка: {cfg['archive_interval_hours']} ч. — {'вкл' if data['archive_active'] else 'выкл'}",
-        f"Ожидание: {cfg['expired_archive_delay_days']} дн."]
-    for kind,report in data["reports"].items():
-        if report:
-            lines.append(("Сверка" if kind=="sync" else "Очистка")+": "+report["created_at"]+" UTC · "+service.label(report["status"]))
-            if kind=="sync" and report.get("unconfigured_server_ids"):
-                lines.append("Есть подписки без настроенного сервера. Автоисправление заблокировано.")
-            lines.extend(f"{service.label(k)}: {v}" for k,v in report["counts"].items())
-            if kind=="sync":
-                lines.extend(f"{service.label(k)}: {v}" for k,v in report.get("unlinked_counts",{}).items())
-    lines.append(f"Резервных копий ключей: {data['snapshot_count']}")
-    lines.append("Восстановление отсутствующих: "+("разрешено" if data["recovery_gate"] else "заблокировано на сервере"))
+    report=data["reports"]["sync"]
+    automatic=cfg["lifecycle_sync_enabled"]=="true"
+    lines=["Синхронизация ключей",escape(notice),
+        f"Автоматическая сверка: {'включена' if automatic else 'выключена'}",
+        f"Автоисправление и восстановление: {'включено' if data['repair_active'] and data['recovery_gate'] else 'не полностью включено'}",
+        f"Автоочистка: {'включена' if data['archive_active'] else 'выключена'}"]
+    if report:
+        lines.append("Последняя проверка: "+report["created_at"]+" UTC · "+service.label(report["status"]))
+    else:
+        lines.append("Проверка ещё не выполнялась")
+    lines.append("Личные ключи в панели не затрагиваются.")
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="🔍 Панель → БД: сверка и трафик",callback_data="admin_sync_scan_sync")],
-        [types.InlineKeyboardButton(text="🧹 Проверить очистку",callback_data="admin_sync_scan_archive")],
-        [types.InlineKeyboardButton(text="БД → панель: исправление срока",callback_data="admin_sync_list_repair_0")],
-        [types.InlineKeyboardButton(text="Архивировать ключ",callback_data="admin_sync_list_archive_0")],
-        [types.InlineKeyboardButton(text="Восстановить отсутствующий ключ",callback_data="admin_sync_list_recover_0")],
-        [types.InlineKeyboardButton(text="🔄 Массовое восстановление",callback_data="admin_sync_batch_recover")],
-        [types.InlineKeyboardButton(text="Лишние ключи",callback_data="admin_sync_orphans_0")],
-        [types.InlineKeyboardButton(text="⚙️ Настройки",callback_data="admin_sync_settings"),
-         types.InlineKeyboardButton(text="📋 Журнал",callback_data="admin_sync_journal")],
-        [types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_section_keys")]])
+        [types.InlineKeyboardButton(text="Панель → БД",callback_data="admin_sync_scan_sync")],
+        [types.InlineKeyboardButton(text="БД → Панель",callback_data="admin_sync_push")],
+        [types.InlineKeyboardButton(text="Настройки",callback_data="admin_sync_settings"),
+         types.InlineKeyboardButton(text="Журнал",callback_data="admin_sync_journal")],
+        [types.InlineKeyboardButton(text="Назад",callback_data="admin_section_keys")]])
     await render_screen(callback.message,"\n".join(lines),reply_markup=kb)
 
 
@@ -68,6 +59,23 @@ async def admin_sync_scan(callback:types.CallbackQuery):
     except Exception:
         notice="Проверка недоступна"
     await _sync_show(callback,notice)
+
+
+@router.callback_query(F.data=="admin_sync_push")
+async def admin_sync_push(callback:types.CallbackQuery):
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню",show_alert=True)
+        return
+    await callback.answer("Проверяю ключи")
+    import sync_admin as service
+    try:
+        plan=await asyncio.to_thread(service.push_preview,DB_PATH)
+        if not plan["plans"]:
+            await _sync_show(callback,service.describe(plan))
+            return
+        await _sync_confirm_screen(callback,plan,escape(service.describe(plan)))
+    except Exception:
+        await _sync_show(callback,"Не удалось проверить все панели. Изменений в панели нет.")
 
 
 @router.callback_query(F.data.startswith("admin_sync_list_"))

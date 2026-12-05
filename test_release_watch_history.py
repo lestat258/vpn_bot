@@ -2,11 +2,12 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
 import json
 
 import release_history as history
-from release_watch import cycle, update_keyboard
+from release_watch import cycle, update_keyboard, watcher_channel
 
 A="a"*40
 B="b"*40
@@ -114,3 +115,31 @@ class HistoryTests(unittest.TestCase):
         target.symlink_to(next(self.directory.glob("*.json")))
         with self.assertRaises(ValueError):
             history.load(self.directory,owner=os.getuid())
+
+
+class WatchIdentityTests(unittest.TestCase):
+    def test_isolated_deployments(self):
+        for mode, account, directory, channel in (
+            ("test", "vpn4us-test", "/var/lib/vpn4us-test/data", "test"),
+            ("live", "vpn4us", "/var/lib/vpn4us/data", "stable"),
+        ):
+            with self.subTest(mode=mode), patch("pwd.getpwnam", return_value=SimpleNamespace(pw_uid=1001)) as lookup:
+                self.assertEqual(watcher_channel(Path(directory), mode, uid=1001), channel)
+                lookup.assert_called_once_with(account)
+                for bad_directory, bad_uid in ((Path("/tmp"),1001),(Path(directory),1002),(Path(directory),0)):
+                    with self.assertRaises(RuntimeError):
+                        watcher_channel(bad_directory, mode, uid=bad_uid)
+
+    def test_missing_account_and_invalid_mode_fail_closed(self):
+        with patch("pwd.getpwnam", side_effect=KeyError("missing")):
+            with self.assertRaises(RuntimeError):
+                watcher_channel(Path("/var/lib/vpn4us-test/data"), "test", uid=1001)
+        with patch("pwd.getpwnam") as lookup:
+            with self.assertRaises(RuntimeError):
+                watcher_channel(Path("/var/lib/vpn4us-test/data"), None, uid=1001)
+            lookup.assert_not_called()
+
+    def test_root_is_never_a_watcher(self):
+        with patch("pwd.getpwnam", return_value=SimpleNamespace(pw_uid=0)):
+            with self.assertRaises(RuntimeError):
+                watcher_channel(Path("/var/lib/vpn4us/data"), "live", uid=0)

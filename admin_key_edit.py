@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
-from admin_key_removal import target, pending, verify_memberships
+from admin_key_removal import removal_target, removal_pending, verify_memberships
 from subscription_renewal import renewal_lock, client_state
 from manual_key_terms import parse_term, require_schema
 from vpn_creation_guard import gb_to_bytes
@@ -49,11 +49,14 @@ def eligible(db, sid, owner):
     require_schema(db)
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_key_edits'").fetchone():
         raise ValueError("Edit schema missing")
-    key, ids = target(db, sid, owner)
-    if key["is_active"] != 1 or not db.execute(
-        "SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0", (owner,)).fetchone():
-        raise ValueError("Owner or key disabled")
-    pending(db, key)
+    key, ids = removal_target(db, sid, owner)
+    if not ids or not db.execute(
+        "SELECT 1 FROM users WHERE telegram_id=?", (owner,)).fetchone():
+        raise ValueError("Owner or membership missing")
+    from expired_key_restore import state
+    if state(db,sid)=="archived":
+        raise ValueError("Archived key must be restored before editing")
+    removal_pending(db, key)
     return key, ids
 
 
@@ -74,9 +77,9 @@ def local_expiry(key):
     return values[0]
 
 
-def verified_state(api, key, ids):
+def verified_state(api, key, ids, *, allow_disabled=False):
     client, actual, used = client_state(api, key["xui_email"], key["xui_client_uid"], key["xui_subid"])
-    if actual != ids or client["enable"] is not True:
+    if actual != ids or (client["enable"] is not True and not allow_disabled):
         raise ValueError("Client unavailable or membership mismatch")
     if type(client.get("limitIp")) is not int or client["limitIp"] < 0:
         raise ValueError("IP limit unconfirmed")
@@ -110,7 +113,7 @@ def read(path, sid, owner, api_factory):
     api = api_factory(url=key["url"], api_token=key["api_token"])
     try:
         assert_supported(api)
-        client, used = verified_state(api, key, ids)
+        client, used = verified_state(api, key, ids, allow_disabled=True)
         with closing(sqlite3.connect(path,timeout=15)) as db:
             if not matches(db,sid,key["end_date"],client["expiryTime"],allow_legacy=True):
                 raise ValueError("Local expiry differs from panel")
@@ -153,7 +156,7 @@ def apply(path, plan, api_factory):
         api = api_factory(url=key["url"], api_token=key["api_token"])
         try:
             assert_supported(api)
-            before, used = verified_state(api, key, ids)
+            before, used = verified_state(api, key, ids, allow_disabled=True)
             with closing(sqlite3.connect(path,timeout=15)) as db:
                 if (fingerprint(key,ids,before)!=snap["fingerprint"]
                     or before["expiryTime"]!=snap["expiry_ms"]
@@ -183,7 +186,7 @@ def apply(path, plan, api_factory):
                 reply = api._request("POST", endpoint, changes, retries=1)
                 if not isinstance(reply,dict) or reply.get("success") is not True:
                     raise ValueError("Panel write not confirmed")
-                after, after_used = verified_state(api, key, ids)
+                after, after_used = verified_state(api, key, ids, allow_disabled=True)
                 if any(after.get(field) != value for field,value in changes.items()) or after_used < used:
                     raise ValueError("Updated terms or traffic not confirmed")
                 # Other client fields must remain unchanged, except panel-generated timestamps.
@@ -192,9 +195,9 @@ def apply(path, plan, api_factory):
                     != {k:v for k,v in after.items() if k not in ignored}):
                     raise ValueError("Unexpected change to client identity or settings")
                 with tx(path) as db:
-                    if target(db,sid,owner)!=(key,ids):
+                    if removal_target(db,sid,owner)!=(key,ids):
                         raise ValueError("Local key changed during update")
-                    if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
+                    if not db.execute("SELECT 1 FROM users WHERE telegram_id=?",(owner,)).fetchone():
                         raise ValueError("Recipient changed during update")
                     if db.execute("""UPDATE subscriptions SET end_date=?, auto_renew=CASE
                         WHEN ?='' THEN 0 ELSE auto_renew END WHERE id=? AND telegram_id=?""",

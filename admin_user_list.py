@@ -56,27 +56,31 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.create_function("fold", 1, fold)
         db.execute("BEGIN")
+        from admin_key_removal import visible_clause
+        visible=visible_clause(db,"subscriptions")
+        listing_sql=USER_ROWS.replace("FROM subscriptions GROUP",f"FROM subscriptions WHERE {visible} GROUP")
+        visible_alias=visible_clause(db)
         if query:
             needle = query.removeprefix("@").casefold()
             if needle:
                 clauses = ["instr(fold(first_name),?)>0","instr(fold(username),?)>0","instr(CAST(telegram_id AS TEXT),?)>0"]
                 values.extend((needle,)*3)
                 if "xui_email" in {r[1] for r in db.execute("PRAGMA table_info(subscriptions)")}:
-                    clauses.append("EXISTS(SELECT 1 FROM subscriptions s WHERE s.telegram_id=listing.telegram_id AND instr(fold(s.xui_email),?)>0)")
+                    clauses.append(f"EXISTS(SELECT 1 FROM subscriptions s WHERE s.telegram_id=listing.telegram_id AND {visible_alias} AND instr(fold(s.xui_email),?)>0)")
                     values.append(needle)
                 predicates.append("("+" OR ".join(clauses)+")")
         where = " AND ".join(predicates)
-        total, active, inactive, blocked = db.execute(USER_ROWS + """
+        total, active, inactive, blocked = db.execute(listing_sql + """
             SELECT COUNT(*), COUNT(CASE WHEN has_active=1 AND is_blocked=0 THEN 1 END),
                    COUNT(CASE WHEN has_active=0 AND is_blocked=0 THEN 1 END),
                    COUNT(CASE WHEN is_blocked=1 THEN 1 END) FROM listing
         """).fetchone()
-        count = db.execute(USER_ROWS + "SELECT count(*) FROM listing WHERE " + where, values).fetchone()[0]
+        count = db.execute(listing_sql + "SELECT count(*) FROM listing WHERE " + where, values).fetchone()[0]
         pages = max(1, (count + page_size - 1) // page_size)
         page = min(pages, normalize_page(page))
         if all_rows and count>20000:
             raise ValueError("Слишком много записей для Excel (лимит 20 000). Уточните фильтр.")
-        users = db.execute(USER_ROWS + """
+        users = db.execute(listing_sql + """
             SELECT id,telegram_id,username,first_name,has_active,end_date,is_blocked,created_at
             FROM listing WHERE """ + where + """
             ORDER BY datetime(created_at) DESC,id DESC LIMIT ? OFFSET ?
@@ -99,7 +103,7 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
                             (end_date='' OR datetime(end_date)>datetime('now')) THEN 'active'
                              WHEN datetime(end_date)<=datetime('now') THEN 'expired'
                              ELSE 'inactive' END AS state
-                    FROM subscriptions WHERE telegram_id IN ({placeholders})
+                    FROM subscriptions WHERE telegram_id IN ({placeholders}) AND {visible}
                     ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'expired' THEN 1 ELSE 2 END,
                              datetime(end_date) DESC, id DESC
                 """, batch):

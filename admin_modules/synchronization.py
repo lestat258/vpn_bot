@@ -60,6 +60,11 @@ async def synchronization_action(request:Request):
             from orphan_key_removal import activated
             if not activated():
                 return page(request,message=summary+"\n\nРучное удаление не разрешено на сервере. Ключ не удалён.")
+        elif action=="push":
+            plan=await asyncio.to_thread(service.push_preview,DB_PATH)
+            summary=service.describe(plan)
+            if not plan["plans"]:
+                return page(request,message=summary)
         elif action=="batch_recover":
             plan=await asyncio.to_thread(service.batch_preview,DB_PATH)
             summary=service.describe(plan)

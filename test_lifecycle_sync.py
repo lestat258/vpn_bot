@@ -55,7 +55,10 @@ class SyncTests(unittest.TestCase):
         if method=="GET":
             return {"success":True,"obj":{"client":dict(self.client),"inboundIds":[3,4],"usedTraffic":self.used}}
         self.assertEqual(endpoint,"/panel/api/clients/update/user_test?inboundIds=3,4")
-        self.assertEqual(data,{"expiryTime":END})
+        self.assertTrue(data)
+        self.assertTrue(set(data)<={"expiryTime","totalGB","limitIp"})
+        for field,value in data.items():
+            self.assertEqual(value,{"expiryTime":END,"totalGB":0,"limitIp":0}[field])
         self.assertEqual(kw,{"retries":1})
         with sqlite3.connect(self.path) as db:self.assertTrue(blocked(db,1))
         self.client.update(data)
@@ -114,11 +117,23 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(self.posts()),1)
         with sqlite3.connect(self.path) as db:self.assertFalse(blocked(db,1))
 
-    def test_unlimited_conflict_and_quota_differ_no_write(self):
+    def test_confirmed_terms_are_repaired_only_with_gate(self):
         self.client["expiryTime"]=0
-        self.assertEqual(self.one(True),"UNLIMITED_CONFLICT")
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}):
+            self.assertEqual(self.one(True),"TERMS_DIFFER")
+        self.assertFalse(self.posts())
         self.client.update(expiryTime=END,limitIp=3)
-        self.assertEqual(self.one(True),"LIMITS_DIFFER")
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            self.assertEqual(self.one(True),"TERMS_REPAIRED")
+        self.assertEqual(self.client["limitIp"],0)
+        self.assertEqual(self.client["id"],UID)
+        self.assertEqual(len(self.posts()),1)
+
+    def test_unrecorded_legacy_limits_never_overwritten(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM manual_subscription_terms")
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            self.assertEqual(self.one(True),"LIMITS_DIFFER")
         self.assertFalse(self.posts())
 
     def test_ambiguous_write_held(self):
@@ -155,6 +170,18 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(report["unconfigured_server_ids"],[99])
         self.assertFalse(report["repair_enabled"])
         self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
+        self.assertFalse(self.posts())
+
+    def test_tombstones_are_ignored_and_manual_scan_works_when_disabled(self):
+        from admin_key_removal import ensure_removal_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_removal_schema(db)
+            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(1,10,2,'done')")
+            db.execute("UPDATE subscriptions SET is_active=0 WHERE id=1")
+            db.execute("INSERT INTO settings VALUES('lifecycle_sync_enabled','false')")
+        self.assertEqual(run_cycle(self.path,self.factory)["status"],"DISABLED")
+        report=run_cycle(self.path,self.factory,manual=True)
+        self.assertEqual(report["subscriptions"],[])
         self.assertFalse(self.posts())
 
     def test_pending_payment_blocks(self):

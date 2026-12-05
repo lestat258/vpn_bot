@@ -45,12 +45,15 @@ class KeyRemoval(unittest.TestCase):
         self.assertEqual(posts[0].kwargs,{"retries":1})
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT is_active,auto_renew FROM subscriptions").fetchone(),(0,0))
-    def test_unknown_owner_and_pending_payment(self):
+    def test_unknown_owner_and_unbound_pending_payment(self):
         with self.assertRaises(ValueError):preview(self.path,1,11)
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO payments VALUES('p',10,1,'pending')")
-        with self.assertRaises(ValueError):preview(self.path,1,10)
+        expected=preview(self.path,1,10)
         self.factory.assert_not_called()
+        self.assertEqual(remove(self.path,1,10,expected,self.factory),"done")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM payments WHERE payment_id='p'").fetchone(),("pending",))
     def test_uncertain_result_is_held(self):
         expected=preview(self.path,1,10)
         self.api.get_inbounds.side_effect=[self.inventory(self.client),self.inventory(self.client)]
@@ -110,3 +113,55 @@ class KeyRemoval(unittest.TestCase):
         self.api.get_inbounds.side_effect=[self.inventory(self.other),self.inventory(self.client)]
         with self.assertRaises(ValueError):remove(self.path,1,10,preview(self.path,1,10),self.factory)
         self.assertIsNone(status(self.path,1))
+
+
+    def test_imported_key_without_native_journal_or_memberships(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            db.execute("DELETE FROM subscription_inbound_memberships")
+            db.execute("UPDATE subscriptions SET managed_by_vpn4us=0")
+        expected=preview(self.path,1,10)
+        self.assertEqual(remove(self.path,1,10,expected,self.factory),"done")
+        self.api.session.close.assert_called_once()
+
+    def test_imported_absent_key_without_memberships(self):
+        self.absent_inventory()
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            db.execute("DELETE FROM subscription_inbound_memberships")
+        self.assertEqual(remove(self.path,1,10,preview(self.path,1,10),self.factory),"absent")
+        self.assertFalse(any(c.args[0]=="POST" for c in self.api._request.call_args_list))
+
+    def test_related_and_unrelated_renewal_orders(self):
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+            CREATE TABLE manual_renewal_attempts(checkout_id TEXT,telegram_id INTEGER,subscription_id INTEGER,state TEXT);
+            CREATE TABLE checkout_terms(checkout_id TEXT,payment_id TEXT);
+            INSERT INTO payments VALUES('p',10,1,'pending');
+            INSERT INTO manual_renewal_attempts VALUES('c',10,2,'registered');
+            INSERT INTO checkout_terms VALUES('c','p');
+            """)
+        preview(self.path,1,10)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE manual_renewal_attempts SET subscription_id=1")
+        preview(self.path,1,10)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing VALUES('p','processing')")
+        with self.assertRaises(ValueError):
+            preview(self.path,1,10)
+
+    def test_duplicate_local_identity_is_not_deleted(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions SELECT 2,11,server_id,xui_email,xui_client_uid,xui_subid,end_date,tariff_id,1,0,0 FROM subscriptions")
+        with self.assertRaises(ValueError):
+            preview(self.path,1,10)
+        self.factory.assert_not_called()
+
+    def test_visible_clause_hides_only_completed_removal(self):
+        from admin_key_removal import visible_clause
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id FROM subscriptions s WHERE "+visible_clause(db)).fetchall(),[(1,)])
+        self.assertEqual(remove(self.path,1,10,preview(self.path,1,10),self.factory),"done")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id FROM subscriptions s WHERE "+visible_clause(db)).fetchall(),[])
+            self.assertEqual(db.execute("SELECT id FROM subscriptions").fetchall(),[(1,)])

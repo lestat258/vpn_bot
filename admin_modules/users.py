@@ -14,6 +14,8 @@ import logging
 
 key_previews = IssuePreviews()
 edit_previews = IssuePreviews()
+from admin_broadcast import Previews as RemovalPreviews
+removal_previews = RemovalPreviews()
 LOG = logging.getLogger(__name__)
 
 from .auth import check_auth, log_admin_action
@@ -72,13 +74,14 @@ async def user_detail(request: Request, telegram_id: int):
         conn.close()
         return RedirectResponse("/users")
 
-    c.execute('''
+    from admin_key_removal import visible_clause
+    c.execute(f'''
         SELECT s.id, t.name, s.xui_email, s.end_date, s.is_active,
                s.xui_client_uid, t.price_rub, t.duration_days,
                CASE WHEN s.is_active=1 AND (s.end_date='' OR datetime(s.end_date)>datetime('now')) THEN 'active'
                     WHEN datetime(s.end_date)<=datetime('now') THEN 'expired' ELSE 'inactive' END
         FROM subscriptions s JOIN tariffs t ON s.tariff_id = t.id
-        WHERE s.telegram_id = ? ORDER BY s.end_date DESC
+        WHERE s.telegram_id = ? AND {visible_clause(conn)} ORDER BY s.end_date DESC
     ''', (telegram_id,))
     subscriptions = c.fetchall()
 
@@ -272,16 +275,47 @@ async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
 
 # ============ УДАЛЕНИЕ КЛЮЧА ============
 
+def removal_redirect(telegram_id, message, *, success=False):
+    from urllib.parse import urlencode
+    return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success" if success else "error":message}),status_code=303)
+
+
+@users_router.get("/users/{telegram_id}/delete-key/{sub_id}")
+async def user_delete_key_preview(request: Request, telegram_id: int, sub_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from admin_key_removal import preview
+    try:
+        expected=await asyncio.to_thread(preview,DB_PATH,sub_id,telegram_id)
+        session=request.cookies["session_id"]
+        token=removal_previews.create(session,expected,"remove",sub_id,telegram_id)
+    except Exception:
+        return removal_redirect(telegram_id,"Ключ не найден или требует сверки.")
+    return templates.TemplateResponse("delete_key.html",{
+        "request":request,"telegram_id":telegram_id,"sub_id":sub_id,
+        "key_name":expected[0]["xui_email"].removeprefix("user_"),
+        "csrf":removal_previews.csrf(session),"token":token,
+    },headers={"Cache-Control":"no-store"})
+
+
 @users_router.post("/users/{telegram_id}/delete-key/{sub_id}")
 async def user_delete_key(request: Request, telegram_id: int, sub_id: int):
-    """Fail closed until deletion can be scoped to verified vpn4us ownership.
-
-    The old implementation could target the wrong server, silently fail on
-    3x-ui and still delete the subscription database record.
-    """
     if not check_auth(request):
-        return RedirectResponse("/")
-    return RedirectResponse(
-        f"/users/{telegram_id}?error=Удаление+через+панель+временно+недоступно",
-        status_code=302,
-    )
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not removal_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from admin_key_removal import remove
+    from xui_client import XUIClient
+    try:
+        expected,kind,sid,owner=removal_previews.take(session,form.get("token",""))
+        if (kind,sid,owner)!=("remove",sub_id,telegram_id):
+            raise ValueError("Invalid deletion target")
+        result=await asyncio.to_thread(remove,DB_PATH,sid,owner,expected,XUIClient)
+    except Exception:
+        return removal_redirect(telegram_id,"Удаление не подтверждено. Проверьте ключ и незавершённые операции.")
+    if result in ("done","absent"):
+        log_admin_action(None,"remove_key",f"Удалён ключ {sub_id} пользователя {telegram_id}")
+        return removal_redirect(telegram_id,"Ключ удалён. История платежей сохранена.",success=True)
+    return removal_redirect(telegram_id,"Удаление требует сверки. Не повторяйте операцию до проверки.")

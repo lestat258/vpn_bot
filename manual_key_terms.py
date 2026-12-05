@@ -88,3 +88,12 @@ def effective_limits(path, subscription_id, tariff_traffic, tariff_ip):
 
 def limit_label(value, unit=""):
     return "Без ограничений" if value == 0 else f"{value:g}{unit}"
+
+
+def ip_limit_label(value):
+    """Display actual configured limit; missing/invalid is not unlimited."""
+    try:
+        limit = parse_term(value, None, "ip")
+    except ValueError:
+        return "Не указан"
+    return "Без ограничений" if limit == 0 else str(limit)
