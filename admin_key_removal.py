@@ -93,10 +93,10 @@ def removal_pending(db,key):
     """
     from auto_renewal import pending as auto_pending, manual_attempt_pending
     from referral_redemption import pending as bonus_pending
-    from refund_access import blocks_renewal
+    from refund_access import blocks_removal
     sid,owner=key["id"],key["telegram_id"]
     if (auto_pending(db,sid) or bonus_pending(db,sid) or manual_attempt_pending(db,sid)
-            or blocks_renewal(db,sid)):
+            or blocks_removal(db,sid)):
         raise ValueError("Key operation requires reconciliation")
     if has_table(db,"promo_reservations") and db.execute(
         "SELECT 1 FROM promo_reservations WHERE subscription_id=? AND action='renew' AND state='reserved' LIMIT 1",(sid,)).fetchone():
@@ -134,8 +134,8 @@ def preview(path,sid,owner):
     with closing(sqlite3.connect(path,timeout=10)) as db:
         db.row_factory=sqlite3.Row
         key,ids=removal_target(db,sid,owner)
-        removal_pending(db,key)
         if blocked(db,sid):raise ValueError("Removal already registered")
+        removal_pending(db,key)
         return key,ids
 
 def verify_memberships(rows,key,ids,*,absent=False):
@@ -276,3 +276,23 @@ def remove(path,sid,owner,expected,api_factory):
                 return "review"
         finally:
             api.session.close()
+
+
+def preview_error(exc):
+    """Expose only fixed, safe descriptions; never echo database or API errors."""
+    messages={
+        "Removal already registered":"Удаление уже зарегистрировано. Обновите список ключей.",
+        "Incomplete key identity or server configuration":"Не удалось подтвердить принадлежность ключа или настройки сервера.",
+        "Conflicting local key identity":"Обнаружены совпадающие идентификаторы ключей. Требуется проверка.",
+        "Conflicting local memberships":"Не совпадают данные подключений ключа. Требуется проверка.",
+        "Duplicate memberships":"Обнаружены повторяющиеся подключения ключа. Требуется проверка.",
+        "Key operation requires reconciliation":"По этому ключу есть незавершённая операция. Требуется сверка.",
+        "Open renewal for this key":"Продление этого ключа ещё не завершено.",
+        "Payment fulfillment requires reconciliation":"Есть незавершённая выдача или продление по платежу. Требуется сверка.",
+        "Key unavailable":"Ключ недоступен. Обновите список ключей.",
+    }
+    message=messages.get(str(exc)) if isinstance(exc,ValueError) else None
+    if message:
+        return message
+    LOG.warning("Removal preview rejected: %s",type(exc).__name__)
+    return "Не удалось подготовить удаление. Требуется проверка журнала."

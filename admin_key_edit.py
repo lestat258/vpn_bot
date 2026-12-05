@@ -56,6 +56,9 @@ def eligible(db, sid, owner):
     from expired_key_restore import state
     if state(db,sid)=="archived":
         raise ValueError("Archived key must be restored before editing")
+    from refund_access import blocks_renewal
+    if blocks_renewal(db,sid):
+        raise ValueError("Key operation requires reconciliation")
     removal_pending(db, key)
     return key, ids
 
