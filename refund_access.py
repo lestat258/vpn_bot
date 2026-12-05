@@ -82,6 +82,31 @@ def access_refund_hold(db, subscription_id):
     """, (subscription_id,)).fetchone() is not None)
 
 
+def blocks_removal(db, subscription_id):
+    """Removing access must not be forbidden by a completed refund.
+
+    Preserve unresolved financial and access operations for review. A
+    completed financial refund or completed access disable is historical
+    evidence, not an in-flight operation.
+    """
+    from admin_key_removal import blocked
+    from admin_key_edit import blocked as edit_blocked
+    from expired_key_restore import blocks_renewal as restore_blocked
+    from lifecycle_sync import blocked as sync_blocked
+    if blocked(db,subscription_id) or edit_blocked(db,subscription_id) or restore_blocked(db,subscription_id) or sync_blocked(db,subscription_id):
+        return True
+    columns={r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}
+    if {"subscription_id","refund_state"}<=columns and db.execute("""
+        SELECT 1 FROM payment_processing WHERE subscription_id=?
+        AND refund_state IS NOT NULL AND refund_state NOT IN ('none','full_done') LIMIT 1
+    """,(subscription_id,)).fetchone():
+        return True
+    return installed(db) and db.execute("""
+        SELECT 1 FROM refunded_subscription_access WHERE subscription_id=?
+          AND state IN ('queued','applying','review','unconfirmed') LIMIT 1
+    """,(subscription_id,)).fetchone() is not None
+
+
 def blocks_renewal(db, subscription_id):
     from admin_key_removal import blocked
     from admin_key_edit import blocked as edit_blocked
@@ -115,7 +140,8 @@ def _target(db, job):
     from admin_key_edit import blocked as edit_blocked
     from lifecycle_sync import blocked as sync_blocked
     from expired_key_restore import blocks_membership_sync
-    if edit_blocked(db,sid) or sync_blocked(db,sid) or blocks_membership_sync(db,sid):
+    from admin_key_removal import blocked as removal_blocked
+    if removal_blocked(db,sid) or edit_blocked(db,sid) or sync_blocked(db,sid) or blocks_membership_sync(db,sid):
         raise ValueError("Key operation requires review")
     if (open_payment(db, owner_and_key["telegram_id"]) or pending(db, sid)
             or bonus_pending(db, sid) or db.execute("""
