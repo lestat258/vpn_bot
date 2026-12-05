@@ -114,7 +114,7 @@
 <div class="card">
     <div class="card-header" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
-        <form method="get" action="/payments" class="payment-filter" data-auto-filter>
+        <form method="get" action="/payments" class="payment-filter" data-auto-filter autocomplete="off">
             <label for="filter">Фильтр</label>
             <select id="filter" class="form-control" name="filter">
                 {% for key,label in filters.items() %}
@@ -135,7 +135,7 @@
             <label data-custom for="date-start">С</label><input data-custom type="date" id="date-start" name="start" value="{{ start }}" class="form-control">
             <label data-custom for="date-end">По</label><input data-custom type="date" id="date-end" name="end" value="{{ end }}" class="form-control">
             <label for="payment-search">Заказ или покупатель</label>
-            <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control">
+            <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" class="form-control"><script>document.currentScript.previousElementSibling.readOnly=true;</script>
             <button data-filter-fallback class="btn btn-primary btn-sm" type="submit">Применить</button>
             <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
             <a data-filter-region="payment-export" href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
