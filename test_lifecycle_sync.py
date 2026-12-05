@@ -152,6 +152,22 @@ class SyncTests(unittest.TestCase):
         self.used=0
         self.assertEqual(self.one(),"TRAFFIC_COUNTER_DECREASED")
 
+    def test_imported_key_updates_traffic_without_mutating_panel(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET managed_by_vpn4us=0 WHERE id=1")
+            db.execute("DELETE FROM vpn4us_issue_journal")
+        with patch.dict(os.environ,{"VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            report=run_cycle(self.path,self.factory,repair_cycle=True)
+        self.assertEqual(report["counts"],{"MATCH_HISTORICAL":1})
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT traffic_used_gb,managed_by_vpn4us FROM subscriptions").fetchone(),(2.0,0))
+        self.assertFalse(self.posts())
+        self.used=3*1024**3
+        run_cycle(self.path,self.factory)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT traffic_used_gb FROM subscriptions").fetchone(),(3.0,))
+        self.assertFalse(self.posts())
+
     def test_inventory_protects_manual_key_and_no_secrets_in_report(self):
         report=run_cycle(self.path,self.factory)
         self.assertEqual(report["unlinked_counts"],{"UNLINKED_OTHER_PREFIX_PROTECT":1})

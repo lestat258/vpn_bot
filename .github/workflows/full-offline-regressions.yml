@@ -63,4 +63,4 @@ jobs:
               test_release_watch_history test_release_control_client test_release_check \
               test_admin_key_removal test_admin_key_edit test_lifecycle_sync \
               test_missing_key_restore test_expired_key_archive test_expired_key_restore \
-              test_sync_admin test_referral_admin_view test_admin_user_list test_manual_key_terms test_admin_focus_policy test_admin_number_key_display
+              test_sync_admin test_referral_admin_view test_admin_user_list test_manual_key_terms test_admin_focus_policy test_admin_number_key_display test_subscription_traffic
