@@ -13,8 +13,8 @@ jobs:
       matrix:
         include:
           - channel: test
-            base: 577d6fa0ba476ece94fac29e592c6027bff05737
-            target: 31abdffcc536b1c4a833c618288b59138d1a2eaf
+            base: 31abdffcc536b1c4a833c618288b59138d1a2eaf
+            target: 577d6fa0ba476ece94fac29e592c6027bff05737
             trusted: b2d98fd0dbc69c0bcd91dcb3e87003ea51a81df4
     steps:
       - uses: actions/checkout@v4
