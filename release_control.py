@@ -22,6 +22,8 @@ MAX_REPLY = 1024
 def parse_request(raw):
     if raw == b"STATUS\n":
         return "status", None
+    if raw == b"REFRESH\n":
+        return "refresh", None
     match = COMMAND.fullmatch(raw)
     if not match:
         raise ValueError("Invalid request")
@@ -131,6 +133,34 @@ class Controller:
                 "installable":installable,"rollbackable":rollbackable,
                 "recovery_required":recovery,"last":result}
 
+    def refresh(self):
+        """Queue only the fixed signed-package downloader; never install."""
+        import math
+        import subprocess
+        import time
+
+        unit = {"stable": "vpn4us-release-download.service",
+                "test": "vpn4us-test-release-download.service"}.get(self.engine.channel)
+        if unit is None or self.status()["recovery_required"]:
+            return {"state":"rejected"}
+        stamp = self.state / "refresh-requested"
+        now = time.monotonic()
+        if stamp.exists() or stamp.is_symlink():
+            trusted_file(stamp)
+            previous = float(read_regular(self.state, stamp.name, 64).decode())
+            require(math.isfinite(previous) and previous >= 0, "Invalid refresh marker")
+            if 0 <= now - previous < 60:
+                return {"state":"busy"}
+        tx.atomic_write(stamp, ("%.6f\n" % now).encode())
+        try:
+            subprocess.run(["/usr/bin/systemctl", "--no-block", "start", unit],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            logging.warning("Signed release download request failed")
+            return {"state":"rejected"}
+        return {"state":"refresh_requested"}
+
     def handle(self, raw, reply):
         try:
             action, revision = parse_request(raw)
@@ -142,6 +172,9 @@ class Controller:
             with locked(self.lock):
                 if action == "status":
                     reply(self.status())
+                    return
+                if action == "refresh":
+                    reply(self.refresh())
                     return
                 status = self.status()
                 if action == "install":

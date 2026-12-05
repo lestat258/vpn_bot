@@ -1,0 +1,17 @@
+name: Panel2 privileged updater regression
+on:
+  push:
+    branches: [automation/panel2-updater-refresh]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_release_control test_release_engine test_release_download test_release_completion
