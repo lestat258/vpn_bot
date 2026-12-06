@@ -198,7 +198,7 @@ def inventory(path, server_id, *, api_factory=XUIClient):
         for iid, row in sorted(rows.items()):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
-                protocol=str(row.get("protocol") or ""), port=row.get("port"),
+                protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
                 enabled=row["enable"], hidden=hidden, eligible=iid in eligible,
                 reason=_reason(iid, rows, eligible, known, not hidden)))
         return {"server_id":server_id, "name":server["name"],
@@ -226,15 +226,18 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
             if rows[iid]["excludeFromSub"] is hidden:
                 return
             current = _detail(api, iid)
-            if (_clients(current) != _clients(rows[iid])
-                    or current["excludeFromSub"] != rows[iid]["excludeFromSub"]
-                    or current["enable"] != rows[iid]["enable"]
-                    or current["protocol"] != rows[iid]["protocol"]):
+            list_config = _config(rows[iid])
+            detail_config = _config(current)
+            if any(detail_config.get(k) != v for k,v in list_config.items()):
                 raise VisibilityError("Конфигурация изменилась. Обновите список")
             payload = {k:current[k] for k in FIELDS if k in current}
             payload["excludeFromSub"] = hidden
             before = _config(current, ignore_visibility=True)
-            api._request("POST", f"/panel/api/inbounds/update/{iid}", payload, retries=1)
+            try:
+                api._request("POST", f"/panel/api/inbounds/update/{iid}", payload, retries=1)
+            except Exception:
+                # A transport exception is not evidence that the write failed.
+                pass
             # Even a lost HTTP acknowledgment may mean the write succeeded.
             try:
                 after = _detail(api, iid)
