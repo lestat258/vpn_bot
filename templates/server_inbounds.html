@@ -24,7 +24,7 @@ a{color:var(--accent)}
 <div class="row">
     <strong>{{ i.remark or i.tag }}</strong>
     <small> · ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
-    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }}</p>
+    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Выдаётся новым ключам' if i.eligible else 'Не выбран для выдачи' }}</p>
     {% if i.reason %}
     <small>{{ i.reason }}</small>
     {% else %}
@@ -42,35 +42,28 @@ a{color:var(--accent)}
 {% else %}
 <p class="err">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>
 {% endif %}
-<details style="margin-top:24px"><summary>Правило выдачи новых ключей (существующая настройка)</summary>
-<p>Это правило определяет привязки новых ключей, а не видимость существующих. Изменение правила не переносит существующие ключи автоматически.</p>
-{% if error %}<p class="err">{{ error | e }}</p>{% endif %}
-{% if success %}<p>Настройки сохранены.</p>{% endif %}
-<form method="post" action="/servers/inbounds/{{ server.id }}" autocomplete="off">
+{% if visibility %}
+<details style="margin-top:24px"{% if visibility.policy_mode != 'manual' %} open{% endif %}>
+<summary>Выбор подключений для новых ключей</summary>
+<p>Выбирайте подключения по ID. Сохранённые привязки не удаляются, временно отключённые маршруты остаются в списке.</p>
+{% if visibility.policy_mode != 'manual' %}<p>Сейчас действует прежнее правило. Подтвердите явный список — после сохранения теги больше не влияют на выбор.</p>{% endif %}
+{% if success %}<p role="status">Правило выдачи сохранено.</p>{% endif %}
+<form method="post" action="/servers/inbounds/{{ server.id }}" autocomplete="off"
+      onsubmit="return confirm('Сохранить явный набор подключений для выдачи новых ключей?');">
 <input type="hidden" name="csrf" value="{{ csrf | e }}">
-<fieldset><legend>Режим</legend>
-<label><input type="radio" name="mode" value="group" {% if policy.mode=='group' %}checked{% endif %}> По маркеру группы в теге (например <code>--1</code>)</label>
-<label>Номер группы: <input type="number" name="group_number" min="1" max="9999" value="{{ policy.group_number or 1 }}"></label>
-<label><input type="radio" name="mode" value="manual" {% if policy.mode=='manual' %}checked{% endif %}> Выбрать inbound вручную</label>
-<label><input type="radio" name="mode" value="all" {% if policy.mode=='all' %}checked{% endif %}> Все активные inbound — может включить служебные</label>
-<label>Минимальное количество inbound: <input type="number" name="minimum_count" min="1" max="50" value="{{ policy.minimum_count or 1 }}"></label>
-<label><input type="checkbox" name="allow_all" value="yes"> Подтверждаю, что режим «все» может выдать доступ к служебным inbound</label>
-</fieldset>
-<fieldset><legend>Доступные inbound</legend>
-{% if inbounds %}
-  {% for i in inbounds %}
-  <div class="row"><label>
-    <input type="checkbox" name="selected_ids" value="{{ i.id }}" {% if i.id in policy.inbound_ids %}checked{% endif %} {% if not i.enabled %}disabled{% endif %}>
-    <strong>ID {{ i.id }}</strong> — {{ i.tag | e }}
-    <small>Протокол: {{ i.protocol | e }} · {% if i.enabled %}активен{% else %}отключён{% endif %}</small>
-  </label></div>
-  {% endfor %}
-{% else %}
-<p class="err">Список inbound недоступен. Сохранение изменений заблокировано до восстановления API.</p>
-{% endif %}
-</fieldset>
-<button type="submit" {% if not inbounds %}disabled{% endif %}>Сохранить правило</button>
+<input type="hidden" name="revision" value="{{ visibility.revision }}">
+{% for i in visibility.inbounds %}
+<div class="row"><label>
+    {% if i.selection_reason and i.eligible %}<input type="hidden" name="selected_ids" value="{{ i.id }}">{% endif %}
+    <input type="checkbox" name="selected_ids" value="{{ i.id }}" {% if i.eligible %}checked{% endif %} {% if i.selection_reason %}disabled{% endif %}>
+    <strong>ID {{ i.id }}</strong> — {{ i.remark or i.tag }}
+    <small> · {{ i.protocol }} · {{ 'активен' if i.enabled else 'отключён' }}</small>
+    {% if i.selection_reason %}<small> · {{ i.selection_reason }}</small>{% endif %}
+</label></div>
+{% endfor %}
+<p class="hint">Минимум рабочих подключений для выдачи: {{ visibility.minimum }}.</p>
+<button type="submit">Сохранить список ID</button>
 </form>
-<p class="hint">Если задан минимум 2, выдача остановится при наличии только одного подходящего inbound. Режим без сохранённого правила запрещает выдачу.</p>
 </details>
+{% endif %}
 </main></body></html>
