@@ -58,7 +58,7 @@ class RestoreTests(unittest.TestCase):
         self.api.get_inbounds.side_effect=lambda **kw:self.inventory()
         self.api.get_inbound.side_effect=lambda iid:next(r for r in self.inventory() if r["id"]==iid)
         self.factory=Mock(return_value=self.api)
-        policy=patch("expired_key_restore.select_for_server",return_value=[3,4])
+        policy=patch("expired_key_restore.select_for_restore",return_value=[3,4])
         self.policy=policy.start()
         self.addCleanup(policy.stop)
 
@@ -95,6 +95,51 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(state_for(self.path,1),"restored")
         with self.assertRaises(ValueError):self.run_restore()
         self.assertEqual(len(self.posts()),1)
+
+    def test_dynamic_paid_restore_after_old_inbound_deleted(self):
+        import os
+        attached=[]
+        def inventory():
+            return [dict(id=i,enable=enabled,protocol="vless",excludeFromSub=hidden,
+                         settings={"clients":[dict(self.client)] if self.client and i in attached else []})
+                    for i,enabled,hidden in ((4,True,False),(5,True,False),(6,True,True),(7,False,False))]
+        self.inventory=inventory
+        def request(method,endpoint,data=None,**kw):
+            if endpoint.endswith("/status"):
+                return {"success":True,"obj":{"panelVersion":self.version}}
+            if method=="GET":
+                if endpoint.endswith("/inbounds/list"):
+                    return {"success":True,"obj":self.inventory()}
+                return {"success":True,"obj":{"client":dict(self.client),
+                    "inboundIds":attached,"usedTraffic":self.used}} if self.client else {"success":False,"obj":None}
+            self.assertEqual(endpoint,"/panel/api/clients/add")
+            self.assertEqual(kw,{"retries":1})
+            self.assertEqual(state_for(self.path,1),"restoring")
+            self.assertEqual(data["inboundIds"],[4,5])
+            attached.extend(data["inboundIds"])
+            self.client=dict(data["client"])
+            return {"success":True}
+        self.api._request.side_effect=request
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            end=self.run_restore()
+        self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
+        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,0,1000000))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id,sub_url FROM subscriptions").fetchone(),(1,"https://sub.invalid/old-sub"))
+            self.assertEqual([r[0] for r in db.execute("SELECT inbound_id FROM subscription_inbound_memberships ORDER BY inbound_id")],[4,5])
+        self.assertEqual(state_for(self.path,1),"restored")
+        self.assertEqual(len(self.posts()),1)
+
+    def test_dynamic_restore_without_visible_routes_keeps_archive(self):
+        import os
+        self.inventory=lambda:[dict(id=4,enable=True,protocol="vless",excludeFromSub=True,settings={"clients":[]})]
+        old_request=self.api._request.side_effect
+        self.api._request.side_effect=lambda method,endpoint,*a,**kw: ({"success":True,"obj":self.inventory()} if endpoint.endswith("/inbounds/list") else old_request(method,endpoint,*a,**kw))
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(ValueError):
+                self.run_restore()
+        self.assertEqual(state_for(self.path,1),"archived")
+        self.assertFalse(self.posts())
 
     def test_missing_archive_is_not_permission(self):
         with sqlite3.connect(self.path) as db:db.execute("DELETE FROM expired_key_archives")

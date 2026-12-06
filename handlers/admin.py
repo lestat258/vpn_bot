@@ -169,6 +169,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
         return
 
     sub_id, email, end_date, tariff_name, client_uid, start_date, traffic_used, user_id, tariff_traffic, tariff_ip = sub
+    await callback.answer()
+    from subscription_traffic import usage, usage_label
+    traffic_text = usage_label(await usage(DB_PATH, sub_id, user_id))
     from manual_key_terms import effective_limits, ip_limit_label
     _, ip_limit = await asyncio.to_thread(effective_limits, DB_PATH, sub_id, tariff_traffic, tariff_ip)
     from subscription_renewal import expiry_presentation
@@ -186,7 +189,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"📧 Email: <code>{escape((email or '').removeprefix('user_'))}</code>\n"
         f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
-        f"📊 Трафик: {traffic_used or 0:.2f} ГБ\n"
+        f"📊 Трафик: {traffic_text}\n"
         f"🌐 Лимит IP: {ip_limit_label(ip_limit)}\n"
     )
 
@@ -207,7 +210,6 @@ async def admin_key_detail(callback: types.CallbackQuery):
         reply_markup=kb,
         parse_mode="HTML"
     )
-    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("admin_show_key_"))

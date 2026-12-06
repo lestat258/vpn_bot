@@ -41,6 +41,8 @@ def ensure_schema(db):
         state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    if "operation" not in {r[1] for r in db.execute("PRAGMA table_info(lifecycle_sync_edits)")}:
+        db.execute("ALTER TABLE lifecycle_sync_edits ADD COLUMN operation TEXT NOT NULL DEFAULT 'terms'")
     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_lifecycle_sync_pending
         ON lifecycle_sync_edits(subscription_id) WHERE state IN ('applying','review')""")
 
@@ -275,6 +277,34 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             api.session.close()
 
 
+def sync_historical_traffic(path,sid,owner,api_factory,expected_servers):
+    """Imported DB keys may contribute verified counters, never panel writes."""
+    from subscription_traffic import identity_row, verified_usage
+    with renewal_lock(path,sid):
+        with closing(sqlite3.connect(path,timeout=10)) as db:
+            row=identity_row(db,sid,owner)
+            if row is None or configured_servers(db)!=expected_servers:
+                return "TRAFFIC_UNAVAILABLE"
+        email,uid,subid,url,token=row
+        api=api_factory(url=url,api_token=token)
+        try:
+            reply=api._request("GET","/panel/api/clients/get/"+quote(email,safe=""),retries=1)
+            used=verified_usage(reply,email,uid,subid)
+        finally:
+            api.session.close()
+        if used is None:
+            return "TRAFFIC_UNAVAILABLE"
+        with tx(path) as db:
+            if identity_row(db,sid,owner)!=row or configured_servers(db)!=expected_servers:
+                return "TRAFFIC_UNAVAILABLE"
+            current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=? AND telegram_id=?",(sid,owner)).fetchone()
+            if current is None:
+                return "TRAFFIC_UNAVAILABLE"
+            if not save_traffic(db,sid,used,current[0]):
+                return "TRAFFIC_COUNTER_DECREASED"
+        return "MATCH_HISTORICAL"
+
+
 def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
     if api_factory is None:
         from xui_client import XUIClient
@@ -297,6 +327,9 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             from admin_key_removal import exists as removal_exists
             removed={r[0] for r in db.execute("SELECT subscription_id FROM admin_key_removals")} if removal_exists(db) else set()
             enabled=repair_cycle and repairs_enabled(db)
+        from inbound_policy import dynamic_enabled,dynamic_routes
+        dynamic=dynamic_enabled() and enabled
+        visible_by_server={}
         snapshots={}
         unavailable=[]
         for server_id,url,token,active in servers:
@@ -306,7 +339,10 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             try:
                 api=api_factory(url=url,api_token=token)
                 try:
-                    snapshots[server_id]=index_snapshot(api.get_inbounds(use_cache=False))
+                    raw=api.get_inbounds(use_cache=False)
+                    if dynamic:
+                        visible_by_server[server_id]=set(dynamic_routes(raw))
+                    snapshots[server_id]=index_snapshot(raw)
                 finally:
                     api.session.close()
             except Exception:
@@ -338,8 +374,79 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             elif archived in ("archived","archiving","restoring","review"):
                 status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
                         "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
+            if status=="ABSENT_ON_CHECKED_PANELS" and dynamic and complete and row["is_active"]==1:
+                # The last inbound may have been deleted while the global
+                # client record (identity and counters) still exists.
+                # Prefer reattachment over creating any new client.
+                from subscription_renewal import client_state
+                from dynamic_memberships import reconcile_locked, MembershipReview
+                with renewal_lock(path,sid):
+                    with closing(sqlite3.connect(path,timeout=10)) as db:
+                        db.row_factory=sqlite3.Row
+                        try:
+                            from historical_key_attestation import confirmed_target
+                            native_key,_=confirmed_target(db,sid,row["telegram_id"])
+                            expiry=reference(db,sid,native_key["end_date"])
+                        except ValueError:
+                            native_key=None
+                    if native_key and expiry is not None and (expiry==0 or expiry>time.time_ns()//1000000):
+                        api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
+                        try:
+                            try:
+                                _,actual,_=client_state(api,native_key["xui_email"],native_key["xui_client_uid"],
+                                                       native_key["xui_subid"],allow_unattached=True)
+                            except Exception:
+                                # Existing verified-missing recovery performs
+                                # its independent absence checks before add.
+                                pass
+                            else:
+                                if actual:
+                                    status="MEMBERSHIP_REVIEW"
+                                else:
+                                    try:
+                                        ids=reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
+                                                             time.time_ns()//1000000)
+                                        item["inbounds"]=list(ids)
+                                        status="MATCH_MANAGED"
+                                    except Exception:
+                                        status="MEMBERSHIP_REVIEW"
+                        finally:
+                            api.session.close()
+            if status=="MATCH_HISTORICAL" and row["is_active"]==1:
+                try:
+                    status=sync_historical_traffic(path,sid,row["telegram_id"],api_factory,servers)
+                except Exception:
+                    status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
+                    if dynamic and complete:
+                        from dynamic_memberships import reconcile_locked, MembershipReview
+                        with renewal_lock(path,sid):
+                            with closing(sqlite3.connect(path,timeout=10)) as db:
+                                db.row_factory=sqlite3.Row
+                                try:
+                                    from historical_key_attestation import confirmed_target
+                                    native_key,tracked=confirmed_target(db,sid,row["telegram_id"])
+                                    expiry=reference(db,sid,native_key["end_date"])
+                                except ValueError:
+                                    native_key=None
+                            actual=set(item["inbounds"])
+                            needs_sync=(native_key is not None and expiry is not None
+                                        and (expiry==0 or expiry>time.time_ns()//1000000)
+                                        and (set(tracked)!=actual or not visible_by_server[native_key["server_id"]] <= actual))
+                            if needs_sync:
+                                api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
+                                try:
+                                    # Existing repair cycle owns the remote mutations.
+                                    reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
+                                                     time.time_ns()//1000000)
+                                except MembershipReview:
+                                    status="MEMBERSHIP_REVIEW"
+                                finally:
+                                    api.session.close()
+                    if status=="MEMBERSHIP_REVIEW":
+                        details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
+                        continue
                     status=reconcile_one(path,sid,row["telegram_id"],api_factory,
                         allow_repair=bool(enabled and complete),expected_servers=servers)
                 except Exception:

@@ -365,6 +365,7 @@ async def tax_worker_context(app):
     from tax_fulfillment import drain_queue, interrupted_count
     from refund_fulfillment import drain_refunds
     from refund_access import drain as drain_access_refunds
+    from payment_fulfillment import drain_deferred_renewals
     from payment_admin_alerts import alert_worker
     from purchase_admin_notifications import worker as purchase_notice_worker
     from tariff_schedule import worker as tariff_price_worker
@@ -399,6 +400,10 @@ async def tax_worker_context(app):
                 await drain_access_refunds(DB_PATH, verify_access_refund)
             except Exception as exc:
                 logger.error("Refund access queue unavailable: %s", type(exc).__name__)
+            try:
+                await drain_deferred_renewals(DB_PATH, verify_provider_payment)
+            except Exception as exc:
+                logger.error("Deferred renewal queue unavailable: %s", type(exc).__name__)
             elapsed = time.monotonic() - started
             if elapsed >= 15:
                 logger.warning("Refund access queue cycle took %.2fs", elapsed)

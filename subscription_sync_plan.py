@@ -168,6 +168,8 @@ def build_plan(db_path, server_id, inbounds):
                 # Only active eligible inbounds can receive new clients.
                 # Retain disabled ones that were ALREADY managed by our bot,
                 # provided group/manual/all rules still permit membership.
+                if policy["mode"] == "manual" and not tracked <= eligible_any:
+                    raise SyncPlanningError("Recorded membership is no longer authorized; review, do not detach")
                 held_disabled = tracked & (eligible_any - set(desired))
                 per_client_desired = sorted(set(desired) | held_disabled)
                 output.append(plan_subscription(

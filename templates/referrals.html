@@ -24,9 +24,9 @@
     <small class="ref-note">Фактическая работа также зависит от защитных переключателей служб.</small>
 </div></div>
 <div class="card">
-<form action="/referrals" method="get" class="ref-filters" data-auto-filter>
+<form action="/referrals" method="get" class="ref-filters" data-auto-filter autocomplete="off">
 <label>Месяц (МСК)<select name="month" class="form-control"><option value="">Всё время</option>{% for m in months %}<option value="{{ m }}"{% if m==month %} selected{% endif %}>{{ m[5:] }}.{{ m[:4] }}</option>{% endfor %}</select></label>
-<label>Имя / username / ID<input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control"></label>
+<label>Имя / @ник / ID<input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" class="form-control"><script>document.currentScript.previousElementSibling.readOnly=true;</script></label>
 <label>Уровень<select name="level" class="form-control"><option value="">Все</option><option value="0"{% if level=='0' %} selected{% endif %}>Без уровня</option>{% for l in levels %}<option value="{{ l[0] }}"{% if level==l[0]|string %} selected{% endif %}>{{ l[1] }} ({{ l[2] }}%)</option>{% endfor %}</select></label>
 <label>Статус<select name="status" class="form-control">{% for k,v in statuses.items() %}<option value="{{ k }}"{% if k==status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
 {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
