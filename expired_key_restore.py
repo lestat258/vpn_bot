@@ -170,7 +170,14 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             # original membership. The destination comes from the live catalog.
             dynamic=dynamic_enabled()
             try:
-                destination=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else ids
+                if dynamic:
+                    from panel_transport import inbound_snapshot
+                    rows=inbound_snapshot(api._request("GET","/panel/api/inbounds/list",retries=1),require_success=True)
+                    if rows is None:
+                        raise ValueError("Panel inventory unverified")
+                    destination=tuple(sorted(select_for_server(path,key["server_id"],rows)))
+                else:
+                    destination=ids
             except NoVisibleRoutes as exc:
                 raise RenewalDeferred("No visible routes before archive renewal") from exc
             # All configured panels must be readable, including inactive ones.
