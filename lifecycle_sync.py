@@ -327,6 +327,9 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             from admin_key_removal import exists as removal_exists
             removed={r[0] for r in db.execute("SELECT subscription_id FROM admin_key_removals")} if removal_exists(db) else set()
             enabled=repair_cycle and repairs_enabled(db)
+        from inbound_policy import dynamic_enabled,dynamic_routes
+        dynamic=dynamic_enabled() and enabled
+        visible_by_server={}
         snapshots={}
         unavailable=[]
         for server_id,url,token,active in servers:
@@ -336,7 +339,10 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             try:
                 api=api_factory(url=url,api_token=token)
                 try:
-                    snapshots[server_id]=index_snapshot(api.get_inbounds(use_cache=False))
+                    raw=api.get_inbounds(use_cache=False)
+                    if dynamic:
+                        visible_by_server[server_id]=set(dynamic_routes(raw))
+                    snapshots[server_id]=index_snapshot(raw)
                 finally:
                     api.session.close()
             except Exception:
@@ -375,17 +381,21 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                     status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
-                    from inbound_policy import dynamic_enabled
-                    if dynamic_enabled() and enabled and complete:
+                    if dynamic and complete:
                         from dynamic_memberships import reconcile_locked, MembershipReview
                         with renewal_lock(path,sid):
                             with closing(sqlite3.connect(path,timeout=10)) as db:
                                 db.row_factory=sqlite3.Row
                                 try:
-                                    native_key,_=target(db,sid,row["telegram_id"])
+                                    native_key,tracked=target(db,sid,row["telegram_id"])
+                                    expiry=reference(db,sid,native_key["end_date"])
                                 except ValueError:
                                     native_key=None
-                            if native_key:
+                            actual=set(item["inbounds"])
+                            needs_sync=(native_key is not None and expiry is not None
+                                        and (expiry==0 or expiry>time.time_ns()//1000000)
+                                        and (set(tracked)!=actual or not visible_by_server[native_key["server_id"]] <= actual))
+                            if needs_sync:
                                 api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
                                 try:
                                     # Existing repair cycle owns the remote mutations.
