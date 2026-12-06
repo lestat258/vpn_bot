@@ -201,7 +201,6 @@ async def stage4_inbounds_page(request: Request, server_id: int):
         'visibility_error': request.query_params.get('visibility_error','')[:250],
         'visibility_saved': request.query_params.get('visibility_saved') == '1',
         'csrf': csrf, 'error': None,
-        'success': request.query_params.get('saved') == '1',
     })
     resp.set_cookie('vpn_bot_inbound_csrf', csrf, httponly=True,
                     secure=request.url.scheme == 'https',
@@ -209,39 +208,6 @@ async def stage4_inbounds_page(request: Request, server_id: int):
     resp.headers['Cache-Control'] = 'no-store'
     resp.headers['Referrer-Policy'] = 'same-origin'
     return resp
-
-
-@servers_router.post('/servers/inbounds/{server_id}')
-async def stage4_save_inbounds(
-    request: Request, server_id: int, csrf: str=Form(...),
-    revision: str=Form(...), selected_ids: list[int]=Form([]),
-):
-    import secrets
-    from fastapi import HTTPException
-    from inbound_visibility import save_selection, VisibilityError
-    if not check_auth(request):
-        return RedirectResponse('/login', status_code=303)
-    cookie = request.cookies.get('vpn_bot_inbound_csrf','')
-    if not cookie or not secrets.compare_digest(cookie,csrf):
-        raise HTTPException(status_code=403,detail='Invalid CSRF token')
-    try:
-        saved = await asyncio.to_thread(save_selection, DB_PATH, server_id, selected_ids, revision)
-        params={'saved':'1'}
-        try:
-            from database import get_setting
-            uid=int(get_setting('admin_id') or 0)
-            if uid>0:
-                log_admin_action(uid,'update_inbound_policy',
-                    f'server_id={server_id}, ids={saved["inbound_ids"]}')
-        except Exception:
-            pass
-    except VisibilityError as exc:
-        params={'visibility_error':str(exc)}
-    except Exception:
-        params={'visibility_error':'Сохранение не подтверждено. Обновите список.'}
-    response=RedirectResponse(f'/servers/inbounds/{server_id}?'+urlencode(params),status_code=303)
-    response.delete_cookie('vpn_bot_inbound_csrf',path='/')
-    return response
 
 
 @servers_router.post('/servers/inbounds/{server_id}/visibility')
