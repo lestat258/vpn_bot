@@ -65,6 +65,6 @@ jobs:
               test_sync_admin test_referral_admin_view test_admin_user_list test_manual_key_terms \
               test_admin_focus_policy test_admin_number_key_display test_subscription_traffic \
               test_callback_navigation test_secure_backup_job test_v24_monitor_backup \
-              test_inbound_visibility test_stage4_offline test_stage6a_offline
+              test_inbound_visibility test_stage4_offline test_stage6a_offline test_dynamic_memberships
       - name: Shared theme logic
         run: node test_admin_theme.js
