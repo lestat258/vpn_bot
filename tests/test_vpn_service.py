@@ -12,6 +12,7 @@ sys.path.insert(0, '/opt/vpn-bot/tests')
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
 from vpn_issue_journal import ensure_schema
+from manual_key_terms import ensure_schema as ensure_terms_schema
 from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
@@ -46,6 +47,7 @@ class TestVPNService(unittest.TestCase):
                 INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
             """)
             ensure_schema(db)
+            ensure_terms_schema(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
@@ -110,6 +112,7 @@ class TestVPNService(unittest.TestCase):
         with sqlite3.connect(self.temp_db) as db:
             self.assertEqual(db.execute('SELECT state FROM vpn4us_issue_journal').fetchone(), ('verified',))
             self.assertEqual(db.execute('SELECT server_id,inbound_id FROM subscription_inbound_memberships').fetchall(), [(1,1)])
+            self.assertEqual(db.execute('SELECT issued_days,traffic_gb,ip_limit FROM manual_subscription_terms').fetchall(), [(30,10.0,3)])
 
     @patch('services.vpn_service.server_manager')
     @patch('services.vpn_service.XUIClient')
