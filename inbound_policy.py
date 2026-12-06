@@ -203,8 +203,14 @@ def save_policy(db_path, server_id, policy):
 
 
 def dynamic_enabled():
-    # Deployment safety gate until the dynamic lifecycle is accepted on TEST.
-    return os.environ.get("VPN4US_DYNAMIC_INBOUNDS_ACTIVATED") == "1"
+    # V27 TEST uses the isolated deployment automatically. An explicit override
+    # remains available for rollback; production requires separate acceptance.
+    flag=os.environ.get("VPN4US_DYNAMIC_INBOUNDS_ACTIVATED")
+    if flag is not None:
+        return flag=="1"
+    from runtime_config import DATA_DIR
+    return (DATA_DIR.resolve()==Path("/var/lib/vpn4us-test/data")
+            and os.environ.get("VPN4US_PAYMENT_MODE")=="test")
 
 
 def dynamic_routes(inbounds):
