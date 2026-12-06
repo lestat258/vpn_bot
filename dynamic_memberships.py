@@ -61,7 +61,7 @@ def _inventory(api):
 
 
 def _observe(api,key):
-    client,actual,used=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+    client,actual,used=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"],allow_unattached=True)
     if type(used) is not int or used<0 or type(client.get("limitIp")) is not int:
         raise MembershipReview("Terms or traffic unconfirmed")
     rows,visible=_inventory(api)
@@ -162,11 +162,15 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
             (sid,key["server_id"],expiry,expiry)).lastrowid
     try:
         if add:
+            reply=None
             try:
-                api._request("POST","/panel/api/clients/"+quote(key["xui_email"],safe="")+"/attach",
+                reply=api._request("POST","/panel/api/clients/"+quote(key["xui_email"],safe="")+"/attach",
                              {"inboundIds":list(add)},retries=1)
             except Exception:
                 pass  # verify even when response was lost
+            if isinstance(reply,dict) and isinstance(reply.get("obj"),dict) and any(
+                    reply["obj"].get(k) for k in ("pendingNode","pendingNodes","pendingNodeSync")):
+                raise MembershipReview("Node propagation pending")
         after,ids,new_used,final_rows,final_visible=_observe(api,key)
         if (_signature(after)!=_signature(before) or ids!=desired or new_used<second_used
                 or not final_visible <= set(ids)):
