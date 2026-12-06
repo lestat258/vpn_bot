@@ -1,5 +1,6 @@
 """Explicit per-server issuance membership policy. Native panel visibility is separate."""
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -193,7 +194,41 @@ def save_policy(db_path, server_id, policy):
     return p
 
 
+def dynamic_enabled():
+    # Deployment safety gate until the dynamic lifecycle is accepted on TEST.
+    return os.environ.get("VPN4US_DYNAMIC_INBOUNDS_ACTIVATED") == "1"
+
+
+def dynamic_routes(inbounds):
+    """Full native panel inventory; no dependence on tags or saved ID lists."""
+    if not isinstance(inbounds, list):
+        raise InboundPolicyError("Список inbound не подтверждён")
+    seen=set()
+    selected=[]
+    for row in inbounds:
+        if not isinstance(row, dict):
+            raise InboundPolicyError("Некорректный inbound")
+        iid=_id(row.get("id"))
+        if iid in seen or type(row.get("enable")) is not bool:
+            raise InboundPolicyError("Состояние inbound не подтверждено")
+        seen.add(iid)
+        if not isinstance(row.get("protocol"),str):
+            raise InboundPolicyError("Протокол inbound не подтверждён")
+        if row["protocol"] != "vless":
+            continue
+        if type(row.get("excludeFromSub")) is not bool:
+            raise InboundPolicyError("Видимость inbound не подтверждена")
+        if row["enable"] and not row["excludeFromSub"]:
+            selected.append(iid)
+    return sorted(selected)
+
+
 def select_for_server(db_path, server_id, current_inbounds):
+    if dynamic_enabled():
+        selected=dynamic_routes(current_inbounds)
+        if not selected:
+            raise InboundPolicyError("Нет активных видимых VLESS подключений")
+        return selected
     policy = get_policy(db_path, server_id)
     return select_inbounds(policy, current_inbounds)
 
