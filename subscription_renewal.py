@@ -19,7 +19,7 @@ def renewal_days(old_ms, now_ms, paid_days):
     return paid_days + (max(0, now_ms-old_ms)+DAY_MS-1)//DAY_MS
 
 
-def client_state(api, email, uid, subid):
+def client_state(api, email, uid, subid, *, allow_unattached=False):
     reply=api._request("GET","/panel/api/clients/get/"+quote(email,safe=""))
     if not reply or reply.get("success") is not True:
         raise ValueError("Cannot read client")
@@ -31,7 +31,7 @@ def client_state(api, email, uid, subid):
             or client.get("subId")!=subid or type(client.get("enable")) is not bool
             or type(client.get("expiryTime")) is not int
             or type(client.get("totalGB")) is not int or client["totalGB"]<0
-            or not isinstance(ids,list) or not ids
+            or not isinstance(ids,list) or (not ids and not allow_unattached)
             or any(type(i) is not int or i<=0 for i in ids) or len(set(ids))!=len(ids)):
         raise ValueError("Client identity or state mismatch")
     return dict(client),tuple(sorted(ids)),payload.get("usedTraffic")
@@ -93,6 +93,11 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         api=api_factory(url=url,api_token=token)
         from inbound_policy import dynamic_enabled
         if dynamic_enabled():
+            # Refuse an unlimited or unproven entitlement before any membership write.
+            from subscription_expiry_evidence import matches
+            candidate,_,_=client_state(api,email,uid,subid,allow_unattached=True)
+            if candidate["expiryTime"]<=0 or not matches(db,subscription_id,end,candidate["expiryTime"],allow_legacy=auto is None):
+                raise ValueError("Local and panel subscription require reconciliation")
             from dynamic_memberships import reconcile_locked
             expected=reconcile_locked(path,subscription_id,owner,api,api_factory,now_ms(),renewing=True)
         before,inbounds,used=client_state(api,email,uid,subid)
