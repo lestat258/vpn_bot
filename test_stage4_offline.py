@@ -122,13 +122,14 @@ class PolicyTests(unittest.TestCase):
     def test_routes_and_templates(self):
         tree = ast.parse((ROOT/'admin_modules/servers.py').read_text(encoding='utf-8'))
         funs = {n.name:n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef,ast.AsyncFunctionDef))}
-        for name in ('stage4_inbounds_page', 'stage4_save_inbounds'):
+        for name in ('stage4_inbounds_page', 'change_inbound_visibility'):
             code = ast.unparse(funs[name])
             self.assertIn('check_auth(', code)
             self.assertIn('inbound', code)
-        post = ast.unparse(funs['stage4_save_inbounds'])
+        post = ast.unparse(funs['change_inbound_visibility'])
         self.assertIn('compare_digest', post)
-        self.assertIn('save_selection', post)
+        self.assertIn('change_visibility', post)
+        self.assertNotIn('stage4_save_inbounds', funs)
         from jinja2 import Environment
         Environment(autoescape=True).parse((ROOT/'templates/server_inbounds.html').read_text(encoding='utf-8'))
         code = (ROOT/'services/xui_client.py').read_text(encoding='utf-8')
