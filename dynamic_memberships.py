@@ -66,7 +66,10 @@ def _observe(api,key):
     if type(used) is not int or used<0 or type(client.get("limitIp")) is not int:
         raise MembershipReview("Terms or traffic unconfirmed")
     rows,visible=_inventory(api)
-    verify_memberships(rows,key,actual)
+    if rows:
+        verify_memberships(rows,key,actual)
+    elif actual:
+        raise MembershipReview('Empty catalog contradicts client memberships')
     for row in rows:
         if row["id"] not in actual:
             continue
