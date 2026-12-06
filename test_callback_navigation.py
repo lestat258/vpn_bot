@@ -58,6 +58,16 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handler.await_count, before)
         event.answer.assert_awaited_once_with(guard.STALE, show_alert=True)
 
+    async def test_purchase_notice_sender_uses_owner_not_recipient(self):
+        from purchase_admin_notifications import send
+        with patch("payment_fulfillment._telegram_notify", new_callable=AsyncMock) as notify:
+            await send(42, "Новая покупка", 123)
+        self.assertEqual(notify.await_args.args, (42, "Новая покупка", None))
+        self.assertFalse(notify.await_args.kwargs["include_guide"])
+        button = notify.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(button.text, "Открыть профиль")
+        self.assertEqual(button.callback_data, "notice_admin_user_123")
+
     async def test_purchase_notice_opens_profile_and_is_preserved(self):
         value = "notice_admin_user_123"
         for title in ("Новая покупка", "Продление подписки"):
