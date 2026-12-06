@@ -15,8 +15,35 @@ a{color:var(--accent)}
 </style></head><body><main>
 <div style="text-align:right">{% include "admin_theme_control.html" %}</div>
 <p><a href="/servers/edit/{{ server.id }}">← Назад к серверу</a></p>
-<h1>Выбор inbound: {{ server.name | e }}</h1>
-<p>Только указанные здесь inbound будут разрешены после подключения правил к выдаче VPN. Пока этот экран сохраняет настройки, но не изменяет клиентов 3x-ui.</p>
+<h1>Подключения в подписках: {{ server.name | e }}</h1>
+<p>Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
+{% if visibility_error %}<p class="err" role="alert">{{ visibility_error }}</p>{% endif %}
+{% if visibility_saved %}<p role="status">Изменение видимости подтверждено.</p>{% endif %}
+{% if visibility %}
+{% for i in visibility.inbounds %}
+<div class="row">
+    <strong>{{ i.remark or i.tag }}</strong>
+    <small> · ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
+    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }}</p>
+    {% if i.reason %}
+    <small>{{ i.reason }}</small>
+    {% else %}
+    <form method="post" action="/servers/inbounds/{{ server.id }}/visibility"
+          onsubmit="return confirm('Подтвердить изменение видимости для всех клиентов этого inbound?');">
+        <input type="hidden" name="csrf" value="{{ csrf | e }}">
+        <input type="hidden" name="revision" value="{{ visibility.revision }}">
+        <input type="hidden" name="inbound_id" value="{{ i.id }}">
+        <input type="hidden" name="target" value="{{ 'show' if i.hidden else 'hide' }}">
+        <button type="submit">{{ 'Показать в подписках' if i.hidden else 'Скрыть из подписок' }}</button>
+    </form>
+    {% endif %}
+</div>
+{% endfor %}
+{% else %}
+<p class="err">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>
+{% endif %}
+<details style="margin-top:24px"><summary>Правило выдачи новых ключей (существующая настройка)</summary>
+<p>Это правило определяет привязки новых ключей, а не видимость существующих. Изменение правила не переносит существующие ключи автоматически.</p>
 {% if error %}<p class="err">{{ error | e }}</p>{% endif %}
 {% if success %}<p>Настройки сохранены.</p>{% endif %}
 <form method="post" action="/servers/inbounds/{{ server.id }}" autocomplete="off">
@@ -45,4 +72,5 @@ a{color:var(--accent)}
 <button type="submit" {% if not inbounds %}disabled{% endif %}>Сохранить правило</button>
 </form>
 <p class="hint">Если задан минимум 2, выдача остановится при наличии только одного подходящего inbound. Режим без сохранённого правила запрещает выдачу.</p>
+</details>
 </main></body></html>
