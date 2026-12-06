@@ -242,3 +242,18 @@ class DynamicTests(unittest.TestCase):
             with self.assertRaises(RenewalDeferred):
                 renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
         self.assertFalse(self.writes)
+
+
+    def test_isolated_test_default_activation_and_production_rollback(self):
+        from inbound_policy import dynamic_enabled
+        from pathlib import Path
+        with patch.dict(os.environ,{},clear=True):
+            with patch("runtime_config.DATA_DIR",Path("/var/lib/vpn4us-test/data")):
+                self.assertFalse(dynamic_enabled())
+                with patch.dict(os.environ,{"VPN4US_PAYMENT_MODE":"test"}):
+                    self.assertTrue(dynamic_enabled())
+                    with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"0"}):
+                        self.assertFalse(dynamic_enabled())
+            with patch("runtime_config.DATA_DIR",Path("/var/lib/vpn4us/data")):
+                with patch.dict(os.environ,{"VPN4US_PAYMENT_MODE":"test"}):
+                    self.assertFalse(dynamic_enabled())
