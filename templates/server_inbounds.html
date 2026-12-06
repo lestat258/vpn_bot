@@ -17,6 +17,7 @@ a{color:var(--accent)}
 <p><a href="/servers/edit/{{ server.id }}">← Назад к серверу</a></p>
 <h1>Подключения в подписках: {{ server.name | e }}</h1>
 <p>Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
+{% if visibility and not visibility.dynamic %}<p class="hint">Динамическая синхронизация пока не активирована на сервере.</p>{% endif %}
 {% if visibility_error %}<p class="err" role="alert">{{ visibility_error }}</p>{% endif %}
 {% if visibility_saved %}<p role="status">Изменение видимости подтверждено.</p>{% endif %}
 {% if visibility %}
@@ -24,7 +25,7 @@ a{color:var(--accent)}
 <div class="row">
     <strong>{{ i.remark or i.tag }}</strong>
     <small> · ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
-    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Выдаётся новым ключам' if i.eligible else 'Не выбран для выдачи' }}</p>
+    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Доступен для выдачи' if i.eligible else 'Недоступен для выдачи' }}</p>
     {% if i.reason %}
     <small>{{ i.reason }}</small>
     {% else %}
@@ -41,29 +42,5 @@ a{color:var(--accent)}
 {% endfor %}
 {% else %}
 <p class="err">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>
-{% endif %}
-{% if visibility %}
-<details style="margin-top:24px"{% if visibility.policy_mode != 'manual' %} open{% endif %}>
-<summary>Выбор подключений для новых ключей</summary>
-<p>Выбирайте подключения по ID. Сохранённые привязки не удаляются, временно отключённые маршруты остаются в списке.</p>
-{% if visibility.policy_mode != 'manual' %}<p>Сейчас действует прежнее правило. Подтвердите явный список — после сохранения теги больше не влияют на выбор.</p>{% endif %}
-{% if success %}<p role="status">Правило выдачи сохранено.</p>{% endif %}
-<form method="post" action="/servers/inbounds/{{ server.id }}" autocomplete="off"
-      onsubmit="return confirm('Сохранить явный набор подключений для выдачи новых ключей?');">
-<input type="hidden" name="csrf" value="{{ csrf | e }}">
-<input type="hidden" name="revision" value="{{ visibility.revision }}">
-{% for i in visibility.inbounds %}
-<div class="row"><label>
-    {% if i.selection_reason and i.eligible %}<input type="hidden" name="selected_ids" value="{{ i.id }}">{% endif %}
-    <input type="checkbox" name="selected_ids" value="{{ i.id }}" {% if i.eligible %}checked{% endif %} {% if i.selection_reason %}disabled{% endif %}>
-    <strong>ID {{ i.id }}</strong> — {{ i.remark or i.tag }}
-    <small> · {{ i.protocol }} · {{ 'активен' if i.enabled else 'отключён' }}</small>
-    {% if i.selection_reason %}<small> · {{ i.selection_reason }}</small>{% endif %}
-</label></div>
-{% endfor %}
-<p class="hint">Минимум рабочих подключений для выдачи: {{ visibility.minimum }}.</p>
-<button type="submit">Сохранить список ID</button>
-</form>
-</details>
 {% endif %}
 </main></body></html>
