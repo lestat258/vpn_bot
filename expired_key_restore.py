@@ -14,7 +14,7 @@ from urllib.parse import quote
 from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
 from subscription_renewal import renewal_lock, DAY_MS, client_state
 from admin_key_edit import assert_supported
-from inbound_policy import select_for_restore, dynamic_enabled, select_for_server
+from inbound_policy import select_for_restore, dynamic_enabled, select_for_server, NoVisibleRoutes, RenewalDeferred
 
 
 def ensure_schema(db):
@@ -169,7 +169,10 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             # Archived identity and saved limits are still validated against the
             # original membership. The destination comes from the live catalog.
             dynamic=dynamic_enabled()
-            destination=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else ids
+            try:
+                destination=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else ids
+            except NoVisibleRoutes as exc:
+                raise RenewalDeferred("No visible routes before archive renewal") from exc
             # All configured panels must be readable, including inactive ones.
             if not any((i,u,t,a)==(key["server_id"],key["url"],key["api_token"],1) for i,u,t,a in servers):
                 raise ValueError("Server configuration changed")
