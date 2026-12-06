@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from inbound_policy import get_policy, select_matching_inbounds
+from inbound_policy import get_policy, select_matching_inbounds, select_inbounds, save_policy, InboundPolicyError
 from services.xui_client import XUIClient
 from panel_transport import inbound_snapshot
 
@@ -164,9 +164,9 @@ def _config(row, *, ignore_visibility=False):
     return data
 
 
-def _revision(rows, eligible, known):
+def _revision(rows, eligible, known, policy, tracked):
     return _digest([
-        sorted(eligible),
+        policy, sorted(tracked), sorted(eligible),
         sorted((list(identity), iid) for identity, iid in known),
         [(iid, r["enable"], r["excludeFromSub"], r.get("protocol"), r.get("tag"),
           r.get("remark"), r.get("port"), r.get("settings")) for iid,r in sorted(rows.items())],
@@ -185,24 +185,29 @@ def _view(path, server_id, api):
     rows = _read(api)
     eligible = _eligible(path, server_id, list(rows.values()))
     known = _known(path, server_id)
-    revision = _revision(rows, eligible, known)
-    return rows, eligible, known, revision
+    policy = get_policy(path, server_id)
+    tracked = _tracked(path, server_id)
+    revision = _revision(rows, eligible, known, policy, tracked)
+    return rows, eligible, known, revision, policy, tracked
 
 
 def inventory(path, server_id, *, api_factory=XUIClient):
     server = _server(path, server_id)
     api = api_factory(url=server["url"], api_token=server["api_token"])
     try:
-        rows, eligible, known, revision = _view(path, server_id, api)
+        rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
         result = []
         for iid, row in sorted(rows.items()):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
                 protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
                 enabled=row["enable"], hidden=hidden, eligible=iid in eligible,
-                reason=_reason(iid, rows, eligible, known, not hidden)))
+                reason=_reason(iid, rows, eligible, known, not hidden),
+                selection_reason=_selection_reason(iid, rows, eligible, tracked)))
         return {"server_id":server_id, "name":server["name"],
-                "revision":revision, "inbounds":result}
+                "revision":revision, "inbounds":result,
+                "policy_mode":policy["mode"] if policy else None,
+                "minimum":policy["minimum_count"] if policy else 1}
     finally:
         api.session.close()
 
@@ -215,7 +220,7 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
         server = _server(path, server_id)
         api = api_factory(url=server["url"], api_token=server["api_token"])
         try:
-            rows, eligible, known, revision = _view(path, server_id, api)
+            rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
             if iid not in rows:
                 raise VisibilityError("Inbound не найден")
             if revision != expected_revision:
@@ -246,5 +251,60 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
                     raise VisibilityError("Изменение не подтверждено. Нужна проверка панели")
             except Exception as exc:
                 raise VisibilityError("Результат не подтверждён. Не повторяйте автоматически") from exc
+        finally:
+            api.session.close()
+
+
+def _tracked(path, server_id):
+    """All recorded memberships, even archived; do not silently orphan them."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return {r[0] for r in db.execute(
+            "SELECT DISTINCT inbound_id FROM subscription_inbound_memberships WHERE server_id=?",
+            (server_id,))}
+
+
+def _selection_reason(iid, rows, eligible, tracked):
+    row = rows[iid]
+    if iid in eligible:
+        if iid in tracked:
+            return "Есть сохранённые привязки ключей"
+        return ""
+    if (row.get("protocol") != "vless" or row["excludeFromSub"]
+            or str(row.get("remark") or "").startswith("--!")):
+        return "Служебное, скрытое или неподдерживаемое подключение"
+    return ""
+
+
+def save_selection(path, server_id, selected_ids, expected_revision, *, api_factory=XUIClient):
+    """Explicit confirmation converts legacy group to IDs without panel writes."""
+    if (not isinstance(selected_ids, list) or not selected_ids
+            or any(type(i) is not int or i <= 0 for i in selected_ids)
+            or len(set(selected_ids)) != len(selected_ids)):
+        raise VisibilityError("Выберите допустимые подключения")
+    wanted = set(selected_ids)
+    with _lock(path):
+        server = _server(path, server_id)
+        api = api_factory(url=server["url"], api_token=server["api_token"])
+        try:
+            rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
+            if revision != expected_revision:
+                raise VisibilityError("Данные изменились. Обновите список")
+            if not wanted <= rows.keys():
+                raise VisibilityError("Выбранный inbound не найден")
+            if not tracked <= wanted:
+                raise VisibilityError("Нельзя исключить inbound с сохранёнными привязками")
+            for iid in wanted:
+                row = rows[iid]
+                if row.get("protocol") != "vless" or str(row.get("remark") or "").startswith("--!"):
+                    raise VisibilityError("Служебное или неподдерживаемое подключение")
+                if iid not in eligible and row["excludeFromSub"]:
+                    raise VisibilityError("Нельзя добавить скрытое подключение")
+            new = {"mode":"manual","inbound_ids":sorted(wanted),
+                   "minimum_count":policy["minimum_count"] if policy else 1}
+            try:
+                select_inbounds(new, list(rows.values()))
+                return save_policy(path,server_id,new)
+            except InboundPolicyError as exc:
+                raise VisibilityError(str(exc)) from exc
         finally:
             api.session.close()
