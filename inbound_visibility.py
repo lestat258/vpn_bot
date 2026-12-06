@@ -170,7 +170,7 @@ def _revision(rows, eligible, known):
         sorted((list(identity), iid) for identity, iid in known),
         [(iid, r["enable"], r["excludeFromSub"], r.get("protocol"), r.get("tag"),
           r.get("remark"), r.get("port"), r.get("settings")) for iid,r in sorted(rows.items())],
-    ])
+    ])[:24]
 
 
 @contextmanager
