@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from inbound_policy import get_policy, select_matching_inbounds, select_inbounds, save_policy, InboundPolicyError
+from inbound_policy import dynamic_enabled, dynamic_routes, get_policy, select_matching_inbounds
 from services.xui_client import XUIClient
 from panel_transport import inbound_snapshot
 
@@ -105,6 +105,9 @@ def _known(path, server_id):
 
 
 def _eligible(path, server_id, rows):
+    if dynamic_enabled():
+        dynamic_routes(rows)  # validate all native visibility flags
+        return {r["id"] for r in rows if r["protocol"] == "vless"}
     policy = get_policy(path, server_id)
     # Legacy "all" does not establish a safe administrative allowlist.
     if not policy or policy["mode"] == "all":
@@ -201,13 +204,12 @@ def inventory(path, server_id, *, api_factory=XUIClient):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
                 protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
-                enabled=row["enable"], hidden=hidden, eligible=iid in eligible,
+                enabled=row["enable"], hidden=hidden, eligible=iid in eligible and row["enable"] and not hidden,
                 reason=_reason(iid, rows, eligible, known, not hidden),
-                selection_reason=_selection_reason(iid, rows, eligible, tracked)))
+                selectable=row["protocol"] == "vless"))
         return {"server_id":server_id, "name":server["name"],
                 "revision":revision, "inbounds":result,
-                "policy_mode":policy["mode"] if policy else None,
-                "minimum":policy["minimum_count"] if policy else 1}
+                "dynamic":dynamic_enabled()}
     finally:
         api.session.close()
 
@@ -236,6 +238,9 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
             if any(detail_config.get(k) != v for k,v in list_config.items()):
                 raise VisibilityError("Конфигурация изменилась. Обновите список")
             payload = {k:current[k] for k in FIELDS if k in current}
+            for field in ("settings", "streamSettings", "sniffing"):
+                if isinstance(payload.get(field), (dict,list)):
+                    payload[field] = json.dumps(payload[field])
             payload["excludeFromSub"] = hidden
             before = _config(current, ignore_visibility=True)
             try:
@@ -262,49 +267,3 @@ def _tracked(path, server_id):
             "SELECT DISTINCT inbound_id FROM subscription_inbound_memberships WHERE server_id=?",
             (server_id,))}
 
-
-def _selection_reason(iid, rows, eligible, tracked):
-    row = rows[iid]
-    if iid in eligible:
-        if iid in tracked:
-            return "Есть сохранённые привязки ключей"
-        return ""
-    if (row.get("protocol") != "vless" or row["excludeFromSub"]
-            or str(row.get("remark") or "").startswith("--!")):
-        return "Служебное, скрытое или неподдерживаемое подключение"
-    return ""
-
-
-def save_selection(path, server_id, selected_ids, expected_revision, *, api_factory=XUIClient):
-    """Explicit confirmation converts legacy group to IDs without panel writes."""
-    if (not isinstance(selected_ids, list) or not selected_ids
-            or any(type(i) is not int or i <= 0 for i in selected_ids)
-            or len(set(selected_ids)) != len(selected_ids)):
-        raise VisibilityError("Выберите допустимые подключения")
-    wanted = set(selected_ids)
-    with _lock(path):
-        server = _server(path, server_id)
-        api = api_factory(url=server["url"], api_token=server["api_token"])
-        try:
-            rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
-            if revision != expected_revision:
-                raise VisibilityError("Данные изменились. Обновите список")
-            if not wanted <= rows.keys():
-                raise VisibilityError("Выбранный inbound не найден")
-            if not tracked <= wanted:
-                raise VisibilityError("Нельзя исключить inbound с сохранёнными привязками")
-            for iid in wanted:
-                row = rows[iid]
-                if row.get("protocol") != "vless" or str(row.get("remark") or "").startswith("--!"):
-                    raise VisibilityError("Служебное или неподдерживаемое подключение")
-                if iid not in eligible and row["excludeFromSub"]:
-                    raise VisibilityError("Нельзя добавить скрытое подключение")
-            new = {"mode":"manual","inbound_ids":sorted(wanted),
-                   "minimum_count":policy["minimum_count"] if policy else 1}
-            try:
-                select_inbounds(new, list(rows.values()))
-                return save_policy(path,server_id,new)
-            except InboundPolicyError as exc:
-                raise VisibilityError(str(exc)) from exc
-        finally:
-            api.session.close()
