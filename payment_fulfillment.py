@@ -82,7 +82,7 @@ def _subscription_qr(link):
         return output.getvalue()
 
 
-async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subscription_id=None):
+async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subscription_id=None, reply_markup=None):
     from aiogram import Bot
     from aiogram.exceptions import TelegramBadRequest
     from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
@@ -95,9 +95,11 @@ async def _telegram_notify(telegram_id, text, link, *, include_guide=True, subsc
         token = decrypt(raw_token)
     except Exception:
         token = raw_token
-    markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"notice_install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
-    ]]) if include_guide else None
+    markup = reply_markup
+    if markup is None and include_guide:
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"notice_install_key_{subscription_id}" if type(subscription_id) is int and subscription_id>0 else "paid_key_guide")
+        ]])
     from bot_icons import attach_icon_skin
     bot = attach_icon_skin(Bot(token=token))
     try:
