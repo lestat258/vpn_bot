@@ -21,7 +21,7 @@ from admin_key_removal import configured_servers, absent_on_panel, verify_member
 from admin_key_edit import assert_supported
 from subscription_expiry_evidence import reference,require_reference,candidates as possible_epochs
 from expired_key_restore import FIELDS, snapshot_payload, state
-from inbound_policy import select_for_restore
+from inbound_policy import select_for_restore, dynamic_enabled
 from lifecycle_sync import eligible, setting, tx, table_exists
 from subscription_renewal import renewal_lock, DAY_MS
 
@@ -134,7 +134,7 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
     for row in rows:
         if row["id"] not in ids:
             continue
-        if row.get("enable") is not True:
+        if type(row.get("enable")) is not bool or (not dynamic_enabled() and row["enable"] is not True):
             raise ValueError("Inbound unavailable for restoration")
         settings=row["settings"]
         if isinstance(settings,str):
