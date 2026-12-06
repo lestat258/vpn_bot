@@ -60,7 +60,7 @@ class DynamicTests(unittest.TestCase):
             self.client["expiryTime"]+=data["addDays"]*DAY_MS
             self.client["enable"]=True
             return {"success":True,"obj":{"adjusted":1}}
-        self.fail("Unexpected write")
+        raise AssertionError("Unexpected write")
 
     def sync(self,renewing=False):
         with renewal_lock(self.path,1):
@@ -173,3 +173,28 @@ class DynamicTests(unittest.TestCase):
         with self.assertRaises(MembershipReview):
             self.sync()
         self.assertFalse(self.writes)
+
+
+    def test_last_original_inbound_deleted_renewal_uses_surviving_global_client(self):
+        self.ids=[]
+        del self.catalog[4]
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            result=renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertEqual(int(result.timestamp()*1000),fixtures.END+3*DAY_MS)
+        self.assertEqual(self.tracked(),[5])
+        self.assertEqual(self.ids,[5])
+        self.assertEqual(self.client["id"],before["id"])
+        self.assertEqual(self.client["subId"],before["subId"])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach","bulkAdjust"])
+
+    def test_scheduler_reattaches_orphan_instead_of_creating_client(self):
+        self.ids=[]
+        del self.catalog[4]
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,repair_cycle=True)
+        self.assertEqual(self.tracked(),[5])
+        self.assertEqual(self.ids,[5])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
+        self.assertEqual(report["counts"].get("MATCH"),1)
