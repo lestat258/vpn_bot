@@ -91,6 +91,10 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
              WHERE subscription_id=? AND server_id=? ORDER BY inbound_id
         """,(subscription_id,server_id)))
         api=api_factory(url=url,api_token=token)
+        from inbound_policy import dynamic_enabled
+        if dynamic_enabled():
+            from dynamic_memberships import reconcile_locked
+            expected=reconcile_locked(path,subscription_id,owner,api,api_factory,now_ms(),renewing=True)
         before,inbounds,used=client_state(api,email,uid,subid)
         old_ms=before["expiryTime"]
         from subscription_expiry_evidence import matches,next_end,record
