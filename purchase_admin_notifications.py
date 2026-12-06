@@ -99,7 +99,7 @@ def message(db,row):
             f"{status}. {delivered}.")
 
 
-def claim(path):
+def claim(path, *, include_owner=False):
     with tx(path) as db:
         if not exists(db,"purchase_admin_outbox") or not exists(db,"settings"):
             return None
@@ -118,7 +118,8 @@ def claim(path):
         if db.execute("""UPDATE purchase_admin_outbox SET state='attempting',updated_at=CURRENT_TIMESTAMP
             WHERE payment_id=? AND state='queued'""",(pid,)).rowcount!=1:
             return None
-        return pid,recipient,message(db,item)
+        result = (pid,recipient,message(db,item))
+        return (*result, item[1]) if include_owner else result
 
 
 def finish(path,pid,state):
@@ -129,19 +130,24 @@ def finish(path,pid,state):
             WHERE payment_id=? AND state='attempting'""",(state,pid))
 
 
-async def send(recipient,text):
+async def send(recipient,text,owner):
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from payment_fulfillment import _telegram_notify
-    await _telegram_notify(recipient,text,None,include_guide=False)
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Открыть профиль", callback_data=f"notice_admin_user_{int(owner)}")
+    ]])
+    await _telegram_notify(recipient,text,None,include_guide=False,reply_markup=markup)
 
 
 async def drain(path,*,sender=None,limit=20):
     for _ in range(limit):
-        item=await asyncio.to_thread(claim,path)
+        item=await asyncio.to_thread(claim,path,include_owner=True)
         if item is None:
             return
-        pid,recipient,text=item
+        pid,recipient,text,owner=item
         try:
-            await asyncio.wait_for((sender or send)(recipient,text),30)
+            delivery = send(recipient,text,owner) if sender is None else sender(recipient,text)
+            await asyncio.wait_for(delivery,30)
         except Exception as exc:
             LOG.warning("Purchase notice not confirmed: %s",type(exc).__name__)
             state="unconfirmed"

@@ -1,9 +1,6 @@
-"""Per-server fail-closed inbound selection. No network access or Xray side effects.
-
-Version 1 intentionally controls selection only. VPNService must be integrated and
-its multi-inbound fulfillment verified separately before real user activation.
-"""
+"""Explicit per-server issuance membership policy. Native panel visibility is separate."""
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -15,6 +12,14 @@ VALID_MODES = ('group', 'manual', 'all')
 
 class InboundPolicyError(ValueError):
     pass
+
+
+class NoVisibleRoutes(InboundPolicyError):
+    """A complete, valid catalog contains no public active routes."""
+
+
+class RenewalDeferred(ValueError):
+    """No VPN write has been attempted; safe to defer paid fulfillment."""
 
 
 def ensure_schema(db_path):
@@ -156,10 +161,22 @@ def select_inbounds(policy, inbounds):
     """Strict ACTIVE selection for new subscriptions; enforce sales minimum."""
     p = validate_policy(policy)
     selected = select_matching_inbounds(p, inbounds, include_disabled=False)
-    if p['mode'] == 'manual' and len(selected) != len(p['inbound_ids']):
-        raise InboundPolicyError('Часть выбранных inbound отсутствует, исключена или отключена')
+    if p['mode'] == 'manual':
+        eligible = select_matching_inbounds(p, inbounds, include_disabled=True)
+        if set(eligible) != set(p['inbound_ids']):
+            raise InboundPolicyError('Часть выбранных inbound отсутствует или исключена')
     if len(selected) < p['minimum_count']:
         raise InboundPolicyError('Недостаточно доступных inbound по выбранному правилу')
+    rows = [r for r in inbounds if _id(r['id']) in selected]
+    if any(r.get('protocol', 'vless') != 'vless' for r in rows):
+        raise InboundPolicyError('Выдача поддерживает только VLESS')
+    # Older panels have no visibility field. If present, require complete
+    # boolean evidence and at least one visible active route for a new key.
+    if any('excludeFromSub' in r for r in rows):
+        if any(type(r.get('excludeFromSub')) is not bool for r in rows):
+            raise InboundPolicyError('Видимость подключений не подтверждена')
+        if all(r['excludeFromSub'] for r in rows):
+            raise InboundPolicyError('Нет видимых подключений для новой подписки')
     return selected
 
 
@@ -185,6 +202,79 @@ def save_policy(db_path, server_id, policy):
     return p
 
 
+def dynamic_enabled():
+    # V27 TEST uses the isolated deployment automatically. An explicit override
+    # remains available for rollback; production requires separate acceptance.
+    flag=os.environ.get("VPN4US_DYNAMIC_INBOUNDS_ACTIVATED")
+    if flag is not None:
+        return flag=="1"
+    from runtime_config import DATA_DIR
+    return (DATA_DIR.resolve()==Path("/var/lib/vpn4us-test/data")
+            and os.environ.get("VPN4US_PAYMENT_MODE")=="test")
+
+
+def dynamic_routes(inbounds):
+    """Full native panel inventory; no dependence on tags or saved ID lists."""
+    if not isinstance(inbounds, list):
+        raise InboundPolicyError("Список inbound не подтверждён")
+    seen=set()
+    selected=[]
+    for row in inbounds:
+        if not isinstance(row, dict):
+            raise InboundPolicyError("Некорректный inbound")
+        iid=_id(row.get("id"))
+        if iid in seen or type(row.get("enable")) is not bool:
+            raise InboundPolicyError("Состояние inbound не подтверждено")
+        seen.add(iid)
+        if not isinstance(row.get("protocol"),str):
+            raise InboundPolicyError("Протокол inbound не подтверждён")
+        if row["protocol"] != "vless":
+            continue
+        if type(row.get("excludeFromSub")) is not bool:
+            raise InboundPolicyError("Видимость inbound не подтверждена")
+        if row["enable"] and not row["excludeFromSub"]:
+            selected.append(iid)
+    return sorted(selected)
+
+
 def select_for_server(db_path, server_id, current_inbounds):
+    if dynamic_enabled():
+        selected=dynamic_routes(current_inbounds)
+        if not selected:
+            raise NoVisibleRoutes("Нет активных видимых VLESS подключений")
+        return selected
     policy = get_policy(db_path, server_id)
     return select_inbounds(policy, current_inbounds)
+
+
+def select_for_restore(db_path, server_id, current_inbounds, historical_ids):
+    """Retain the original membership, not the current set for new purchases.
+
+    For legacy rules preserve the previous strict behavior. For explicit IDs,
+    adding a new route to sales must not silently add it to an archived key.
+    Disabled/missing originals still require manual review until the panel's
+    disabled-inbound reattachment behavior has been verified.
+    """
+    if dynamic_enabled():
+        # Snapshot validation concerns the original identity, not visibility.
+        dynamic_routes(current_inbounds)
+        wanted=[_id(i) for i in historical_ids]
+        if not wanted or len(wanted)!=len(set(wanted)):
+            raise InboundPolicyError("Исходные привязки не подтверждены")
+        rows={_id(r["id"]):r for r in current_inbounds}
+        if any(i not in rows or rows[i]["protocol"]!="vless" for i in wanted):
+            raise InboundPolicyError("Исходная привязка отсутствует или изменилась")
+        return sorted(wanted)
+    policy = get_policy(db_path, server_id)
+    if not policy or policy["mode"] != "manual":
+        return select_inbounds(policy, current_inbounds)
+    wanted = [_id(i) for i in historical_ids]
+    if not wanted or len(wanted) != len(set(wanted)):
+        raise InboundPolicyError("Исходные привязки не подтверждены")
+    eligible = set(select_matching_inbounds(policy, current_inbounds, include_disabled=False))
+    if not set(wanted) <= eligible:
+        raise InboundPolicyError("Исходное подключение отключено или не разрешено")
+    # Use the original IDs and minimum=1, not the sales minimum or newly
+    # authorized routes. This only validates; it does not change policy.
+    return select_inbounds({"mode":"manual","inbound_ids":wanted,"minimum_count":1},
+                           current_inbounds)
