@@ -58,7 +58,7 @@ class RestoreTests(unittest.TestCase):
         self.api.get_inbounds.side_effect=lambda **kw:self.inventory()
         self.api.get_inbound.side_effect=lambda iid:next(r for r in self.inventory() if r["id"]==iid)
         self.factory=Mock(return_value=self.api)
-        policy=patch("expired_key_restore.select_for_server",return_value=[3,4])
+        policy=patch("expired_key_restore.select_for_restore",return_value=[3,4])
         self.policy=policy.start()
         self.addCleanup(policy.stop)
 
