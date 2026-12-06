@@ -115,6 +115,26 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan['would_remove'], 0)
         self.assertEqual(plan['details'][0]['add'], [101])
 
+    def test_explicit_policy_hiding_and_renaming_do_not_detach(self):
+        save_policy(self.dbpath,16,{"mode":"manual","inbound_ids":[92,100],"minimum_count":1})
+        self.inbounds[0]["tag"]="renamed"
+        self.inbounds[0]["excludeFromSub"]=True
+        self.inbounds[1]["excludeFromSub"]=False
+        plan=build_plan(self.dbpath,16,self.inbounds)
+        self.assertEqual(plan["would_remove"],0)
+        self.assertEqual(plan["would_add"],0)
+        self.assertEqual(plan["safe_to_plan"],1)
+        self.inbounds[0]["enable"]=False
+        plan=build_plan(self.dbpath,16,self.inbounds)
+        self.assertEqual(plan["retained_disabled"],1)
+        self.assertEqual(plan["would_remove"],0)
+
+    def test_explicit_policy_missing_recorded_id_requires_review(self):
+        save_policy(self.dbpath,16,{"mode":"manual","inbound_ids":[100],"minimum_count":1})
+        plan=build_plan(self.dbpath,16,self.inbounds)
+        self.assertEqual(plan["needs_manual_review"],1)
+        self.assertEqual(plan["would_remove"],0)
+
     def test_removed_group_marker_detaches_only_managed(self):
         self.inbounds[0]['tag']='server-a'
         plan=build_plan(self.dbpath,16,self.inbounds)
