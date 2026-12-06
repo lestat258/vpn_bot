@@ -241,6 +241,16 @@ def select_for_restore(db_path, server_id, current_inbounds, historical_ids):
     Disabled/missing originals still require manual review until the panel's
     disabled-inbound reattachment behavior has been verified.
     """
+    if dynamic_enabled():
+        # Snapshot validation concerns the original identity, not visibility.
+        dynamic_routes(current_inbounds)
+        wanted=[_id(i) for i in historical_ids]
+        if not wanted or len(wanted)!=len(set(wanted)):
+            raise InboundPolicyError("Исходные привязки не подтверждены")
+        rows={_id(r["id"]):r for r in current_inbounds}
+        if any(i not in rows or rows[i]["protocol"]!="vless" for i in wanted):
+            raise InboundPolicyError("Исходная привязка отсутствует или изменилась")
+        return sorted(wanted)
     policy = get_policy(db_path, server_id)
     if not policy or policy["mode"] != "manual":
         return select_inbounds(policy, current_inbounds)
