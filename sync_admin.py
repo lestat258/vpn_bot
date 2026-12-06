@@ -29,7 +29,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "SERVER_UNVERIFIED":"Панель не проверена","IDENTITY_INCOMPLETE":"Неполная идентификация",
         "IDENTITY_CONFLICT":"Конфликт идентификации","ABSENT_ON_CHECKED_PANELS":"Нет на проверенных панелях",
         "UNLINKED_USER_PREFIX_REVIEW":"Неопознанный user/site","UNLINKED_OTHER_PREFIX_PROTECT":"Личный/неопознанный: защищён",
-        "TRAFFIC_COUNTER_DECREASED":"Счётчик трафика уменьшился","EXPIRY_UNSUPPORTED":"Неподдерживаемый срок",
+        "TRAFFIC_UNAVAILABLE":"Трафик не получен","TRAFFIC_COUNTER_DECREASED":"Счётчик трафика уменьшился","EXPIRY_UNSUPPORTED":"Неподдерживаемый срок",
         "WOULD_ARCHIVE":"Можно архивировать","ARCHIVED":"Архивирован","DEFERRED":"Отложен",
         "OK":"Выполнено","PARTIAL":"Частичная проверка","BUSY":"Уже выполняется","DISABLED":"Выключено",
         "PREVIEW":"Предпросмотр","APPLY":"Применение",

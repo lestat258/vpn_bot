@@ -8,7 +8,7 @@ from pathlib import Path
 from contextlib import closing
 from inbound_policy import (
     InboundPolicyError, ensure_schema, get_policy, save_policy, select_inbounds,
-    select_for_server,
+    select_for_server, select_for_restore,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -94,6 +94,31 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(xs=xs), self.assertRaises(InboundPolicyError):
                 select_inbounds({'mode':'manual','inbound_ids':xs}, INBOUNDS)
 
+    def test_explicit_ids_ignore_tags_keep_disabled_and_require_visible_route(self):
+        rows = [dict(id=92,tag="renamed",enable=False,protocol="vless",excludeFromSub=False),
+                dict(id=100,tag="without-marker",enable=True,protocol="vless",excludeFromSub=False),
+                dict(id=95,tag="service--1",enable=True,protocol="vless",excludeFromSub=True)]
+        save_policy(self.db,16,{"mode":"manual","inbound_ids":[92,100],"minimum_count":1})
+        self.assertEqual(select_for_server(self.db,16,rows),[100])
+        rows[0]["enable"]=True
+        rows[0]["excludeFromSub"]=True
+        self.assertEqual(select_for_server(self.db,16,rows),[92,100])
+        rows[1]["excludeFromSub"]=True
+        with self.assertRaisesRegex(InboundPolicyError,"Нет видимых"):
+            select_for_server(self.db,16,rows)
+
+    def test_restore_keeps_original_active_memberships_not_new_sales_routes(self):
+        rows=[dict(id=i,enable=True,protocol="vless",excludeFromSub=False)
+              for i in (92,100,102)]
+        save_policy(self.db,16,{"mode":"manual","inbound_ids":[92,100,102],"minimum_count":2})
+        self.assertEqual(select_for_restore(self.db,16,rows,(100,)),[100])
+        self.assertEqual(select_for_server(self.db,16,rows),[92,100,102])
+        rows[1]["enable"]=False
+        with self.assertRaises(InboundPolicyError):
+            select_for_restore(self.db,16,rows,(100,))
+        with self.assertRaises(InboundPolicyError):
+            select_for_restore(self.db,16,rows,(95,))
+
     def test_routes_and_templates(self):
         tree = ast.parse((ROOT/'admin_modules/servers.py').read_text(encoding='utf-8'))
         funs = {n.name:n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef,ast.AsyncFunctionDef))}
@@ -103,7 +128,7 @@ class PolicyTests(unittest.TestCase):
             self.assertIn('inbound', code)
         post = ast.unparse(funs['stage4_save_inbounds'])
         self.assertIn('compare_digest', post)
-        self.assertIn('save_policy', post)
+        self.assertIn('save_selection', post)
         from jinja2 import Environment
         Environment(autoescape=True).parse((ROOT/'templates/server_inbounds.html').read_text(encoding='utf-8'))
         code = (ROOT/'services/xui_client.py').read_text(encoding='utf-8')

@@ -1,26 +1,84 @@
 <script>
-/* Never reopen the keyboard on page entry or history restoration.
-   Preserve focus during user input, keyboard navigation and explicit editing. */
+/* Install before body parsing. Only an explicit edit gesture authorizes
+   focus on editable fields. Keep login/password autocomplete semantics. */
 (function(){
-    const editable = 'input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),textarea,[contenteditable="true"],[contenteditable="plaintext-only"]';
-    let interacted = false;
-    const markInteraction = event => { if (event.isTrusted) interacted = true; };
-    for (const type of ["pointerdown","touchstart","keydown","click"]) {
-        document.addEventListener(type, markInteraction, {capture:true, passive:true});
+    "use strict";
+    const editable='input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),textarea,[contenteditable="true"],[contenteditable="plaintext-only"]';
+    const filter="[data-filter-search]";
+    let allowed=null, tab=false, command=false, timer=0, entered=false;
+
+    function field(target){
+        if(!target || !target.closest)return null;
+        return target.closest(editable) || target.closest("label")?.control || null;
+    }
+    function isEditable(el){return !!(el && el.matches(editable));}
+    function clearIntent(){
+        clearTimeout(timer);
+        allowed=null;tab=false;command=false;
+    }
+    function expire(){clearTimeout(timer);timer=setTimeout(clearIntent,500);}
+    function unlock(el){
+        if(el.matches(filter))el.readOnly=false;
+    }
+    function lockFilters(){
+        document.querySelectorAll(filter).forEach(el=>{el.readOnly=true;});
     }
     function blurEditable(){
         const active=document.activeElement;
-        if(active && active.matches(editable)) active.blur();
+        if(isEditable(active))active.blur();
     }
-    function restoreWithoutFocus(){
-        if(!interacted) blurEditable();
-        requestAnimationFrame(()=>{if(!interacted) blurEditable();});
+    function gesture(event){
+        if(!event.isTrusted)return;
+        const el=field(event.target);
+        if(isEditable(el)){
+            allowed=el;
+            tab=false;command=false;
+            entered=true;
+            unlock(el);
+            expire();
+        }
     }
+    for(const type of ["pointerdown","touchstart","mousedown"]){
+        document.addEventListener(type,gesture,{capture:true,passive:true});
+    }
+    document.addEventListener("click",event=>{
+        if(!event.isTrusted)return;
+        gesture(event);
+        if(event.target.closest("button,[role=button]")){
+            // Explicit editing/formatting buttons may focus their own editor.
+            command=true;
+            expire();
+        }
+    },true);
+    document.addEventListener("keydown",event=>{
+        if(!event.isTrusted)return;
+        if(event.key==="Tab"){
+            tab=true;allowed=null;command=false;expire();
+        }
+    },true);
+    document.addEventListener("focus",event=>{
+        const el=event.target;
+        if(!isEditable(el))return;
+        if(el===allowed || tab || command){
+            entered=true;
+            unlock(el);
+            clearIntent();
+            return;
+        }
+        // Also catches late browser autofill/history focus, not just page load.
+        if(el.matches(filter))el.readOnly=true;
+        el.blur();
+    },true);
+    document.addEventListener("blur",event=>{
+        if(event.target.matches?.(filter))event.target.readOnly=true;
+    },true);
     window.addEventListener("pagehide",()=>{
-        blurEditable();
-        interacted=false;
+        clearIntent();entered=false;blurEditable();lockFilters();
     });
-    window.addEventListener("pageshow",restoreWithoutFocus);
-    restoreWithoutFocus();
+    window.addEventListener("pageshow",event=>{
+        if(event.persisted){clearIntent();entered=false;}
+        if(!entered){blurEditable();lockFilters();}
+        requestAnimationFrame(()=>{if(!entered){blurEditable();lockFilters();}});
+    });
 })();
 </script>

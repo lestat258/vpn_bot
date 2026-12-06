@@ -25,7 +25,7 @@ class RecoveryTests(unittest.TestCase):
             db.execute("UPDATE subscriptions SET end_date=?,traffic_used_gb=?",
                        (datetime.fromtimestamp(self.expiry/1000,timezone.utc).isoformat(),fixture.used/1024**3))
         self.addCleanup(patch.stopall)
-        patch("missing_key_restore.select_for_server",return_value=[3,4]).start()
+        patch("missing_key_restore.select_for_restore",return_value=[3,4]).start()
         patch.dict(os.environ,{"VPN4US_MISSING_RESTORE_ACTIVATED":"1"}).start()
         self.posts=0
         self.fail=False

@@ -14,7 +14,7 @@ from urllib.parse import quote
 from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
 from subscription_renewal import renewal_lock, DAY_MS, client_state
 from admin_key_edit import assert_supported
-from inbound_policy import select_for_server
+from inbound_policy import select_for_restore
 
 
 def ensure_schema(db):
@@ -181,7 +181,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                     finally:
                         other.session.close()
             # Do not silently relocate a subscription to different inbounds.
-            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+            if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
                 raise ValueError("Inbound policy changed; restore requires review")
             expiry_ms=now+days*DAY_MS
             from subscription_expiry_evidence import next_end,record

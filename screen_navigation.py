@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from weakref import WeakValueDictionary
 from runtime_config import DATA_DIR, DB_PATH
-from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup
+from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup, PURCHASE_NOTICE_PREFIXES
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply
 
@@ -20,7 +20,7 @@ LOG=logging.getLogger(__name__)
 
 def significant_message(message):
     text=getattr(message,"text",None) or getattr(message,"caption",None) or ""
-    if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES):
+    if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES + PURCHASE_NOTICE_PREFIXES):
         return True
     if durable_install_markup(message):
         return True

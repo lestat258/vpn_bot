@@ -1,8 +1,4 @@
-"""Per-server fail-closed inbound selection. No network access or Xray side effects.
-
-Version 1 intentionally controls selection only. VPNService must be integrated and
-its multi-inbound fulfillment verified separately before real user activation.
-"""
+"""Explicit per-server issuance membership policy. Native panel visibility is separate."""
 import json
 import re
 import sqlite3
@@ -156,10 +152,22 @@ def select_inbounds(policy, inbounds):
     """Strict ACTIVE selection for new subscriptions; enforce sales minimum."""
     p = validate_policy(policy)
     selected = select_matching_inbounds(p, inbounds, include_disabled=False)
-    if p['mode'] == 'manual' and len(selected) != len(p['inbound_ids']):
-        raise InboundPolicyError('Часть выбранных inbound отсутствует, исключена или отключена')
+    if p['mode'] == 'manual':
+        eligible = select_matching_inbounds(p, inbounds, include_disabled=True)
+        if set(eligible) != set(p['inbound_ids']):
+            raise InboundPolicyError('Часть выбранных inbound отсутствует или исключена')
     if len(selected) < p['minimum_count']:
         raise InboundPolicyError('Недостаточно доступных inbound по выбранному правилу')
+    rows = [r for r in inbounds if _id(r['id']) in selected]
+    if any(r.get('protocol', 'vless') != 'vless' for r in rows):
+        raise InboundPolicyError('Выдача поддерживает только VLESS')
+    # Older panels have no visibility field. If present, require complete
+    # boolean evidence and at least one visible active route for a new key.
+    if any('excludeFromSub' in r for r in rows):
+        if any(type(r.get('excludeFromSub')) is not bool for r in rows):
+            raise InboundPolicyError('Видимость подключений не подтверждена')
+        if all(r['excludeFromSub'] for r in rows):
+            raise InboundPolicyError('Нет видимых подключений для новой подписки')
     return selected
 
 
@@ -188,3 +196,26 @@ def save_policy(db_path, server_id, policy):
 def select_for_server(db_path, server_id, current_inbounds):
     policy = get_policy(db_path, server_id)
     return select_inbounds(policy, current_inbounds)
+
+
+def select_for_restore(db_path, server_id, current_inbounds, historical_ids):
+    """Retain the original membership, not the current set for new purchases.
+
+    For legacy rules preserve the previous strict behavior. For explicit IDs,
+    adding a new route to sales must not silently add it to an archived key.
+    Disabled/missing originals still require manual review until the panel's
+    disabled-inbound reattachment behavior has been verified.
+    """
+    policy = get_policy(db_path, server_id)
+    if not policy or policy["mode"] != "manual":
+        return select_inbounds(policy, current_inbounds)
+    wanted = [_id(i) for i in historical_ids]
+    if not wanted or len(wanted) != len(set(wanted)):
+        raise InboundPolicyError("Исходные привязки не подтверждены")
+    eligible = set(select_matching_inbounds(policy, current_inbounds, include_disabled=False))
+    if not set(wanted) <= eligible:
+        raise InboundPolicyError("Исходное подключение отключено или не разрешено")
+    # Use the original IDs and minimum=1, not the sales minimum or newly
+    # authorized routes. This only validates; it does not change policy.
+    return select_inbounds({"mode":"manual","inbound_ids":wanted,"minimum_count":1},
+                           current_inbounds)

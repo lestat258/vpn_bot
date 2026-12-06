@@ -24,17 +24,32 @@ def lab_http_allowed(path, url):
             and url.rstrip("/") == "http://127.0.0.1:18253/vpn4us-lab")
 
 
+def identity_row(db, subscription_id, owner):
+    """Read-only authority: a unique DB subscription, not native issuance."""
+    from admin_key_removal import blocked
+    if blocked(db, subscription_id):
+        return None
+    row = db.execute("""
+        SELECT s.xui_email,s.xui_client_uid,s.xui_subid,v.url,v.api_token
+        FROM subscriptions s JOIN servers v ON v.id=s.server_id
+        JOIN users u ON u.telegram_id=s.telegram_id
+        WHERE s.id=? AND s.telegram_id=?
+          AND v.is_active=1 AND COALESCE(u.is_blocked,0)=0
+    """, (subscription_id, owner)).fetchone()
+    if not row or not all(isinstance(v,str) and v for v in row):
+        return None
+    if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+        (lower(xui_email)=lower(?) OR lower(xui_client_uid)=lower(?) OR xui_subid=?)
+        LIMIT 1""",(subscription_id,*row[:3])).fetchone():
+        return None
+    return tuple(row)
+
+
 def target(path, subscription_id, owner):
     if type(subscription_id) is not int or subscription_id <= 0 or type(owner) is not int or owner <= 0:
         return None
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-        row = db.execute("""
-            SELECT s.xui_email,s.xui_client_uid,s.xui_subid,v.url,v.api_token
-            FROM subscriptions s JOIN servers v ON v.id=s.server_id
-            JOIN users u ON u.telegram_id=s.telegram_id
-            WHERE s.id=? AND s.telegram_id=? AND s.managed_by_vpn4us=1
-              AND v.is_active=1 AND COALESCE(u.is_blocked,0)=0
-        """, (subscription_id, owner)).fetchone()
+        row = identity_row(db, subscription_id, owner)
         if not row:
             return None
         key = db.execute("SELECT value FROM settings WHERE key='encryption_key'").fetchone()
