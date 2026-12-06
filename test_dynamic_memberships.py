@@ -198,3 +198,47 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(self.ids,[5])
         self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
         self.assertEqual(report["counts"].get("MATCH"),1)
+
+
+    def test_confirmed_historical_key_updates_proof_not_native_issue(self):
+        from historical_key_attestation import ensure_schema,candidate,identity_digest,confirmed_target
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            ensure_schema(db)
+            key,ids=candidate(db,1,10)
+            db.execute("INSERT INTO historical_key_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
+                       (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
+        self.assertEqual(self.sync(),(4,5))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(confirmed_target(db,1,10)[1],(4,5))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM vpn4us_issue_journal").fetchone()[0],0)
+        self.assertEqual(len(self.writes),1)
+
+    def test_unconfirmed_imported_identity_not_adopted(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM vpn4us_issue_journal")
+        with self.assertRaises(ValueError):
+            self.sync()
+        self.assertFalse(self.writes)
+
+    def test_paid_renewal_no_routes_defers_before_any_write(self):
+        from inbound_policy import RenewalDeferred
+        self.catalog={4:(True,True)}
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(RenewalDeferred):
+                renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.tracked(),[3,4])
+        with sqlite3.connect(self.path) as db:
+            self.assertFalse(blocked(db,1))
+
+    def test_verified_empty_catalog_defers_unattached_renewal(self):
+        from inbound_policy import RenewalDeferred
+        self.catalog={}
+        self.ids=[]
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(RenewalDeferred):
+                renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertFalse(self.writes)
