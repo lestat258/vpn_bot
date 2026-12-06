@@ -17,6 +17,12 @@ from pathlib import Path
 
 from payment_ledger import PaymentLedger
 
+
+class DeferredRenewal(ValueError):
+    def __init__(self,sid):
+        super().__init__("No visible routes before renewal")
+        self.sid=sid
+
 LOG = logging.getLogger(__name__)
 DEFAULT_DB = DB_PATH
 
@@ -196,6 +202,10 @@ async def _execute_order(db_path, vpn_api, payment_id, owner, tariff_id, terms, 
                         payment_id=payment_id, days_to_add=days, tariff_id=tariff_id)
         else:
             result = await vpn_api.extend_subscription(subscription_id=sid, days_to_add=days, tariff_id=tariff_id)
+    if (action=="renew" and explicit not in (None,"") and sid is not None
+            and isinstance(result,dict) and result.get("success") is False
+            and result.get("deferred")=="no_visible_routes"):
+        raise DeferredRenewal(sid)
     if not isinstance(result, dict) or result.get("success") is not True:
         raise RuntimeError("VPN operation failed or outcome unknown")
     return (sid if sid is not None else _strict_positive_int(result.get("subscription_id")),
@@ -233,7 +243,8 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         return False
 
     ledger = PaymentLedger(db_path)
-    state = await asyncio.to_thread(ledger.claim, payment_id)
+    resume_target = _verified_resume_target(obj,metadata)
+    state = await asyncio.to_thread(ledger.claim, payment_id, resume_target=resume_target)
     if state == 'done':
         return True
     if state != 'claimed':
@@ -255,6 +266,15 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
                                 refundable_purchase=(metadata.get('action') == 'new_key'
                                                      and not metadata.get('subscription_id')))
 
+    except DeferredRenewal as exc:
+        try:
+            await asyncio.to_thread(ledger.defer_no_routes,payment_id,exc.sid)
+            LOG.info('Verified renewal deferred: no visible routes')
+            return False
+        except Exception:
+            LOG.exception('Unable to safely defer renewal')
+            await asyncio.to_thread(ledger.mark_review,payment_id,'Deferral state changed')
+            return False
     except Exception as exc:
         LOG.error('VPN outcome requires reconciliation: %s', type(exc).__name__)
         try:
@@ -266,3 +286,37 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
     await _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, vpn_api, notifier,
                                      result, link, renewed, metadata, details)
     return True
+
+
+def _verified_resume_target(obj,metadata):
+    """Retry only an explicit renewal with freshly confirmed zero refunds."""
+    from decimal import Decimal
+    try:
+        if metadata.get("action")!="renew":
+            return None
+        refund=obj["refunded_amount"]
+        if refund.currency!="RUB" or Decimal(str(refund.value))!=0:
+            return None
+        return _strict_positive_int(metadata["subscription_id"])
+    except (AttributeError,KeyError,ValueError,TypeError,ArithmeticError):
+        return None
+
+
+async def drain_deferred_renewals(path,verifier,*,vpn_api=None,notifier=None):
+    """Called from existing webhook worker; provider re-verification per attempt."""
+    from inbound_policy import dynamic_enabled
+    if not dynamic_enabled():
+        return
+    ledger=PaymentLedger(path)
+    for pid in await asyncio.to_thread(ledger.due_deferred):
+        try:
+            verified,error=await verifier(pid)
+            if error is not None or not verified:
+                continue
+            obj=verified["object"]
+            if _verified_resume_target(obj,obj["metadata"]) is None:
+                continue
+            await process_verified_payment(pid,verified,db_path=path,
+                                           vpn_api=vpn_api,notifier=notifier)
+        except Exception as exc:
+            LOG.warning("Deferred renewal check unavailable: %s",type(exc).__name__)
