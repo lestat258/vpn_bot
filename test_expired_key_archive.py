@@ -59,8 +59,8 @@ class ArchiveTests(unittest.TestCase):
         self.api.get_inbound.side_effect=lambda iid:next(r for r in self.inventory() if r["id"]==iid)
         self.factory=Mock(return_value=self.api)
         self.addCleanup(patch.stopall)
-        patch("expired_key_archive.select_for_server",return_value=[3,4]).start()
-        patch("expired_key_restore.select_for_server",return_value=[3,4]).start()
+        patch("expired_key_archive.select_for_restore",return_value=[3,4]).start()
+        patch("expired_key_restore.select_for_restore",return_value=[3,4]).start()
         patch.dict(os.environ,{"VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED":"1"}).start()
 
     def inventory(self):
