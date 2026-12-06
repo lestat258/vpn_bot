@@ -12,7 +12,8 @@ from urllib.parse import quote
 from inbound_policy import dynamic_routes
 from panel_transport import inbound_snapshot
 from subscription_renewal import client_state
-from admin_key_removal import target, configured_servers, verify_memberships
+from admin_key_removal import target as native_target, configured_servers, verify_memberships
+from historical_key_attestation import confirmed_target, identity_digest, already_confirmed
 from admin_key_edit import assert_supported
 from key_inventory import identity, overlaps, index_snapshot
 
@@ -26,7 +27,7 @@ def _facts(db, sid, owner, *, renewing=False):
     from admin_key_removal import blocked as removed, pending
     from admin_key_edit import blocked as edited
     from refund_access import blocks_renewal
-    key, tracked = target(db,sid,owner)
+    key, tracked = confirmed_target(db,sid,owner)
     if (key["is_active"] != 1 or membership_held(db,sid)
             or removed(db,sid) or edited(db,sid) or blocks_renewal(db,sid)
             or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",
@@ -180,7 +181,7 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
         if (set(tracked)-set(ids)) & {r["id"] for r in final_rows}:
             raise MembershipReview("Original inbound still exists")
         with tx(path) as db:
-            if target(db,sid,owner)!=(key,tracked) or configured_servers(db)!=servers:
+            if confirmed_target(db,sid,owner)!=(key,tracked) or configured_servers(db)!=servers:
                 raise MembershipReview("Local identity changed after synchronization")
             if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
                 raise MembershipReview("Owner changed")
@@ -189,10 +190,21 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
             from refund_access import access_refund_hold
             if removed(db,sid) or edited(db,sid) or access_refund_hold(db,sid):
                 raise MembershipReview("Key became held")
+            historical=already_confirmed(db,sid)
+            if historical:
+                try:
+                    native_target(db,sid,owner)
+                except ValueError:
+                    pass
+                else:
+                    raise MembershipReview("Conflicting native and historical proof")
             db.execute("DELETE FROM subscription_inbound_memberships WHERE subscription_id=? AND server_id=?",
                        (sid,key["server_id"]))
             db.executemany("INSERT INTO subscription_inbound_memberships(subscription_id,server_id,inbound_id) VALUES(?,?,?)",
                            [(sid,key["server_id"],i) for i in ids])
+            if historical:
+                db.execute("UPDATE historical_key_attestations SET identity_digest=? WHERE subscription_id=?",
+                           (identity_digest(db,key,ids),sid))
             current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
             if not save_traffic(db,sid,new_used,current):
                 raise MembershipReview("Traffic history decreased")
