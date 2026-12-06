@@ -21,7 +21,7 @@ from admin_key_removal import configured_servers, absent_on_panel, verify_member
 from admin_key_edit import assert_supported
 from subscription_expiry_evidence import reference,require_reference,candidates as possible_epochs
 from expired_key_restore import FIELDS, snapshot_payload, state
-from inbound_policy import select_for_server
+from inbound_policy import select_for_restore
 from lifecycle_sync import eligible, setting, tx, table_exists
 from subscription_renewal import renewal_lock, DAY_MS
 
@@ -165,7 +165,7 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
         try:
             assert_supported(api)
             saved=read_snapshot(api,key,ids,limits,previous,expiry)
-            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+            if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
                 raise ValueError("Restoration policy differs")
             for server_id,url,token,_ in servers:
                 if not url or not token:
