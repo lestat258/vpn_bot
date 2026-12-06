@@ -14,7 +14,7 @@ from admin_key_removal import target,configured_servers,absent_on_panel
 from admin_key_edit import assert_supported
 from expired_key_archive import read_snapshot
 from expired_key_restore import snapshot_payload,verify_restored
-from inbound_policy import select_for_server
+from inbound_policy import select_for_restore
 from subscription_expiry_evidence import require_reference
 from subscription_renewal import renewal_lock
 
@@ -71,7 +71,7 @@ def read_backup(path,api,key,ids,limits,previous,expiry,now):
     try:
         assert_supported(api)
         saved=read_snapshot(api,key,ids,limits,previous,expiry,enabled=True)
-        if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+        if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
             raise ValueError("Inbound policy changed")
         return saved
     except Exception:
@@ -144,7 +144,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
         try:
             assert_supported(api)
             absent_everywhere(api,key,ids,servers,api_factory)
-            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+            if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
                 raise ValueError("Inbound policy changed")
             receipt={"subscription_id":sid,"expiry_ms":expiry,"server_id":key["server_id"],
                      "inbounds":list(ids),"captured_ms":saved["captured_ms"],"used_bytes":saved["used_bytes"],
@@ -165,7 +165,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                 absent_everywhere(api,key,ids,servers,api_factory)
                 if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
                     raise ValueError("Expiry crossed")
-                if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+                if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
                     raise ValueError("Inbound policy changed")
                 with tx(path) as db:
                     from refund_access import access_refund_hold
