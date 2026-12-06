@@ -108,6 +108,8 @@ class RestoreTests(unittest.TestCase):
             if endpoint.endswith("/status"):
                 return {"success":True,"obj":{"panelVersion":self.version}}
             if method=="GET":
+                if endpoint.endswith("/inbounds/list"):
+                    return {"success":True,"obj":self.inventory()}
                 return {"success":True,"obj":{"client":dict(self.client),
                     "inboundIds":attached,"usedTraffic":self.used}} if self.client else {"success":False,"obj":None}
             self.assertEqual(endpoint,"/panel/api/clients/add")
@@ -131,6 +133,8 @@ class RestoreTests(unittest.TestCase):
     def test_dynamic_restore_without_visible_routes_keeps_archive(self):
         import os
         self.inventory=lambda:[dict(id=4,enable=True,protocol="vless",excludeFromSub=True,settings={"clients":[]})]
+        old_request=self.api._request.side_effect
+        self.api._request.side_effect=lambda method,endpoint,*a,**kw: ({"success":True,"obj":self.inventory()} if endpoint.endswith("/inbounds/list") else old_request(method,endpoint,*a,**kw))
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
             with self.assertRaises(ValueError):
                 self.run_restore()
