@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru">
 <head>
     {% include "admin_focus_policy.html" %}
     <meta charset="UTF-8">
@@ -8,7 +8,7 @@
     <link rel="manifest" href="/admin-manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="/admin-icon/192.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/admin-icon/180.png">
-    <meta name="theme-color" content="#0d1117">
+    {% include "admin_theme.html" %}
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="VPN4US Admin">
 
@@ -17,66 +17,6 @@
         /* ============================================================
            ПЕРЕМЕННЫЕ ТЕМ
            ============================================================ */
-
-        [data-theme="dark"] {
-            --bg-body: #0d1117;
-            --bg-sidebar: #161b22;
-            --bg-card: #1c2333;
-            --bg-hover: #252d3f;
-            --bg-input: #0d1117;
-            --text-primary: #e6edf3;
-            --text-secondary: #8b949e;
-            --text-muted: #484f58;
-            --border-color: #30363d;
-            --accent: #58a6ff;
-            --accent-hover: #79c0ff;
-            --accent-bg: rgba(88, 166, 255, 0.12);
-            --success: #3fb950;
-            --success-bg: rgba(63, 185, 80, 0.12);
-            --warning: #d29922;
-            --warning-bg: rgba(210, 153, 34, 0.12);
-            --danger: #f85149;
-            --danger-bg: rgba(248, 81, 73, 0.12);
-            --shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
-            --scrollbar-track: #0d1117;
-            --scrollbar-thumb: #30363d;
-            --btn-bg: #21262d;
-            --btn-border: #30363d;
-            --btn-text: #c9d1d9;
-            --btn-hover-bg: #30363d;
-            --btn-hover-border: #58a6ff;
-            --logo-color: #58a6ff;
-        }
-
-        [data-theme="light"] {
-            --bg-body: #f0f2f5;
-            --bg-sidebar: #ffffff;
-            --bg-card: #ffffff;
-            --bg-hover: #f0f2f5;
-            --bg-input: #ffffff;
-            --text-primary: #1a1a2e;
-            --text-secondary: #4a4a6a;
-            --text-muted: #8a8aa8;
-            --border-color: #e4e6eb;
-            --accent: #2d7cf6;
-            --accent-hover: #1a6ad5;
-            --accent-bg: rgba(45, 124, 246, 0.08);
-            --success: #28a745;
-            --success-bg: rgba(40, 167, 69, 0.1);
-            --warning: #ffc107;
-            --warning-bg: rgba(255, 193, 7, 0.1);
-            --danger: #dc3545;
-            --danger-bg: rgba(220, 53, 69, 0.1);
-            --shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-            --scrollbar-track: #f0f2f5;
-            --scrollbar-thumb: #d0d7de;
-            --btn-bg: #f6f8fa;
-            --btn-border: #d0d7de;
-            --btn-text: #24292f;
-            --btn-hover-bg: #f3f4f6;
-            --btn-hover-border: #2d7cf6;
-            --logo-color: #2d7cf6;
-        }
 
         /* ============================================================
            БАЗОВЫЕ СТИЛИ
@@ -197,30 +137,6 @@
             font-size: 11px;
             color: var(--text-muted);
             text-align: center;
-        }
-
-        .sidebar .sidebar-footer .theme-toggle {
-            background: none !important;
-            border: none !important;
-            color: var(--text-secondary) !important;
-            cursor: pointer !important;
-            font-size: 18px !important;
-            padding: 4px 10px !important;
-            border-radius: 4px !important;
-            transition: all 0.2s ease !important;
-            display: flex !important;
-            align-items: center !important;
-            gap: 6px !important;
-        }
-
-        .sidebar .sidebar-footer .theme-toggle:hover {
-            background: var(--bg-hover) !important;
-            color: var(--text-primary) !important;
-        }
-
-        .sidebar .sidebar-footer .theme-toggle .theme-label {
-            font-size: 11px !important;
-            font-weight: 400 !important;
         }
 
         /* ============================================================
@@ -1058,15 +974,12 @@
         </div>
 
         <div class="sidebar-footer">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px;">
                 <span>
                     <i class="fas fa-circle" style="color: var(--success); font-size: 8px;"></i>
                     Система работает
                 </span>
-                <button class="theme-toggle" id="themeToggle" title="Переключить тему">
-                    <i class="fas fa-moon"></i>
-                    <span class="theme-label">Тёмная</span>
-                </button>
+                {% include "admin_theme_control.html" %}
             </div>
             <div style="margin-top: 4px; font-size: 11px;">v2.0</div>
         </div>
@@ -1078,78 +991,6 @@
     </main>
 
     <script>
-    // ============================================================
-    // УПРАВЛЕНИЕ ТЕМАМИ (правильная логика)
-    // ============================================================
-
-    (function() {
-        const html = document.documentElement;
-        const themeToggle = document.getElementById('themeToggle');
-        const icon = themeToggle ? themeToggle.querySelector('i') : null;
-        const label = themeToggle ? themeToggle.querySelector('.theme-label') : null;
-
-        function setTheme(theme) {
-            html.setAttribute('data-theme', theme);
-            localStorage.setItem('vpn-admin-theme', theme);
-            updateUI(theme);
-        }
-
-        // Показываем противоположную тему (куда можно переключиться)
-        function updateUI(currentTheme) {
-            if (!icon || !label) return;
-            if (currentTheme === 'dark') {
-                // Сейчас темная → показываем солнце (переключиться на светлую)
-                icon.className = 'fas fa-sun';
-                label.textContent = 'Светлая';
-            } else {
-                // Сейчас светлая → показываем луну (переключиться на темную)
-                icon.className = 'fas fa-moon';
-                label.textContent = 'Тёмная';
-            }
-        }
-
-        function toggleTheme() {
-            const current = html.getAttribute('data-theme') || 'dark';
-            const next = current === 'dark' ? 'light' : 'dark';
-            setTheme(next);
-        }
-
-        function getSystemTheme() {
-            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                return 'dark';
-            }
-            return 'light';
-        }
-
-        function initTheme() {
-            const saved = localStorage.getItem('vpn-admin-theme');
-            if (saved) {
-                setTheme(saved);
-            } else {
-                setTheme(getSystemTheme());
-            }
-        }
-
-        if (themeToggle) {
-            themeToggle.addEventListener('click', toggleTheme);
-        }
-
-        if (window.matchMedia) {
-            const media = window.matchMedia('(prefers-color-scheme: dark)');
-            media.addEventListener('change', function(e) {
-                if (!localStorage.getItem('vpn-admin-theme')) {
-                    setTheme(e.matches ? 'dark' : 'light');
-                }
-            });
-        }
-
-        initTheme();
-
-        window.toggleTheme = toggleTheme;
-        window.setTheme = setTheme;
-
-    })();
-
     // ============================================================
     // УПРАВЛЕНИЕ САЙДБАРОМ
     // ============================================================
