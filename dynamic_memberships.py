@@ -9,7 +9,7 @@ import sqlite3
 from contextlib import closing
 from urllib.parse import quote
 
-from inbound_policy import dynamic_routes
+from inbound_policy import dynamic_routes, RenewalDeferred
 from panel_transport import inbound_snapshot
 from subscription_renewal import client_state
 from admin_key_removal import target as native_target, configured_servers, verify_memberships
@@ -145,6 +145,8 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
     if previous is not None and (not isinstance(previous,(int,float)) or previous<0
                                 or used+1<round(previous*1024**3)):
         raise MembershipReview("Traffic decreased")
+    if not visible and renewing:
+        raise RenewalDeferred("No visible routes before renewal")
     add,desired=_plan(tracked,actual,rows,visible)
     if not add and actual==tracked:
         return actual
