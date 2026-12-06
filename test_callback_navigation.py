@@ -58,6 +58,26 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handler.await_count, before)
         event.answer.assert_awaited_once_with(guard.STALE, show_alert=True)
 
+    async def test_purchase_notice_opens_profile_and_is_preserved(self):
+        value = "notice_admin_user_123"
+        for title in ("Новая покупка", "Продление подписки"):
+            self.message.text = title + "\n\nПользователь: ID 123"
+            self.message.reply_markup = self.keyboard(value)
+            await self.dispatch(self.event(value))
+            decoded = self.handler.await_args.args[0]
+            self.assertEqual(decoded.data, "user_123")
+            self.assertTrue(nav.significant_message(decoded.message))
+            self.message.answer.return_value = self.message.model_copy(update={"message_id": 8})
+            await nav._render_screen(decoded.message, "Карточка пользователя")
+            self.message.edit_text.assert_not_awaited()
+            self.message.delete.assert_not_awaited()
+        self.assertEqual(self.handler.await_count, 2)
+        await self.rejected(self.event(value, from_user=Object(id=43)))
+        self.message.text = "Обычное сообщение"
+        await self.rejected(self.event(value))
+        self.message.text = "Новая покупка\n\nПользователь: ID 123"
+        await self.rejected(self.event("notice_admin_user_456"))
+
     async def test_current_decoded_for_existing_handlers(self):
         token, other = self.publish("admin_balance_apply_test", "user_balance_42")
         await self.dispatch(self.event(token))
