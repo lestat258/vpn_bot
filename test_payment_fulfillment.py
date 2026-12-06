@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from payment_fulfillment import process_verified_payment
+from payment_fulfillment import process_verified_payment, drain_deferred_renewals
 
 
 class FakeVpn:
@@ -237,6 +237,53 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((vpn.extend_count,vpn.create_count),(0,0))
         # A new independent purchase is still allowed.
         self.assertTrue(await self.run_payment('new1',self.payload('new1'),FakeVpn(existing_id=8)))
+
+    async def test_verified_renewal_deferred_and_resumed_once(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        class DeferredVpn(FakeVpn):
+            ready=False
+            async def extend_subscription(self,**kwargs):
+                if not self.ready:
+                    return {"success":False,"deferred":"no_visible_routes"}
+                return await super().extend_subscription(**kwargs)
+        vpn=DeferredVpn()
+        payload=self.payload("renew1","renew",7)
+        payload["object"]["refunded_amount"]=SimpleNamespace(currency="RUB",value="0.00")
+        self.assertFalse(await self.run_payment("renew1",payload,vpn))
+        self.assertEqual(self.row("renew1"),("pending","not_started",None))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT last_error FROM payment_processing WHERE payment_id='renew1'").fetchone()[0],
+                             "waiting_visible_routes:7")
+            db.execute("UPDATE payment_processing SET updated_at=datetime('now','-6 minutes')")
+        vpn.ready=True
+        async def verify(pid):
+            self.assertEqual(pid,"renew1")
+            return payload,None
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            await drain_deferred_renewals(self.path,verify,vpn_api=vpn,notifier=self.notify)
+            await drain_deferred_renewals(self.path,verify,vpn_api=vpn,notifier=self.notify)
+        self.assertEqual(self.row("renew1"),("paid","done",7))
+        self.assertEqual(vpn.extend_count,1)
+        self.assertEqual(vpn.create_count,0)
+
+    async def test_deferred_refund_or_wrong_target_cannot_resume(self):
+        from types import SimpleNamespace
+        class DeferredVpn(FakeVpn):
+            async def extend_subscription(self,**kwargs):
+                return {"success":False,"deferred":"no_visible_routes"}
+        original=self.payload("renew1","renew",7)
+        self.assertFalse(await self.run_payment("renew1",original,DeferredVpn()))
+        vpn=FakeVpn()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2099-12-01','other')")
+        for target,amount in ((7,"120.00"),(8,"0.00")):
+            payload=self.payload("renew1","renew",target)
+            payload["object"]["refunded_amount"]=SimpleNamespace(currency="RUB",value=amount)
+            self.assertFalse(await self.run_payment("renew1",payload,vpn))
+        self.assertEqual(vpn.extend_count,0)
+        self.assertEqual(self.row("renew1"),("pending","not_started",None))
 
     async def test_error_marks_review_and_never_retries(self):
         vpn = FakeVpn(raise_error=True)
