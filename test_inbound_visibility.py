@@ -130,3 +130,31 @@ class VisibilityTests(unittest.TestCase):
         result=json.dumps(self.view())
         for secret in ("uuid","user","token","subId"):
             self.assertNotIn(secret,result)
+
+
+    def test_both_admins_share_service_and_require_confirmation(self):
+        import ast
+        root=Path(__file__).resolve().parent
+        for file,name in (("admin_modules/servers.py","change_inbound_visibility"),
+                          ("handlers/admin_servers.py","inbound_visibility_action")):
+            tree=ast.parse((root/file).read_text())
+            function=next(n for n in ast.walk(tree)
+                          if isinstance(n,ast.AsyncFunctionDef) and n.name==name)
+            code=ast.unparse(function)
+            self.assertIn("from inbound_visibility import",code)
+            self.assertIn("change_visibility",code)
+            self.assertIn("revision",code)
+            self.assertNotIn("/panel/api/",code)
+            if file.startswith("admin_modules"):
+                self.assertIn("check_auth",code)
+                self.assertIn("compare_digest",code)
+            else:
+                self.assertIn("ADMIN_ID",code)
+                self.assertIn("iv_apply_",code)
+        from jinja2 import Environment
+        template=(root/"templates/server_inbounds.html").read_text()
+        Environment(autoescape=True).parse(template)
+        self.assertIn('name="revision"',template)
+        self.assertIn('name="csrf"',template)
+        self.assertIn("return confirm(",template)
+        self.assertIn("/servers/inbounds/",(root/"templates/servers.html").read_text())
