@@ -275,6 +275,34 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             api.session.close()
 
 
+def sync_historical_traffic(path,sid,owner,api_factory,expected_servers):
+    """Imported DB keys may contribute verified counters, never panel writes."""
+    from subscription_traffic import identity_row, verified_usage
+    with renewal_lock(path,sid):
+        with closing(sqlite3.connect(path,timeout=10)) as db:
+            row=identity_row(db,sid,owner)
+            if row is None or configured_servers(db)!=expected_servers:
+                return "TRAFFIC_UNAVAILABLE"
+        email,uid,subid,url,token=row
+        api=api_factory(url=url,api_token=token)
+        try:
+            reply=api._request("GET","/panel/api/clients/get/"+quote(email,safe=""),retries=1)
+            used=verified_usage(reply,email,uid,subid)
+        finally:
+            api.session.close()
+        if used is None:
+            return "TRAFFIC_UNAVAILABLE"
+        with tx(path) as db:
+            if identity_row(db,sid,owner)!=row or configured_servers(db)!=expected_servers:
+                return "TRAFFIC_UNAVAILABLE"
+            current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=? AND telegram_id=?",(sid,owner)).fetchone()
+            if current is None:
+                return "TRAFFIC_UNAVAILABLE"
+            if not save_traffic(db,sid,used,current[0]):
+                return "TRAFFIC_COUNTER_DECREASED"
+        return "MATCH_HISTORICAL"
+
+
 def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
     if api_factory is None:
         from xui_client import XUIClient
@@ -338,6 +366,11 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             elif archived in ("archived","archiving","restoring","review"):
                 status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
                         "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
+            if status=="MATCH_HISTORICAL" and row["is_active"]==1:
+                try:
+                    status=sync_historical_traffic(path,sid,row["telegram_id"],api_factory,servers)
+                except Exception:
+                    status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
                     status=reconcile_one(path,sid,row["telegram_id"],api_factory,
