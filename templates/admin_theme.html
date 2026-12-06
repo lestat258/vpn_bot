@@ -8,11 +8,11 @@
     const key = "vpn-admin-theme-mode";
     const media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     const allowed = value => ["system", "light", "dark"].includes(value);
-    function readMode() {
+    function readMode(fallback = "system") {
         try {
             const saved = localStorage.getItem(key);
             return allowed(saved) ? saved : "system";
-        } catch (_) { return "system"; }
+        } catch (_) { return fallback; }
     }
     let mode = readMode();
     function apply() {
@@ -41,8 +41,9 @@
     window.addEventListener("storage", event => {
         if (event.key === key || event.key === null) { mode = readMode(); apply(); }
     });
-    window.addEventListener("pageshow", apply);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) apply(); });
+    function resume() { mode = readMode(mode); apply(); }
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) resume(); });
 })();
 </script>
 <style>
