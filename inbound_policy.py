@@ -14,6 +14,14 @@ class InboundPolicyError(ValueError):
     pass
 
 
+class NoVisibleRoutes(InboundPolicyError):
+    """A complete, valid catalog contains no public active routes."""
+
+
+class RenewalDeferred(ValueError):
+    """No VPN write has been attempted; safe to defer paid fulfillment."""
+
+
 def ensure_schema(db_path):
     with closing(sqlite3.connect(str(db_path), timeout=15)) as con, con:
         con.execute('''
@@ -227,7 +235,7 @@ def select_for_server(db_path, server_id, current_inbounds):
     if dynamic_enabled():
         selected=dynamic_routes(current_inbounds)
         if not selected:
-            raise InboundPolicyError("Нет активных видимых VLESS подключений")
+            raise NoVisibleRoutes("Нет активных видимых VLESS подключений")
         return selected
     policy = get_policy(db_path, server_id)
     return select_inbounds(policy, current_inbounds)
