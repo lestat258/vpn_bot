@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from inbound_policy import save_policy
-from inbound_visibility import inventory, change_visibility, VisibilityError
+from inbound_policy import save_policy, get_policy, select_for_server
+from inbound_visibility import inventory, change_visibility, save_selection, VisibilityError
 
 
 def client(email="user", uid="uuid", subid="sub"):
@@ -158,3 +158,42 @@ class VisibilityTests(unittest.TestCase):
         self.assertIn('name="csrf"',template)
         self.assertIn("return confirm(",template)
         self.assertIn("/servers/inbounds/",(root/"templates/servers.html").read_text())
+
+
+    def test_confirmed_legacy_migration_preserves_disabled_membership(self):
+        save_policy(self.db,1,dict(mode="group",group_number=1,minimum_count=1))
+        self.panel.rows[1]["tag"]="a--1"
+        self.panel.rows[2]["tag"]="b--1"
+        self.panel.rows[1]["enable"]=False
+        view=self.view()
+        self.assertEqual([i["id"] for i in view["inbounds"] if i["eligible"]],[1,2])
+        save_selection(self.db,1,[1,2],view["revision"],api_factory=self.factory)
+        self.assertEqual(get_policy(self.db,1)["inbound_ids"],[1,2])
+        self.assertEqual(get_policy(self.db,1)["mode"],"manual")
+        self.panel.rows[2]["tag"]="renamed"
+        self.assertEqual(select_for_server(self.db,1,list(self.panel.rows.values())),[2])
+        self.assertFalse(self.panel.writes)
+
+    def test_selection_rejects_removing_recorded_route_and_hidden_new_route(self):
+        with self.assertRaisesRegex(VisibilityError,"сохранёнными привязками"):
+            save_selection(self.db,1,[2],self.view()["revision"],api_factory=self.factory)
+        with self.assertRaisesRegex(VisibilityError,"скрытое"):
+            save_selection(self.db,1,[1,2,3],self.view()["revision"],api_factory=self.factory)
+        self.assertEqual(get_policy(self.db,1)["inbound_ids"],[1,2])
+        self.assertFalse(self.panel.writes)
+
+    def test_selection_adds_visible_id_without_touching_panel(self):
+        self.panel.rows[3]["excludeFromSub"]=False
+        save_selection(self.db,1,[1,2,3],self.view()["revision"],api_factory=self.factory)
+        self.assertEqual(get_policy(self.db,1)["inbound_ids"],[1,2,3])
+        self.assertFalse(self.panel.writes)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM subscription_inbound_memberships").fetchone()[0],2)
+
+    def test_selection_changes_invalidate_visibility_confirmation(self):
+        old=self.view()["revision"]
+        self.panel.rows[3]["excludeFromSub"]=False
+        save_selection(self.db,1,[1,2,3],self.view()["revision"],api_factory=self.factory)
+        with self.assertRaisesRegex(VisibilityError,"Данные изменились"):
+            self.toggle(1,True,old)
+        self.assertFalse(self.panel.writes)
