@@ -72,6 +72,39 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM missing_key_restores").fetchone(),("done",))
             self.assertEqual(db.execute("SELECT sub_url FROM subscriptions").fetchone(),("https://sub.invalid/old-sub",))
 
+    def test_dynamic_recovery_after_catalog_replacement(self):
+        self.save()
+        attached=[]
+        def inventory():
+            return [dict(id=i,enable=enabled,protocol="vless",excludeFromSub=hidden,
+                         settings={"clients":[dict(self.f.other)]+([dict(self.f.client)] if self.f.client and i in attached else [])})
+                    for i,enabled,hidden in ((4,True,False),(5,True,False),(6,True,True))]
+        self.f.inventory=inventory
+        def call(method,endpoint,data=None,**kw):
+            if endpoint.endswith("/status"):
+                return {"success":True,"obj":{"panelVersion":"3.12.0"}}
+            if method=="GET":
+                if self.f.client is None:
+                    return {"success":False,"obj":None}
+                return {"success":True,"obj":{"client":dict(self.f.client),
+                    "inboundIds":attached,"usedTraffic":self.f.used}}
+            self.assertEqual(endpoint,"/panel/api/clients/add")
+            self.assertEqual(data["inboundIds"],[4,5])
+            self.assertEqual(kw,{"retries":1})
+            self.posts+=1
+            attached.extend(data["inboundIds"])
+            self.f.client=dict(data["client"])
+            return {"success":True}
+        self.f.api._request.side_effect=call
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            receipt=self.preview()
+            self.assertEqual(receipt["inbounds"],[4,5])
+            self.assertEqual(self.apply(receipt),"MISSING_RESTORED")
+        self.assertEqual(self.f.client,self.client)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT inbound_id FROM subscription_inbound_memberships ORDER BY inbound_id")],[4,5])
+        self.assertEqual(self.posts,1)
+
     def test_unlimited_roundtrip(self):
         self.expiry=0
         self.f.client["expiryTime"]=0
