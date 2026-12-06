@@ -41,6 +41,8 @@ def ensure_schema(db):
         state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    if "operation" not in {r[1] for r in db.execute("PRAGMA table_info(lifecycle_sync_edits)")}:
+        db.execute("ALTER TABLE lifecycle_sync_edits ADD COLUMN operation TEXT NOT NULL DEFAULT 'terms'")
     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_lifecycle_sync_pending
         ON lifecycle_sync_edits(subscription_id) WHERE state IN ('applying','review')""")
 
@@ -373,6 +375,29 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                     status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
+                    from inbound_policy import dynamic_enabled
+                    if dynamic_enabled() and enabled and complete:
+                        from dynamic_memberships import reconcile_locked, MembershipReview
+                        with renewal_lock(path,sid):
+                            with closing(sqlite3.connect(path,timeout=10)) as db:
+                                db.row_factory=sqlite3.Row
+                                try:
+                                    native_key,_=target(db,sid,row["telegram_id"])
+                                except ValueError:
+                                    native_key=None
+                            if native_key:
+                                api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
+                                try:
+                                    # Existing repair cycle owns the remote mutations.
+                                    reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
+                                                     time.time_ns()//1000000)
+                                except MembershipReview:
+                                    status="MEMBERSHIP_REVIEW"
+                                finally:
+                                    api.session.close()
+                    if status=="MEMBERSHIP_REVIEW":
+                        details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
+                        continue
                     status=reconcile_one(path,sid,row["telegram_id"],api_factory,
                         allow_repair=bool(enabled and complete),expected_servers=servers)
                 except Exception:
