@@ -2,14 +2,18 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>Правила inbound — VPN Admin</title>
+{% include "admin_theme.html" %}
+{% include "admin_focus_policy.html" %}
 <style>
-body{font:16px system-ui,-apple-system,sans-serif;margin:0;background:#f5f7fb;color:#16253c;padding:1.5rem}
-main{max-width:850px;margin:auto;background:#fff;border:1px solid #dae0e8;border-radius:15px;padding:1.6rem}
-fieldset{border:1px solid #cad3df;border-radius:10px;margin:1rem 0;padding:1rem}legend{font-weight:650}
-label{display:block;margin:.65rem 0}input,select{font:inherit;padding:.5rem;border:1px solid #bbc6d5;border-radius:8px}
+body{font:16px system-ui,-apple-system,sans-serif;margin:0;background:var(--bg-body);color:var(--text-primary);padding:1.5rem}
+main{max-width:850px;margin:auto;background:var(--bg-card);border:1px solid var(--border-color);border-radius:15px;padding:1.6rem}
+fieldset{border:1px solid var(--border-color);border-radius:10px;margin:1rem 0;padding:1rem}legend{font-weight:650}
+label{display:block;margin:.65rem 0}input,select{font:inherit;padding:.5rem;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-input);color:var(--text-primary)}
 input[type=checkbox],input[type=radio]{width:auto}button{background:#225fc3;color:white;border:0;border-radius:8px;padding:.8rem 1.2rem;font:inherit}
-small,.hint{color:#576779}code{background:#edf1f5;padding:.1rem .25rem} .err{color:#9c2424}.row{padding:.55rem 0;border-bottom:1px solid #ecf0f4}
+small,.hint{color:var(--text-secondary)}code{background:var(--bg-hover);padding:.1rem .25rem} .err{color:var(--danger)}.row{padding:.55rem 0;border-bottom:1px solid var(--border-color)}
+a{color:var(--accent)}
 </style></head><body><main>
+<div style="text-align:right">{% include "admin_theme_control.html" %}</div>
 <p><a href="/servers/edit/{{ server.id }}">← Назад к серверу</a></p>
 <h1>Выбор inbound: {{ server.name | e }}</h1>
 <p>Только указанные здесь inbound будут разрешены после подключения правил к выдаче VPN. Пока этот экран сохраняет настройки, но не изменяет клиентов 3x-ui.</p>
