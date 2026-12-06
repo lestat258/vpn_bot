@@ -23,7 +23,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "EXPIRED":"Истёк","EXPIRED_CONFLICT":"Расхождение истёкшего ключа",
         "EXPIRED_ARCHIVED":"В архиве","ARCHIVE_IN_PROGRESS":"Архивирование",
         "RESTORE_IN_PROGRESS":"Восстановление","ARCHIVE_REVIEW":"Архив: требуется сверка",
-        "REPAIR_REVIEW":"Исправление: требуется сверка","HELD_OR_UNVERIFIED":"Не подтверждён",
+        "MEMBERSHIP_REVIEW":"Подключения: требуется сверка","REPAIR_REVIEW":"Исправление: требуется сверка","HELD_OR_UNVERIFIED":"Не подтверждён",
         "HISTORICAL_EXPIRY_REVIEW":"Исторический ключ: срок требует проверки",
         "MATCH_HISTORICAL":"Исторический ключ","MATCH_MANAGED":"Управляемый ключ",
         "SERVER_UNVERIFIED":"Панель не проверена","IDENTITY_INCOMPLETE":"Неполная идентификация",
