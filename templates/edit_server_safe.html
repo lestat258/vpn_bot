@@ -5,17 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>Редактирование сервера — VPN Admin</title>
+{% include "admin_theme.html" %}
+{% include "admin_focus_policy.html" %}
 <style>
-:root{font:16px system-ui,-apple-system,sans-serif;color:#15253d;background:#f5f7fb}
-body{margin:0;padding:1.5rem}main{max-width:700px;margin:0 auto;background:white;border:1px solid #dfe5ee;border-radius:16px;padding:2rem;box-shadow:0 12px 28px #16243b0b}
-h1{font-size:1.4rem;margin-top:0}a{color:#285dc4}label{display:block;margin:1rem 0 .35rem;font-weight:600}
-input{box-sizing:border-box;width:100%;font:inherit;padding:.75rem;border:1px solid #bac6d7;border-radius:9px}
-small{color:#59697e;display:block;margin-top:.4rem;line-height:1.45}
+:root{font:16px system-ui,-apple-system,sans-serif;color:var(--text-primary);background:var(--bg-body)}
+body{margin:0;padding:1.5rem}main{max-width:700px;margin:0 auto;background:var(--bg-card);border:1px solid var(--border-color);border-radius:16px;padding:2rem;box-shadow:var(--shadow)}
+h1{font-size:1.4rem;margin-top:0}a{color:var(--accent)}label{display:block;margin:1rem 0 .35rem;font-weight:600}
+input{box-sizing:border-box;width:100%;font:inherit;padding:.75rem;border:1px solid var(--border-color);border-radius:9px;background:var(--bg-input);color:var(--text-primary)}
+small{color:var(--text-secondary);display:block;margin-top:.4rem;line-height:1.45}
 button{background:#195ac5;border:0;color:white;font:inherit;font-weight:650;padding:.85rem 1.2rem;border-radius:9px;margin-top:1.4rem;cursor:pointer}
 footer{margin-top:1.25rem}
 </style>
 </head>
 <body><main>
+<div style="text-align:right">{% include "admin_theme_control.html" %}</div>
 <p><a href="/servers">← Вернуться к серверам</a></p>
 <h1>Редактирование сервера №{{ server.id }}</h1>
 <form action="/servers/edit/{{ server.id }}" method="post" autocomplete="off">
