@@ -384,7 +384,8 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                     with closing(sqlite3.connect(path,timeout=10)) as db:
                         db.row_factory=sqlite3.Row
                         try:
-                            native_key,_=target(db,sid,row["telegram_id"])
+                            from historical_key_attestation import confirmed_target
+                            native_key,_=confirmed_target(db,sid,row["telegram_id"])
                             expiry=reference(db,sid,native_key["end_date"])
                         except ValueError:
                             native_key=None
@@ -424,7 +425,8 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                             with closing(sqlite3.connect(path,timeout=10)) as db:
                                 db.row_factory=sqlite3.Row
                                 try:
-                                    native_key,tracked=target(db,sid,row["telegram_id"])
+                                    from historical_key_attestation import confirmed_target
+                                    native_key,tracked=confirmed_target(db,sid,row["telegram_id"])
                                     expiry=reference(db,sid,native_key["end_date"])
                                 except ValueError:
                                     native_key=None
