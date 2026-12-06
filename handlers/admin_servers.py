@@ -281,7 +281,7 @@ async def _visibility_screen(callback, server_id, page=0, notice=""):
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
 
 
-@router.callback_query(F.data.regexp(r"^iv_list_[1-9][0-9]*_[0-9]+$"))
+@router.callback_query(F.data.startswith("iv_list_"), F.data.regexp(r"^iv_list_[1-9][0-9]*_[0-9]+$"))
 async def inbound_visibility_list(callback: types.CallbackQuery):
     if callback.from_user.id!=ADMIN_ID:
         await callback.answer("Доступ запрещён",show_alert=True)
@@ -291,7 +291,7 @@ async def inbound_visibility_list(callback: types.CallbackQuery):
     await _visibility_screen(callback,int(sid),int(page))
 
 
-@router.callback_query(F.data.regexp(r"^iv_(ask|apply)_[1-9][0-9]*_[1-9][0-9]*_(hide|show)_[0-9a-f]{24}$"))
+@router.callback_query(F.data.startswith("iv_"), F.data.regexp(r"^iv_(ask|apply)_[1-9][0-9]*_[1-9][0-9]*_(hide|show)_[0-9a-f]{24}$"))
 async def inbound_visibility_action(callback: types.CallbackQuery):
     if callback.from_user.id!=ADMIN_ID:
         await callback.answer("Доступ запрещён",show_alert=True)
