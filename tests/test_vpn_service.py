@@ -46,6 +46,9 @@ class TestVPNService(unittest.TestCase):
                 INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
             """)
             ensure_schema(db)
+        with sqlite3.connect(self.temp_db) as db:
+            from manual_key_terms import ensure_schema as ensure_terms
+            ensure_terms(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
@@ -86,8 +89,9 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
             {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, **kwargs):
             if path == '/panel/api/clients/add':
+                self.assertEqual(kwargs.get('retries'), 1)
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
         mock_xui_instance._request.side_effect = request
