@@ -84,7 +84,18 @@ def empty(value):
     return value is None or value is False or value=="" or value==0 or value==[] or value=={}
 
 
-def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
+LEGACY_TRAFFIC_FIELDS={"auth","password","group"}
+
+
+def legacy_options(raw):
+    options={field:raw[field] for field in LEGACY_TRAFFIC_FIELDS
+             if field in raw and not empty(raw[field])}
+    if any(not isinstance(value,str) for value in options.values()):
+        raise ValueError("Invalid legacy client options")
+    return options
+
+
+def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legacy_traffic=False):
     reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""),retries=1)
     if not isinstance(reply,dict) or reply.get("success") is not True:
         raise ValueError("Client unavailable")
@@ -97,11 +108,17 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
     raw=obj["client"]
     if set(raw)-set(FIELDS)-EMPTY_FIELDS-META_FIELDS:
         raise ValueError("Unrecognized client settings")
-    if any(not empty(raw.get(field)) for field in EMPTY_FIELDS):
+    if allow_legacy_traffic and not enabled:
+        raise ValueError("Traffic-only inspection requires an enabled client")
+    allowed=LEGACY_TRAFFIC_FIELDS if allow_legacy_traffic else set()
+    custom=legacy_options(raw) if allow_legacy_traffic else {}
+    per_inbound={}
+    if any(not empty(raw.get(field)) for field in EMPTY_FIELDS-allowed):
         raise ValueError("Custom client options require review")
     if raw.get("trafficReset") not in ("never","",None) or raw.get("trafficResetDay") not in (0,1,None):
         raise ValueError("Traffic reset policy requires review")
-    if raw.get("group") not in ("",None) or raw.get("reset")!=0 or raw.get("limitHwid")!=0:
+    if (("group" not in allowed and raw.get("group") not in ("",None))
+        or raw.get("reset")!=0 or raw.get("limitHwid")!=0):
         raise ValueError("Custom group, renewal or HWID settings")
     if not all(field in raw for field in FIELDS if field!="id"):
         raise ValueError("Missing client settings")
@@ -128,7 +145,10 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
     saved["id"]=identity
     archive={"client_json":json.dumps(saved,sort_keys=True),"inbound_ids_json":json.dumps(list(ids)),
              "used_bytes":used}
-    snapshot_payload(key,archive,ids,expiry,enabled=enabled)
+    validation=dict(archive)
+    if "group" in custom:
+        validation["client_json"]=json.dumps(dict(saved,group=""),sort_keys=True)
+    snapshot_payload(key,validation,ids,expiry,enabled=enabled)
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
     for row in rows:
@@ -145,12 +165,23 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False):
                 raise ValueError("Inconsistent inbound terms")
         if item.get("flow","")!=saved["flow"]:
             raise ValueError("Per-inbound flow differs")
-        if any(not empty(item.get(field)) for field in EMPTY_FIELDS):
+        if allow_legacy_traffic:
+            options=legacy_options(item)
+            if options:
+                per_inbound[row["id"]]=options
+        elif item.get("group") not in ("",None):
+            raise ValueError("Custom inbound group")
+        if any(not empty(item.get(field)) for field in EMPTY_FIELDS-allowed):
             raise ValueError("Custom inbound client options")
         if set(item)-set(FIELDS)-EMPTY_FIELDS-META_FIELDS:
             raise ValueError("Unknown inbound client options")
         if item.get("trafficReset") not in ("never","",None) or item.get("trafficResetDay") not in (0,1,None):
             raise ValueError("Custom inbound traffic reset")
+    if custom or per_inbound:
+        # Never return a restorable payload or persist custom credentials.
+        option_digest=hashlib.sha256(json.dumps(
+            [saved,custom,per_inbound],sort_keys=True).encode()).hexdigest()
+        return {"used_bytes":used,"traffic_only":True,"option_digest":option_digest}
     return archive
 
 
