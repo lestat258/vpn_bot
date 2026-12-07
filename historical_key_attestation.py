@@ -4,6 +4,8 @@ Preview and confirmation perform read-only panel requests. Only a previously
 managed, currently enabled client with exact identity, terms and supported
 snapshot can be enrolled. The proof authorizes traffic/snapshot collection and
 operator recovery, NOT native-only deletion, archive or parameter edits.
+Legacy auth/password/group options receive a separate traffic-only proof,
+which never authorizes panel writes or recovery (including on rollback).
 """
 import argparse
 import hashlib
@@ -21,6 +23,12 @@ from subscription_expiry_evidence import compatible, reference, record
 
 def ensure_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS historical_key_attestations(
+        subscription_id INTEGER PRIMARY KEY,
+        identity_digest TEXT NOT NULL,
+        confirmed_end TEXT NOT NULL,
+        confirmed_expiry_ms INTEGER NOT NULL,
+        confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS historical_traffic_attestations(
         subscription_id INTEGER PRIMARY KEY,
         identity_digest TEXT NOT NULL,
         confirmed_end TEXT NOT NULL,
@@ -74,13 +82,15 @@ def identity_digest(db,key,ids):
                    key["xui_email"],key["xui_client_uid"],key["xui_subid"],ids,link])
 
 
-def confirmed_target(db,sid,owner):
+def confirmed_target(db,sid,owner,*,allow_traffic_only=False):
     try:
         return native_target(db,sid,owner)
     except ValueError:
-        if not table(db,"historical_key_attestations"):
-            raise
-        proof=db.execute("SELECT identity_digest FROM historical_key_attestations WHERE subscription_id=?",(sid,)).fetchone()
+        proof=None
+        if table(db,"historical_key_attestations"):
+            proof=db.execute("SELECT identity_digest FROM historical_key_attestations WHERE subscription_id=?",(sid,)).fetchone()
+        if not proof and allow_traffic_only and table(db,"historical_traffic_attestations"):
+            proof=db.execute("SELECT identity_digest FROM historical_traffic_attestations WHERE subscription_id=?",(sid,)).fetchone()
         if not proof:
             raise
     key,ids=candidate(db,sid,owner)
@@ -90,8 +100,14 @@ def confirmed_target(db,sid,owner):
 
 
 def already_confirmed(db,sid):
-    return table(db,"historical_key_attestations") and db.execute(
-        "SELECT 1 FROM historical_key_attestations WHERE subscription_id=?",(sid,)).fetchone() is not None
+    return any(table(db,name) and db.execute(
+        "SELECT 1 FROM "+name+" WHERE subscription_id=?",(sid,)).fetchone() is not None
+        for name in ("historical_key_attestations","historical_traffic_attestations"))
+
+
+def traffic_only(db,sid):
+    return table(db,"historical_traffic_attestations") and db.execute(
+        "SELECT 1 FROM historical_traffic_attestations WHERE subscription_id=?",(sid,)).fetchone() is not None
 
 
 def local_facts(db,sid,owner):
@@ -111,7 +127,7 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
     from admin_key_edit import assert_supported,verified_state
     from expired_key_archive import read_snapshot
     from inbound_policy import select_for_restore,select_for_server,dynamic_enabled
-    from missing_key_restore import store_backup,table as backup_table
+    from missing_key_restore import store_backup,invalidate,table as backup_table
     now=(clock or (lambda:time.time_ns()//1000000))()
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
@@ -148,13 +164,25 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
                             raise ValueError("Identity present on another panel")
                 finally:
                     other.session.close()
-            saved=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,enabled=True)
+            saved=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
+                                enabled=True,allow_legacy_traffic=True)
+            restricted=saved.get("traffic_only",False)
+            if restricted:
+                repeated=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
+                                       enabled=True,allow_legacy_traffic=True)
+                if (not repeated.get("traffic_only") or repeated["option_digest"]!=saved["option_digest"]
+                    or repeated["used_bytes"]<saved["used_bytes"]):
+                    raise ValueError("Legacy options changed during confirmation")
+                saved=repeated
             after,after_used=verified_state(api,key,ids)
             if before!=after or after_used<saved["used_bytes"]:
                 raise ValueError("Panel settings changed during confirmation")
             saved["used_bytes"]=after_used
+            proof_material=saved["option_digest"] if restricted else saved["client_json"]
             receipt={"subscription_id":sid,"expiry_ms":expiry,"server_id":key["server_id"],
-                     "inbounds":list(ids),"fingerprint":digest([bound,key["end_date"],limits,servers,saved["client_json"]])}
+                     "inbounds":list(ids),"fingerprint":digest([bound,key["end_date"],limits,servers,proof_material])}
+            if restricted:
+                receipt["scope"]="traffic_only"
             if expected is None:
                 return receipt
             if expected!=receipt["fingerprint"]:
@@ -162,17 +190,20 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
             with tx(path) as db:
                 if local_facts(db,sid,owner)!=original or reference(db,sid,key["end_date"])!=known:
                     raise ValueError("Local state changed")
-                if not table(db,"historical_key_attestations") or not backup_table(db,"active_key_snapshots"):
+                proof_table="historical_traffic_attestations" if restricted else "historical_key_attestations"
+                if not table(db,proof_table) or not backup_table(db,"active_key_snapshots"):
                     raise ValueError("Confirmation schema unavailable")
                 if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
                     raise ValueError("Expiry crossed")
                 if not save_traffic(db,sid,after_used,previous):
                     raise ValueError("Traffic decreased")
                 record(db,sid,key["end_date"],expiry,"operator_historical_attestation")
-                if not store_backup(db,key,ids,limits,expiry,now,saved):
+                if restricted:
+                    invalidate(db,sid)
+                elif not store_backup(db,key,ids,limits,expiry,now,saved):
                     raise ValueError("Backup not saved")
-                db.execute("""INSERT INTO historical_key_attestations
-                    (subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)""",
+                db.execute("INSERT INTO "+proof_table+
+                    "(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
                     (sid,bound,key["end_date"],expiry))
             return receipt
         finally:
