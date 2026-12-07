@@ -67,6 +67,28 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
     def verified(self):
         return {"id":self.payment.id,"metadata":self.payment.metadata,"amount_rub":self.payment.amount.value}
 
+    def test_deferred_paid_renewal_blocks_only_same_target_before_provider(self):
+        from promo_checkout import DeferredRenewalCheckout
+        from payment_ledger import deferred_renewal_pending
+        self.execute("ALTER TABLE payment_processing ADD COLUMN last_error TEXT")
+        self.execute("ALTER TABLE payment_processing ADD COLUMN is_legacy INTEGER DEFAULT 0")
+        self.execute("ALTER TABLE payment_processing ADD COLUMN refund_state TEXT DEFAULT 'none'")
+        self.execute("INSERT INTO payment_processing(payment_id,payment_state,vpn_state,last_error) VALUES('old','verified','not_started','waiting_visible_routes:17')")
+        for token in (None,"unused"):
+            with self.assertRaises(DeferredRenewalCheckout):
+                self.checkout(action="renew",subscription_id=17,full_price_token=token)
+        self.provider.create.assert_not_called()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertFalse(deferred_renewal_pending(db,43,17))
+            self.assertFalse(deferred_renewal_pending(db,42,18))
+        self.execute("CREATE TABLE deferred_payment_outbox(payment_id TEXT PRIMARY KEY,subscription_id INTEGER)")
+        self.execute("INSERT INTO deferred_payment_outbox VALUES('old',17)")
+        self.execute("UPDATE payment_processing SET vpn_state='processing',last_error=NULL")
+        with self.assertRaises(DeferredRenewalCheckout):
+            self.checkout(action="renew",subscription_id=17)
+        self.provider.create.assert_not_called()
+        self.assertEqual(self.checkout(action="renew",subscription_id=18)[0],8500)
+
     def test_create_checkout_is_bound_before_link_returned(self):
         self.assertEqual(self.checkout(),(8500,1500,"https://example.invalid/pay"))
         self.assertEqual(self.query("SELECT amount_rub,status FROM payments WHERE payment_id='pay'"),[(85.0,"pending")])

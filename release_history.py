@@ -45,11 +45,52 @@ def load(directory=OUTBOX, *, owner=0):
     return sorted(events,key=lambda e:(datetime.fromisoformat(e["at"]),e["id"]),reverse=True)
 
 
-def page(events, number):
+def bounds(events, number):
     if type(number) is not int or number<0:
         raise ValueError("Invalid page")
     total=max(1,(len(events)+PAGE_SIZE-1)//PAGE_SIZE)
-    number=min(number,total-1)
+    return min(number,total-1),total
+
+
+async def page_notes(events,number,*,loader=None):
+    """Resolve labels only for exact successful installations with a known base.
+
+    No guessed historical versions; never query a mutable branch. Missing
+    metadata is a normal SHA-only history entry, not a history failure.
+    """
+    import asyncio
+    if loader is None:
+        from release_notes import lookup as loader
+    number,_=bounds(events,number)
+    visible=events[number*PAGE_SIZE:(number+1)*PAGE_SIZE]
+    wanted={e[k] for e in visible for k in ("revision","installed")}
+    pairs={}
+    for i,e in enumerate(events[:-1]):
+        target=e["installed"]
+        prior=events[i+1]["installed"]
+        if (target in wanted and e["action"]=="install" and
+                e["outcome"]=="succeeded" and e["revision"]==target and prior!=target):
+            pairs.setdefault(target,prior)
+    async def resolve(target,prior):
+        try:
+            result=await asyncio.wait_for(loader(prior,target),7)
+            if (isinstance(result,dict) and result.get("base")==prior and
+                    re.fullmatch(r"V[1-9][0-9]{0,5}",result.get("version","")) and
+                    isinstance(result.get("changes"),list) and result["changes"] and
+                    isinstance(result["changes"][0],str)):
+                return target,(result["version"],result["changes"][0][:180],len(result["changes"]))
+        except (OSError,ValueError,TypeError,TimeoutError):
+            pass
+        return target,None
+    return {target:note for target,note in await asyncio.gather(
+        *(resolve(target,prior) for target,prior in pairs.items())) if note is not None}
+
+
+def page(events, number, *, notes=None):
+    number,total=bounds(events,number)
+    notes=notes or {}
+    def revision_label(sha):
+        return (notes[sha][0]+" · " if sha in notes else "")+sha[:12]
     lines=["📋 История обновлений VPN4US","",
            f"Операций: {len(events)} · Страница {number+1}/{total} (МСК)",""]
     labels={"succeeded":"✅ Успешно","failed":"⚠️ Ошибка",
@@ -57,9 +98,17 @@ def page(events, number):
     for e in events[number*PAGE_SIZE:(number+1)*PAGE_SIZE]:
         action="Установка" if e["action"]=="install" else "Откат"
         when=datetime.fromisoformat(e["at"]).astimezone(MSK)
-        lines.extend([f"{when:%d.%m.%Y %H:%M} · {action}",
-                      f"Версия: {e['revision'][:12]} → установлена {e['installed'][:12]}",
-                      labels[e["outcome"]],""])
+        requested,installed=e["revision"],e["installed"]
+        lines.append(f"{when:%d.%m.%Y %H:%M} · {action}")
+        if requested==installed:
+            lines.append("Ревизия: "+revision_label(installed))
+        else:
+            lines.append("Ревизия: "+revision_label(requested)+" → "+revision_label(installed))
+        lines.append(labels[e["outcome"]])
+        if e["action"]=="install" and e["outcome"]=="succeeded" and installed==requested and installed in notes:
+            _,summary,count=notes[installed]
+            lines.append(summary+ (f" (+{count-1} изменений)" if count>1 else ""))
+        lines.append("")
     if not events:
         lines.append("Завершённых операций в журнале пока нет.")
     lines.append("История ведётся с момента подключения уведомлений.")

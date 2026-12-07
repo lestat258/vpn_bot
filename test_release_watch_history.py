@@ -106,6 +106,16 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((p,total),(1,2))
         self.assertIn("17:00",text)
 
+    def test_history_version_label_and_no_duplicate_hash(self):
+        events=history.load(self.directory,owner=os.getuid())
+        text,_,_=history.page(events,0,notes={B:("V28","Исправлено продление",3)})
+        self.assertIn("V28 · "+B[:12],text)
+        self.assertIn("Исправлено продление (+2 изменений)",text)
+        for line in text.splitlines():
+            self.assertLessEqual(line.count(B[:12]),1)
+        plain,_,_=history.page(events,0)
+        self.assertNotIn("V28",plain)
+
     def test_reject_writable_or_symlink_record(self):
         target=next(self.directory.glob("*.json"))
         target.chmod(0o666)
@@ -143,3 +153,28 @@ class WatchIdentityTests(unittest.TestCase):
         with patch("pwd.getpwnam", return_value=SimpleNamespace(pw_uid=0)):
             with self.assertRaises(RuntimeError):
                 watcher_channel(Path("/var/lib/vpn4us/data"), "live", uid=0)
+
+
+class HistoryNotesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_resolve_only_exact_install_with_known_previous_revision(self):
+        events=[
+            dict(action="install",outcome="succeeded",revision=C,installed=C),
+            dict(action="install",outcome="succeeded",revision=B,installed=B),
+            dict(action="install",outcome="succeeded",revision=A,installed=A),
+        ]
+        async def loader(prior,target):
+            return dict(base=prior,version="V28" if target==C else "V27",changes=["Изменение"])
+        lookup=AsyncMock(side_effect=loader)
+        labels=await history.page_notes(events,0,loader=lookup)
+        self.assertEqual(labels,{C:("V28","Изменение",1),B:("V27","Изменение",1)})
+        self.assertEqual(set(c.args for c in lookup.await_args_list),{(B,C),(A,B)})
+
+    async def test_unavailable_or_inherited_metadata_uses_sha_only(self):
+        events=[
+            dict(action="install",outcome="succeeded",revision=B,installed=B),
+            dict(action="install",outcome="succeeded",revision=A,installed=A),
+        ]
+        loader=AsyncMock(return_value=dict(base=D,version="V1",changes=["old"]))
+        self.assertEqual(await history.page_notes(events,0,loader=loader),{})
+        loader.side_effect=TimeoutError()
+        self.assertEqual(await history.page_notes(events,0,loader=loader),{})

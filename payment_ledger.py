@@ -11,6 +11,40 @@ from contextlib import contextmanager
 WAITING_ROUTES = 'waiting_visible_routes:'
 
 
+WAITING_RENEWAL_TEXT = ("Продление этого ключа уже оплачено и ожидает исполнения. "
+                        "Повторная оплата не требуется. Мы сообщим вам о результате.")
+
+
+def deferred_renewal_pending(db,owner,sid):
+    """Read-only check scoped to the exact payer and renewal target.
+
+    The durable notice row also covers the short processing interval during
+    resume, and a review-required result. Never use an unrelated open order.
+    """
+    if type(owner) is not int or type(sid) is not int or min(owner,sid)<=0:
+        return False
+    if not {"payment_state","vpn_state","last_error","is_legacy","refund_state"} <= {
+            r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        return False
+    has_outbox=bool(db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name='deferred_payment_outbox'""").fetchone())
+    receipt=(" OR EXISTS(SELECT 1 FROM deferred_payment_outbox d "
+             "WHERE d.payment_id=j.payment_id AND d.subscription_id=?)") if has_outbox else ""
+    return bool(db.execute("""SELECT 1 FROM payments p JOIN payment_processing j USING(payment_id)
+        WHERE p.telegram_id=? AND p.tariff_id>0 AND p.amount_rub>0 AND p.status='pending'
+          AND j.payment_state='verified' AND j.is_legacy=0 AND j.refund_state='none'
+          AND j.vpn_state IN ('not_started','processing','needs_review')
+          AND (j.last_error=?"""+receipt+") LIMIT 1",
+        (owner,WAITING_ROUTES+str(sid),sid) if has_outbox else (owner,WAITING_ROUTES+str(sid))).fetchone())
+
+
+def waiting_renewal(path,owner,sid):
+    from contextlib import closing
+    from pathlib import Path
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        return deferred_renewal_pending(db,owner,sid)
+
+
 class PaymentLedger:
     def __init__(self, path=DB_PATH):
         self.path = path
@@ -140,6 +174,8 @@ class PaymentLedger:
                 (WAITING_ROUTES+str(sid),payment_id))
             if changed.rowcount!=1:
                 raise ValueError("Payment state changed before deferral")
+            from purchase_admin_notifications import enqueue_deferred
+            enqueue_deferred(db,payment_id,sid)
 
     def due_deferred(self,limit=10):
         """Throttle existing worker checks; never release an uncertain claim."""

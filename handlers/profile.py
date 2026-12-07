@@ -302,6 +302,10 @@ async def renew_from_key(callback: types.CallbackQuery):
     except ValueError:
         await callback.answer("Некорректный ключ", show_alert=True)
         return
+    from payment_ledger import waiting_renewal, WAITING_RENEWAL_TEXT
+    if waiting_renewal(DB_PATH,callback.from_user.id,sub_id):
+        await callback.answer(WAITING_RENEWAL_TEXT,show_alert=True)
+        return
     rows = renewable_subscriptions(DB_PATH, callback.from_user.id, sub_id)
     if not rows:
         await callback.answer("⛔ Продление недоступно. Обратитесь в поддержку.", show_alert=True)
