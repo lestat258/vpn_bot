@@ -38,6 +38,10 @@ def payment_link(payment):
     return url if isinstance(url,str) and url.startswith("https://") else None
 
 
+class DeferredRenewalCheckout(ReservationBusy):
+    """A verified renewal already waits for fulfillment; never offer another invoice."""
+
+
 class CheckoutResult(tuple):
     """Preserve the three-value checkout API while exposing the exact provider ID."""
     def __new__(cls, first, second, url, payment_id):
@@ -60,6 +64,9 @@ def _locked_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
         from refund_access import blocks_renewal
         with renewal_lock(path,subscription_id):
             with closing(sqlite3.connect(path)) as db:
+                from payment_ledger import deferred_renewal_pending
+                if deferred_renewal_pending(db,owner,subscription_id):
+                    raise DeferredRenewalCheckout("Verified renewal already awaiting fulfillment")
                 if pending(db,subscription_id) or manual_attempt_pending(db,subscription_id):
                     raise ReservationBusy("Renewal awaits reconciliation")
                 if blocks_renewal(db,subscription_id):
