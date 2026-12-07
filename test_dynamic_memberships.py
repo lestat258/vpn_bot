@@ -257,3 +257,53 @@ class DynamicTests(unittest.TestCase):
             with patch("runtime_config.DATA_DIR",Path("/var/lib/vpn4us/data")):
                 with patch.dict(os.environ,{"VPN4US_PAYMENT_MODE":"test"}):
                     self.assertFalse(dynamic_enabled())
+
+
+    def _insert_legacy(self,server_id=None,managed=0,duplicate=False):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions(id,telegram_id,server_id,xui_email,xui_client_uid,xui_subid,end_date,tariff_id,is_active,auto_renew,managed_by_vpn4us,traffic_used_gb,sub_url) VALUES(2,11,?,?,?,?,?,1,1,0,?,0,?)",
+                       (server_id,"user_test" if duplicate else "old_unassigned",
+                        fixtures.UID if duplicate else "12345678-4321-4234-8234-123456789abc",
+                        "sub" if duplicate else "old-sub",self.f.end,managed,"https://sub.invalid/old"))
+
+    def _dynamic_cycle(self):
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            return run_cycle(self.path,self.f.factory,repair_cycle=True)
+
+    def test_unassigned_legacy_does_not_block_membership_repair(self):
+        self._insert_legacy()
+        report=self._dynamic_cycle()
+        self.assertEqual(report["status"],"PARTIAL")
+        self.assertFalse(report["repair_enabled"])
+        self.assertTrue(report["membership_repair_enabled"])
+        self.assertEqual(report["unassigned_legacy_count"],1)
+        self.assertEqual(report["unconfigured_server_ids"],[None])
+        self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT server_id,managed_by_vpn4us FROM subscriptions WHERE id=2").fetchone(),(None,0))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM subscription_inbound_memberships WHERE subscription_id=2").fetchone()[0],0)
+
+    def test_unassigned_legacy_duplicate_still_blocks_key(self):
+        self._insert_legacy(duplicate=True)
+        report=self._dynamic_cycle()
+        self.assertTrue(report["membership_repair_enabled"])
+        self.assertEqual(report["counts"].get("IDENTITY_CONFLICT"),1)
+        self.assertFalse(self.writes)
+
+    def test_managed_unassigned_or_removed_server_blocks_membership_repair(self):
+        self._insert_legacy(managed=1)
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET server_id=99,managed_by_vpn4us=0 WHERE id=2")
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        self.assertFalse(self.writes)
+
+    def test_unavailable_configured_panel_still_blocks_membership_repair(self):
+        self._insert_legacy()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO servers VALUES(3,'https://other.invalid','fake',0)")
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        self.assertFalse(self.writes)
