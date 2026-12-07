@@ -33,6 +33,24 @@ class TrafficTests(unittest.IsolatedAsyncioTestCase):
             db.execute("UPDATE servers SET url='http://panel.example' WHERE id=1")
         self.assertIsNone(traffic.target(self.path,1,42))
 
+    def test_imported_key_works_without_promoting_ownership(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET managed_by_vpn4us=0 WHERE id=1")
+        self.assertEqual(traffic.target(self.path,1,42),
+                         ("client+one","uuid-one","sub-one","https://panel.example/base","token-one"))
+        self.assertIsNone(traffic.target(self.path,1,43))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT managed_by_vpn4us FROM subscriptions WHERE id=1").fetchone(),(0,))
+            db.execute("UPDATE subscriptions SET xui_subid='sub-one' WHERE id=2")
+        self.assertIsNone(traffic.target(self.path,1,42))
+
+    def test_removed_key_not_read(self):
+        from admin_key_removal import ensure_removal_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_removal_schema(db)
+            db.execute("INSERT INTO admin_key_removals(subscription_id,telegram_id,server_id,state) VALUES(1,42,1,'done')")
+        self.assertIsNone(traffic.target(self.path,1,42))
+
     def test_http_test_exception_is_exact_and_test_only(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE servers SET url='http://127.0.0.1:18253/vpn4us-lab' WHERE id=1")

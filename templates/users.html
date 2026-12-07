@@ -54,7 +54,7 @@
         <span><i class="fas fa-list"></i> Список пользователей</span>
         <span data-filter-region="user-count" aria-live="polite" style="color: var(--text-muted); font-size: 12px;">Найдено: {{ count|ru_number }} из {{ total_users|ru_number }}</span>
     </div>
-    <form method="get" action="/users" class="users-filter" data-auto-filter>
+    <form method="get" action="/users" class="users-filter" data-auto-filter autocomplete="off">
         <label>Статус
             <select name="status" class="form-control">
                 {% for key, label in filters.items() %}
@@ -70,8 +70,8 @@
                 {% endfor %}
             </select>
         </label>
-        <label>Имя, username или Telegram ID
-            <input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" class="form-control">
+        <label>Имя, @ник или Telegram ID
+            <input type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" class="form-control"><script>document.currentScript.previousElementSibling.readOnly=true;</script>
         </label>
         <button data-filter-fallback type="submit" class="btn btn-primary">Применить</button>
         <a href="/users" class="btn btn-secondary">Сбросить</a>

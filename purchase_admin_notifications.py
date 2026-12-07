@@ -99,7 +99,7 @@ def message(db,row):
             f"{status}. {delivered}.")
 
 
-def claim(path):
+def claim(path, *, include_owner=False):
     with tx(path) as db:
         if not exists(db,"purchase_admin_outbox") or not exists(db,"settings"):
             return None
@@ -118,7 +118,8 @@ def claim(path):
         if db.execute("""UPDATE purchase_admin_outbox SET state='attempting',updated_at=CURRENT_TIMESTAMP
             WHERE payment_id=? AND state='queued'""",(pid,)).rowcount!=1:
             return None
-        return pid,recipient,message(db,item)
+        result = (pid,recipient,message(db,item))
+        return (*result, item[1]) if include_owner else result
 
 
 def finish(path,pid,state):
@@ -129,19 +130,25 @@ def finish(path,pid,state):
             WHERE payment_id=? AND state='attempting'""",(state,pid))
 
 
-async def send(recipient,text):
+async def send(recipient,text,owner):
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from payment_fulfillment import _telegram_notify
-    await _telegram_notify(recipient,text,None,include_guide=False)
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Открыть профиль", callback_data=f"notice_admin_user_{int(owner)}")
+    ]])
+    await _telegram_notify(recipient,text,None,include_guide=False,reply_markup=markup)
 
 
 async def drain(path,*,sender=None,limit=20):
+    await drain_deferred_notices(path,sender=sender,limit=limit)
     for _ in range(limit):
-        item=await asyncio.to_thread(claim,path)
+        item=await asyncio.to_thread(claim,path,include_owner=True)
         if item is None:
             return
-        pid,recipient,text=item
+        pid,recipient,text,owner=item
         try:
-            await asyncio.wait_for((sender or send)(recipient,text),30)
+            delivery = send(recipient,text,owner) if sender is None else sender(recipient,text)
+            await asyncio.wait_for(delivery,30)
         except Exception as exc:
             LOG.warning("Purchase notice not confirmed: %s",type(exc).__name__)
             state="unconfirmed"
@@ -157,3 +164,133 @@ async def worker(path,*,interval=2):
         except Exception as exc:
             LOG.warning("Purchase notice worker unavailable: %s",type(exc).__name__)
         await asyncio.sleep(interval)
+
+
+# Deferred payment notices share the existing purchase-notice worker. The
+# receipt is durable in the same transaction as the verified deferral, and
+# unique per payment, not per retry. Completed-payment notices are independent.
+def enqueue_deferred(db,payment_id,sid):
+    db.execute("""CREATE TABLE IF NOT EXISTS deferred_payment_outbox(
+        payment_id TEXT PRIMARY KEY,subscription_id INTEGER NOT NULL,
+        customer_state TEXT NOT NULL DEFAULT 'queued',
+        admin_state TEXT NOT NULL DEFAULT 'queued',
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(customer_state IN ('queued','attempting','sent','unconfirmed','skipped')),
+        CHECK(admin_state IN ('queued','attempting','sent','unconfirmed','skipped')))""")
+    db.execute("""INSERT OR IGNORE INTO deferred_payment_outbox(payment_id,subscription_id)
+                  VALUES(?,?)""",(payment_id,sid))
+
+
+def claim_deferred(path):
+    with tx(path) as db:
+        if not exists(db,"deferred_payment_outbox"):
+            return None
+        # A crashed send may already have reached Telegram. Never blindly
+        # resend it; inform the admin that customer delivery is unconfirmed.
+        for column in ("customer_state","admin_state"):
+            db.execute(f"""UPDATE deferred_payment_outbox SET {column}='unconfirmed'
+                WHERE {column}='attempting' AND updated_at<=datetime('now','-2 minutes')""")
+            db.execute(f"""UPDATE deferred_payment_outbox SET {column}='skipped'
+                WHERE {column}='queued' AND EXISTS(
+                    SELECT 1 FROM payments p JOIN payment_processing j USING(payment_id)
+                    WHERE p.payment_id=deferred_payment_outbox.payment_id
+                      AND (p.status<>'pending' OR j.refund_state<>'none' OR j.vpn_state='done'))""")
+        admin=None
+        if exists(db,"settings"):
+            row=db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
+            try:
+                admin=configured_admin_id(row[0] if row else None)
+            except ValueError:
+                pass
+        item=db.execute("""SELECT d.payment_id,d.subscription_id,p.telegram_id,p.amount_rub,
+                                  d.customer_state,d.admin_state
+            FROM deferred_payment_outbox d JOIN payments p USING(payment_id)
+            JOIN payment_processing j USING(payment_id)
+            JOIN subscriptions s ON s.id=d.subscription_id AND s.telegram_id=p.telegram_id
+            WHERE p.status='pending' AND p.tariff_id>0 AND p.amount_rub>0
+              AND j.payment_state='verified' AND j.vpn_state='not_started'
+              AND j.is_legacy=0 AND j.refund_state='none'
+              AND j.last_error=('waiting_visible_routes:' || d.subscription_id)
+              AND (d.customer_state='queued' OR (? IS NOT NULL AND
+                   d.customer_state IN ('sent','unconfirmed') AND d.admin_state='queued'))
+            ORDER BY CASE WHEN d.customer_state='queued' THEN 0 ELSE 1 END,d.updated_at,d.payment_id
+            LIMIT 1""",(admin,)).fetchone()
+        if not item:
+            return None
+        pid,sid,owner,amount,customer_state,_=item
+        stage="customer" if customer_state=="queued" else "admin"
+        column=stage+"_state"
+        if db.execute(f"""UPDATE deferred_payment_outbox SET {column}='attempting',
+                updated_at=CURRENT_TIMESTAMP WHERE payment_id=? AND {column}='queued'""",(pid,)).rowcount!=1:
+            return None
+        order=""
+        if "id" in {r[1] for r in db.execute("PRAGMA table_info(payments)")}:
+            row=db.execute("SELECT id FROM payments WHERE payment_id=?",(pid,)).fetchone()
+            if row:
+                order=f"\nЗаказ: №{escape(str(row[0])[:100])}"
+        money=f"{rubles(kopecks(amount,positive=True)):.2f}".replace(".",",")
+        if stage=="customer":
+            body=(f"<b>Оплата получена</b>\n\nСумма: <b>{money} ₽</b>{order}\n\n"
+                  "Продление подписки временно отложено по техническим причинам. "
+                  "Оплаченный срок будет добавлен автоматически после восстановления сервиса. "
+                  "Мы сообщим вам о результате.\n\n"
+                  "<b>Повторная оплата не требуется.</b>\n"
+                  "Если нужна помощь, воспользуйтесь разделом «Вопросы» в меню.")
+            recipient=owner
+        else:
+            delivery="отправлено" if customer_state=="sent" else "не подтверждено"
+            body=(f"<b>Продление ожидает исполнения</b>\n\nПользователь: ID {owner}\n"
+                  f"Оплата: <b>{money} ₽</b>{order}\nКлюч: №{sid}\n\n"
+                  "Платёж подтверждён, доступных маршрутов нет. Продление будет повторено автоматически.\n"
+                  f"Уведомление клиенту: {delivery}.")
+            recipient=admin
+        return pid,stage,recipient,body,owner
+
+
+def finish_deferred(path,pid,stage,state):
+    if stage not in ("customer","admin") or state not in ("sent","unconfirmed","skipped"):
+        raise ValueError("Invalid deferred notice result")
+    column=stage+"_state"
+    with tx(path) as db:
+        db.execute(f"""UPDATE deferred_payment_outbox SET {column}=?,updated_at=CURRENT_TIMESTAMP
+            WHERE payment_id=? AND {column}='attempting'""",(state,pid))
+
+
+def still_deferred(path,pid):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        return bool(db.execute("""SELECT 1 FROM deferred_payment_outbox d
+            JOIN payments p USING(payment_id) JOIN payment_processing j USING(payment_id)
+            WHERE d.payment_id=? AND p.status='pending' AND j.payment_state='verified'
+              AND j.is_legacy=0 AND j.refund_state='none' AND j.vpn_state='not_started'
+              AND j.last_error=('waiting_visible_routes:' || d.subscription_id)""",(pid,)).fetchone())
+
+
+async def drain_deferred_notices(path,*,sender=None,limit=20):
+    for _ in range(limit):
+        item=await asyncio.to_thread(claim_deferred,path)
+        if item is None:
+            return
+        pid,stage,recipient,body,owner=item
+        try:
+            if not await asyncio.to_thread(still_deferred,path,pid):
+                # If renewal is being retried, let the next verified deferral
+                # requeue the unsent notice; never send an obsolete warning.
+                with tx(path) as db:
+                    column=stage+"_state"
+                    db.execute(f"""UPDATE deferred_payment_outbox SET {column}='queued',updated_at=CURRENT_TIMESTAMP
+                        WHERE payment_id=? AND {column}='attempting'""",(pid,))
+                continue
+            if sender is not None:
+                delivery=sender(recipient,body)
+            elif stage=="admin":
+                delivery=send(recipient,body,owner)
+            else:
+                from payment_fulfillment import _telegram_notify
+                delivery=_telegram_notify(recipient,body,None,include_guide=False)
+            await asyncio.wait_for(delivery,30)
+        except Exception as exc:
+            LOG.warning("Deferred payment notice not confirmed: %s",type(exc).__name__)
+            state="unconfirmed"
+        else:
+            state="sent"
+        await asyncio.to_thread(finish_deferred,path,pid,stage,state)

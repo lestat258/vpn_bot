@@ -169,48 +169,11 @@ async def edit_server(
 
 
 # vpn4us stage4: per-server inbound policy routes
-async def _stage4_load_inbounds(server):
-    """Fetch via server's configured auth, bounded by XUIClient request timeout."""
-    import asyncio
-    from services.xui_client import XUIClient
-    def load():
-        xui = XUIClient(url=server['url'], api_token=server['api_token'], verify_ssl=True)
-        try:
-            return xui.get_inbounds()
-        finally:
-            xui.session.close()
-    try:
-        records = await asyncio.to_thread(load)
-        if not isinstance(records, list) or not records:
-            return []
-        result = []
-        for i in records:
-            if not isinstance(i, dict):
-                continue
-            try:
-                ident = int(i['id'])
-            except (KeyError, ValueError, TypeError):
-                continue
-            if ident <= 0:
-                continue
-            result.append({
-                'id': ident, 'tag': str(i.get('tag') or ''),
-                'protocol': str(i.get('protocol') or ''),
-                'enabled': i.get('enable') is True,
-            })
-        return result
-    except Exception:
-        import logging
-        logging.getLogger(__name__).warning('Unable to fetch inbound list for server id=%s', server['id'])
-        return []
-
-
 @servers_router.get('/servers/inbounds/{server_id}', response_class=HTMLResponse)
 async def stage4_inbounds_page(request: Request, server_id: int):
     import secrets
     from pathlib import Path
     from fastapi import HTTPException
-    from inbound_policy import get_policy
     if not check_auth(request):
         return RedirectResponse('/login', status_code=303)
     db_path = Path(DB_PATH)
@@ -224,18 +187,20 @@ async def stage4_inbounds_page(request: Request, server_id: int):
         server = dict(row)
     finally:
         con.close()
-    policy = get_policy(db_path, server_id) or {
-        'mode': 'group', 'group_number': 1,
-        'inbound_ids': [], 'minimum_count': 1, 'allow_all': False,
-    }
-    inbounds = await _stage4_load_inbounds(server)
+    from inbound_visibility import inventory
+    visibility = None
+    try:
+        visibility = await asyncio.to_thread(inventory, db_path, server_id)
+    except Exception:
+        pass
     csrf = secrets.token_urlsafe(32)
     safe_server = {'id': server['id'], 'name': server['name']}
     resp = templates.TemplateResponse('server_inbounds.html', {
         'request': request, 'server': safe_server,
-        'policy': policy, 'inbounds': inbounds,
+        'visibility': visibility,
+        'visibility_error': request.query_params.get('visibility_error','')[:250],
+        'visibility_saved': request.query_params.get('visibility_saved') == '1',
         'csrf': csrf, 'error': None,
-        'success': request.query_params.get('saved') == '1',
     })
     resp.set_cookie('vpn_bot_inbound_csrf', csrf, httponly=True,
                     secure=request.url.scheme == 'https',
@@ -245,58 +210,37 @@ async def stage4_inbounds_page(request: Request, server_id: int):
     return resp
 
 
-@servers_router.post('/servers/inbounds/{server_id}')
-async def stage4_save_inbounds(
+@servers_router.post('/servers/inbounds/{server_id}/visibility')
+async def change_inbound_visibility(
     request: Request, server_id: int, csrf: str=Form(...),
-    mode: str=Form(...), group_number: str=Form('1'),
-    minimum_count: int=Form(1), selected_ids: list[str]=Form([]),
-    allow_all: str=Form(''),
+    inbound_id: int=Form(...), target: str=Form(...), revision: str=Form(...),
 ):
     import secrets
-    from pathlib import Path
     from fastapi import HTTPException
-    from inbound_policy import InboundPolicyError, select_inbounds, save_policy
+    from inbound_visibility import change_visibility, VisibilityError
     if not check_auth(request):
         return RedirectResponse('/login', status_code=303)
-    cookie = request.cookies.get('vpn_bot_inbound_csrf', '')
-    if not cookie or not secrets.compare_digest(cookie, csrf):
-        raise HTTPException(status_code=403, detail='Invalid CSRF token')
-    db_path = Path(DB_PATH)
-    con = sqlite3.connect(str(db_path))
-    con.row_factory = sqlite3.Row
+    cookie = request.cookies.get('vpn_bot_inbound_csrf','')
+    if not cookie or not secrets.compare_digest(cookie,csrf):
+        raise HTTPException(status_code=403,detail='Invalid CSRF token')
+    if target not in ('hide','show'):
+        raise HTTPException(status_code=422,detail='Invalid visibility action')
     try:
-        row = con.execute('SELECT id,name,url,api_token FROM servers WHERE id=?',
-                          (server_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail='Server not found')
-        server = dict(row)
-    finally:
-        con.close()
-    policy = {
-        'mode': mode, 'group_number': group_number,
-        'inbound_ids': selected_ids, 'minimum_count': minimum_count,
-        'allow_all': allow_all == 'yes',
-    }
-    inbounds = await _stage4_load_inbounds(server)
-    if not inbounds:
-        raise HTTPException(status_code=503, detail='3x-ui inbound list unavailable; policy not saved')
-    try:
-        selected = select_inbounds(policy, [
-            {'id': i['id'], 'tag': i['tag'], 'enable': i['enabled']}
-            for i in inbounds
-        ])
-        saved = save_policy(db_path, server_id, policy)
-    except (InboundPolicyError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        from database import get_setting
-        uid = int(get_setting('admin_id') or 0)
-        if uid > 0:
-            log_admin_action(uid, 'update_inbound_policy',
-                             f'server_id={server_id}, mode={saved["mode"]}, count={len(selected)}')
+        await asyncio.to_thread(change_visibility,DB_PATH,server_id,inbound_id,
+                                target=='hide',revision)
+        params={'visibility_saved':'1'}
+        try:
+            from database import get_setting
+            uid=int(get_setting('admin_id') or 0)
+            if uid>0:
+                log_admin_action(uid,'inbound_visibility',
+                                 f'server_id={server_id}, inbound_id={inbound_id}, action={target}')
+        except Exception:
+            pass
+    except VisibilityError as exc:
+        params={'visibility_error':str(exc)}
     except Exception:
-        import logging
-        logging.getLogger(__name__).warning('Policy saved; audit log failed')
-    response = RedirectResponse(f'/servers/inbounds/{server_id}?saved=1', status_code=303)
-    response.delete_cookie('vpn_bot_inbound_csrf', path='/')
+        params={'visibility_error':'Результат не подтверждён. Проверьте панель перед повтором.'}
+    response=RedirectResponse(f'/servers/inbounds/{server_id}?'+urlencode(params),status_code=303)
+    response.delete_cookie('vpn_bot_inbound_csrf',path='/')
     return response

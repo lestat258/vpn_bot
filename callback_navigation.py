@@ -40,6 +40,12 @@ NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
 KEY_NOTICE_PREFIXES=("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!",
                      "✅ Подписка продлена!", "🎉 Администратор выдал вам ключ!")
 DURABLE_INSTALL_PREFIX="notice_install_key_"
+PURCHASE_NOTICE_PREFIXES = ("Новая покупка\n\nПользователь: ", "Продление подписки\n\nПользователь: ",
+                            "Продление ожидает исполнения\n\nПользователь: ")
+
+
+def purchase_profile(value):
+    return isinstance(value,str) and re.fullmatch(r"notice_admin_user_[1-9][0-9]{0,18}",value) is not None
 
 def durable_install(value):
     return isinstance(value,str) and re.fullmatch(r"notice_install_key_[1-9][0-9]{0,18}",value) is not None
@@ -121,6 +127,8 @@ def notice_button(message, value):
         return text.startswith(UPDATE_NOTICE_PREFIXES) and ("\nНовая версия: " + value[-40:][:12] + "\n") in text
     if value == "expiry_renew_select":
         return text.startswith(EXPIRY_RENEW_PREFIXES)
+    if purchase_profile(value):
+        return text.startswith(PURCHASE_NOTICE_PREFIXES)
     if value == "paid_key_guide" or durable_install(value):
         return True
     if re.fullmatch(r"install_key_[1-9][0-9]{0,18}",value):
@@ -178,6 +186,9 @@ class CurrentCallbackNavigation(BaseMiddleware):
                     # Only the read-only installation entry point is decoded.
                     # Keep the original marker on the message for preservation.
                     event=event.model_copy(update={"data":value.removeprefix("notice_")})
+                elif purchase_profile(value):
+                    # Route to the existing administrator-only profile handler.
+                    event=event.model_copy(update={"data":"user_" + value.removeprefix("notice_admin_user_")})
                 return await handler(event, data)
             await event.answer(STALE, show_alert=True)
             return

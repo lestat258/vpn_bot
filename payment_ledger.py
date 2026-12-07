@@ -8,6 +8,43 @@ import sqlite3
 from contextlib import contextmanager
 
 
+WAITING_ROUTES = 'waiting_visible_routes:'
+
+
+WAITING_RENEWAL_TEXT = ("Продление этого ключа уже оплачено и ожидает исполнения. "
+                        "Повторная оплата не требуется. Мы сообщим вам о результате.")
+
+
+def deferred_renewal_pending(db,owner,sid):
+    """Read-only check scoped to the exact payer and renewal target.
+
+    The durable notice row also covers the short processing interval during
+    resume, and a review-required result. Never use an unrelated open order.
+    """
+    if type(owner) is not int or type(sid) is not int or min(owner,sid)<=0:
+        return False
+    if not {"payment_state","vpn_state","last_error","is_legacy","refund_state"} <= {
+            r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        return False
+    has_outbox=bool(db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name='deferred_payment_outbox'""").fetchone())
+    receipt=(" OR EXISTS(SELECT 1 FROM deferred_payment_outbox d "
+             "WHERE d.payment_id=j.payment_id AND d.subscription_id=?)") if has_outbox else ""
+    return bool(db.execute("""SELECT 1 FROM payments p JOIN payment_processing j USING(payment_id)
+        WHERE p.telegram_id=? AND p.tariff_id>0 AND p.amount_rub>0 AND p.status='pending'
+          AND j.payment_state='verified' AND j.is_legacy=0 AND j.refund_state='none'
+          AND j.vpn_state IN ('not_started','processing','needs_review')
+          AND (j.last_error=?"""+receipt+") LIMIT 1",
+        (owner,WAITING_ROUTES+str(sid),sid) if has_outbox else (owner,WAITING_ROUTES+str(sid))).fetchone())
+
+
+def waiting_renewal(path,owner,sid):
+    from contextlib import closing
+    from pathlib import Path
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        return deferred_renewal_pending(db,owner,sid)
+
+
 class PaymentLedger:
     def __init__(self, path=DB_PATH):
         self.path = path
@@ -27,7 +64,7 @@ class PaymentLedger:
         finally:
             con.close()
 
-    def claim(self, payment_id):
+    def claim(self, payment_id, *, resume_target=None):
         """Returns claimed, done, held, missing, or legacy."""
         with self._tx() as db:
             pay = db.execute(
@@ -42,7 +79,7 @@ class PaymentLedger:
             if pay['amount_rub'] is None or pay['amount_rub'] <= 0:
                 return 'held'  # Free trials do not pass through YooKassa.
             existing = db.execute('''
-                SELECT is_legacy, vpn_state, refund_state
+                SELECT is_legacy, vpn_state, refund_state, last_error
                 FROM payment_processing WHERE payment_id=?
             ''', (payment_id,)).fetchone()
             if existing and existing['is_legacy']:
@@ -59,7 +96,7 @@ class PaymentLedger:
                 VALUES (?, 'verified', 'not_started', ?)
             ''', (payment_id, initial_tax_state(db)))
             state = db.execute('''
-                SELECT is_legacy, vpn_state, refund_state
+                SELECT is_legacy, vpn_state, refund_state, last_error
                 FROM payment_processing WHERE payment_id=?
             ''', (payment_id,)).fetchone()
             if state['is_legacy']:
@@ -70,9 +107,12 @@ class PaymentLedger:
                 return 'held'
             if state['vpn_state'] != 'not_started':
                 return 'held'  # processing or needs_review: never retry blindly.
+            marker=state['last_error'] or ''
+            if marker.startswith(WAITING_ROUTES) and marker != WAITING_ROUTES + str(resume_target):
+                return 'held'
             db.execute('''
                 UPDATE payment_processing
-                   SET payment_state='verified', vpn_state='processing',
+                   SET payment_state='verified', vpn_state='processing', last_error=NULL,
                        updated_at=CURRENT_TIMESTAMP
                  WHERE payment_id=? AND vpn_state='not_started'
             ''', (payment_id,))
@@ -118,3 +158,37 @@ class PaymentLedger:
                        updated_at=CURRENT_TIMESTAMP
                  WHERE payment_id=? AND vpn_state='processing'
             ''', (str(reason)[:300], payment_id))
+
+
+    def defer_no_routes(self,payment_id,sid):
+        """Only for a confirmed preflight refusal, before any external write."""
+        if type(sid) is not int or sid<=0:
+            raise ValueError("Invalid renewal target")
+        with self._tx() as db:
+            changed=db.execute("""UPDATE payment_processing
+                SET vpn_state='not_started',last_error=?,updated_at=CURRENT_TIMESTAMP
+                WHERE payment_id=? AND payment_state='verified' AND vpn_state='processing'
+                  AND is_legacy=0 AND refund_state='none'
+                  AND EXISTS(SELECT 1 FROM payments p WHERE p.payment_id=payment_processing.payment_id
+                      AND p.status='pending' AND p.tariff_id>0)""",
+                (WAITING_ROUTES+str(sid),payment_id))
+            if changed.rowcount!=1:
+                raise ValueError("Payment state changed before deferral")
+            from purchase_admin_notifications import enqueue_deferred
+            enqueue_deferred(db,payment_id,sid)
+
+    def due_deferred(self,limit=10):
+        """Throttle existing worker checks; never release an uncertain claim."""
+        with self._tx() as db:
+            rows=db.execute("""SELECT j.payment_id FROM payment_processing j
+                 JOIN payments p USING(payment_id)
+                 WHERE p.status='pending' AND j.payment_state='verified'
+                   AND j.vpn_state='not_started' AND j.refund_state='none' AND j.is_legacy=0
+                   AND substr(j.last_error,1,?)=?
+                   AND j.updated_at<=datetime('now','-5 minutes')
+                 ORDER BY j.updated_at,j.payment_id LIMIT ?""",
+                 (len(WAITING_ROUTES),WAITING_ROUTES,limit)).fetchall()
+            ids=[r[0] for r in rows]
+            db.executemany("UPDATE payment_processing SET updated_at=CURRENT_TIMESTAMP WHERE payment_id=?",
+                           [(pid,) for pid in ids])
+            return ids

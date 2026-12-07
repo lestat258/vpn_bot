@@ -14,7 +14,7 @@ from admin_key_removal import target,configured_servers,absent_on_panel
 from admin_key_edit import assert_supported
 from expired_key_archive import read_snapshot
 from expired_key_restore import snapshot_payload,verify_restored
-from inbound_policy import select_for_server
+from inbound_policy import select_for_restore, dynamic_enabled, select_for_server
 from subscription_expiry_evidence import require_reference
 from subscription_renewal import renewal_lock
 
@@ -71,7 +71,7 @@ def read_backup(path,api,key,ids,limits,previous,expiry,now):
     try:
         assert_supported(api)
         saved=read_snapshot(api,key,ids,limits,previous,expiry,enabled=True)
-        if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+        if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
             raise ValueError("Inbound policy changed")
         return saved
     except Exception:
@@ -143,12 +143,24 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             assert_supported(api)
-            absent_everywhere(api,key,ids,servers,api_factory)
-            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
-                raise ValueError("Inbound policy changed")
+            dynamic=dynamic_enabled()
+            if dynamic:
+                # A verified native issue journal is required before relocating
+                # a lost client. Historical attestation still binds original IDs.
+                from admin_key_removal import target as native_target
+                with closing(sqlite3.connect(path,timeout=10)) as db:
+                    db.row_factory=sqlite3.Row
+                    if native_target(db,sid,owner)!=(key,ids):
+                        raise ValueError("Native identity not confirmed")
+                destination=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))
+            else:
+                destination=ids
+                if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
+                    raise ValueError("Inbound policy changed")
+            absent_everywhere(api,key,destination,servers,api_factory)
             receipt={"subscription_id":sid,"expiry_ms":expiry,"server_id":key["server_id"],
-                     "inbounds":list(ids),"captured_ms":saved["captured_ms"],"used_bytes":saved["used_bytes"],
-                     "fingerprint":digest(original)}
+                     "inbounds":list(destination),"captured_ms":saved["captured_ms"],"used_bytes":saved["used_bytes"],
+                     "fingerprint":digest([original,destination]) if dynamic else digest(original)}
             with tx(path) as db:
                 if facts(db,sid,owner,now)!=original:
                     raise ValueError("Local state changed")
@@ -162,10 +174,11 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
             try:
                 # The durable journal prevents concurrent renewal, removal,
                 # archive or repair. Never issue another add after uncertainty.
-                absent_everywhere(api,key,ids,servers,api_factory)
+                absent_everywhere(api,key,destination,servers,api_factory)
                 if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
                     raise ValueError("Expiry crossed")
-                if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+                current_routes=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))
+                if current_routes!=destination:
                     raise ValueError("Inbound policy changed")
                 with tx(path) as db:
                     from refund_access import access_refund_hold
@@ -195,10 +208,18 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     row=db.execute("SELECT * FROM active_key_snapshots WHERE subscription_id=?",(sid,)).fetchone()
                     if not row or dict(row)!=saved:
                         raise ValueError("Backup changed")
-                    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(ids)},retries=1)
+                    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
                     if not isinstance(reply,dict) or reply.get("success") is not True:
                         raise ValueError("Recovery not confirmed")
-                    verify_restored(api,key,ids,client,saved["used_bytes"])
+                    verify_restored(api,key,destination,client,saved["used_bytes"])
+                    if dynamic and tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                        raise ValueError("Live catalog changed during recovery")
+                    if destination!=ids:
+                        db.execute("DELETE FROM subscription_inbound_memberships WHERE subscription_id=? AND server_id=?",
+                                   (sid,key["server_id"]))
+                        db.executemany("INSERT INTO subscription_inbound_memberships(subscription_id,server_id,inbound_id) VALUES(?,?,?)",
+                                       [(sid,key["server_id"],i) for i in destination])
+                        invalidate(db,sid)
                     if db.execute("UPDATE missing_key_restores SET state='done',updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='applying'",(op,)).rowcount!=1:
                         raise ValueError("Journal changed")
                 return "MISSING_RESTORED"

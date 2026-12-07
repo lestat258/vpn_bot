@@ -1,0 +1,309 @@
+"""Offline regression: real ownership/journal/renewal DB, simulated 3X-UI."""
+import os
+import sqlite3
+import unittest
+from unittest.mock import patch
+from datetime import datetime,timezone
+
+import test_lifecycle_sync as fixtures
+from dynamic_memberships import reconcile_locked, MembershipReview
+from inbound_policy import dynamic_routes,select_for_server,InboundPolicyError
+from subscription_renewal import renewal_lock,renew_subscription,DAY_MS
+from lifecycle_sync import blocked,run_cycle
+
+
+class DynamicTests(unittest.TestCase):
+    def setUp(self):
+        f=fixtures.SyncTests()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.f=f
+        self.path=f.path
+        self.client=f.client
+        self.ids=[4]  # 3 physically deleted; 4 still exists
+        self.catalog={4:(True,False),5:(True,False),6:(True,True),7:(False,False)}
+        self.fail=False
+        self.lost=False
+        self.writes=[]
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN sub_url TEXT")
+            db.execute("UPDATE subscriptions SET sub_url='https://sub.invalid/original'")
+        f.api.get_inbounds.side_effect=lambda **kw:self.rows()
+        f.api._request.side_effect=self.request
+
+    def rows(self):
+        return [dict(id=i,protocol="vless",tag="arbitrary",enable=enabled,
+                     excludeFromSub=hidden,settings={"clients":
+                      ([dict(self.client)] if i in self.ids else [])+
+                      ([dict(self.f.other)] if i==4 else [])})
+                for i,(enabled,hidden) in self.catalog.items()]
+
+    def request(self,method,endpoint,data=None,**kw):
+        if method=="GET":
+            if endpoint.endswith("/status"):
+                return {"success":True,"obj":{"panelVersion":"3.12.0"}}
+            if endpoint.endswith("/inbounds/list"):
+                return {"success":True,"obj":self.rows()}
+            return {"success":True,"obj":{"client":dict(self.client),
+                    "inboundIds":list(self.ids),"usedTraffic":self.f.used}}
+        self.writes.append((endpoint,data,kw))
+        if endpoint.endswith("/attach"):
+            self.assertEqual(kw,{"retries":1})
+            with sqlite3.connect(self.path) as db:
+                self.assertTrue(blocked(db,1))
+            if not self.fail:
+                self.ids=sorted(set(self.ids)|set(data["inboundIds"]))
+            if self.lost:
+                raise TimeoutError("simulated lost response")
+            return {"success":not self.fail}
+        if endpoint.endswith("/bulkAdjust"):
+            self.client["expiryTime"]+=data["addDays"]*DAY_MS
+            self.client["enable"]=True
+            return {"success":True,"obj":{"adjusted":1}}
+        raise AssertionError("Unexpected write")
+
+    def sync(self,renewing=False):
+        with renewal_lock(self.path,1):
+            return reconcile_locked(self.path,1,10,self.f.api,self.f.factory,fixtures.NOW,renewing=renewing)
+
+    def tracked(self):
+        with sqlite3.connect(self.path) as db:
+            return [r[0] for r in db.execute("SELECT inbound_id FROM subscription_inbound_memberships ORDER BY inbound_id")]
+
+    def test_dynamic_selector_and_no_visible_routes(self):
+        self.assertEqual(dynamic_routes(self.rows()),[4,5])
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            self.assertEqual(select_for_server(self.path,2,self.rows()),[4,5])
+            self.catalog[4]=(True,True)
+            self.catalog[5]=(False,False)
+            with self.assertRaises(InboundPolicyError):
+                select_for_server(self.path,2,self.rows())
+
+    def test_deleted_id_pruned_new_id_attached_preserving_identity(self):
+        before=dict(self.client)
+        personal=dict(self.f.other)
+        self.assertEqual(self.sync(),(4,5))
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual(self.client,before)
+        self.assertEqual(self.f.other,personal)
+        self.assertEqual(len(self.writes),1)
+        self.assertEqual(self.writes[0][1],{"inboundIds":[5]})
+        self.assertEqual(self.sync(),(4,5))
+        self.assertEqual(len(self.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT traffic_used_gb,sub_url FROM subscriptions").fetchone(),
+                             (2.0,"https://sub.invalid/original"))
+            self.assertFalse(blocked(db,1))
+
+    def test_hidden_and_disabled_existing_memberships_retained(self):
+        self.catalog[3]=(True,True)
+        self.ids=[3,4]
+        self.assertEqual(self.sync(),(3,4,5))
+        self.catalog[3]=(False,False)
+        self.assertEqual(self.sync(),(3,4,5))
+        self.assertEqual(self.tracked(),[3,4,5])
+        self.assertEqual(len(self.writes),1)
+
+    def test_expired_key_not_attached_by_background_sync(self):
+        expiry=fixtures.NOW-1000
+        self.client.update(expiryTime=expiry,enable=False)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET end_date=?",
+                       (datetime.fromtimestamp(expiry/1000,timezone.utc).isoformat(),))
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.assertFalse(self.writes)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            result=renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertGreaterEqual(int(result.timestamp()*1000),fixtures.NOW+3*DAY_MS)
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertTrue(self.client["enable"])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach","bulkAdjust"])
+
+    def test_paid_active_renewal_after_route_removal(self):
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            result=renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertEqual(int(result.timestamp()*1000),fixtures.END+3*DAY_MS)
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual({k:v for k,v in self.client.items() if k!="expiryTime"},
+                         {k:v for k,v in before.items() if k!="expiryTime"})
+
+    def test_scheduler_uses_existing_repair_gate(self):
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+            report=run_cycle(self.path,self.f.factory,repair_cycle=False)
+            self.assertFalse(self.writes)
+            with patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+                report=run_cycle(self.path,self.f.factory,repair_cycle=True)
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual(len(self.writes),1)
+        self.assertEqual(report["counts"].get("MATCH"),1)
+
+    def test_ambiguous_failed_attach_blocks_retries(self):
+        self.fail=True
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.assertEqual(self.tracked(),[3,4])
+        with sqlite3.connect(self.path) as db:
+            self.assertTrue(blocked(db,1))
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.assertEqual(len(self.writes),1)
+
+    def test_lost_ack_verified_by_read_after_write(self):
+        self.lost=True
+        self.assertEqual(self.sync(),(4,5))
+        self.assertEqual(len(self.writes),1)
+
+    def test_unavailable_catalog_and_unrecognized_hidden_route_are_protected(self):
+        self.catalog[4]=(False,False)
+        self.catalog[5]=(True,True)
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.catalog[5]=(True,False)
+        self.ids=[4,6]
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.assertFalse(self.writes)
+
+    def test_blocked_owner_or_removed_key_never_written(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=10")
+        with self.assertRaises(MembershipReview):
+            self.sync()
+        self.assertFalse(self.writes)
+
+
+    def test_last_original_inbound_deleted_renewal_uses_surviving_global_client(self):
+        self.ids=[]
+        del self.catalog[4]
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            result=renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertEqual(int(result.timestamp()*1000),fixtures.END+3*DAY_MS)
+        self.assertEqual(self.tracked(),[5])
+        self.assertEqual(self.ids,[5])
+        self.assertEqual(self.client["id"],before["id"])
+        self.assertEqual(self.client["subId"],before["subId"])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach","bulkAdjust"])
+
+    def test_scheduler_reattaches_orphan_instead_of_creating_client(self):
+        self.ids=[]
+        del self.catalog[4]
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,repair_cycle=True)
+        self.assertEqual(self.tracked(),[5])
+        self.assertEqual(self.ids,[5])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
+        self.assertEqual(report["counts"].get("MATCH"),1)
+
+
+    def test_confirmed_historical_key_updates_proof_not_native_issue(self):
+        from historical_key_attestation import ensure_schema,candidate,identity_digest,confirmed_target
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            ensure_schema(db)
+            key,ids=candidate(db,1,10)
+            db.execute("INSERT INTO historical_key_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
+                       (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
+        self.assertEqual(self.sync(),(4,5))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(confirmed_target(db,1,10)[1],(4,5))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM vpn4us_issue_journal").fetchone()[0],0)
+        self.assertEqual(len(self.writes),1)
+
+    def test_unconfirmed_imported_identity_not_adopted(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM vpn4us_issue_journal")
+        with self.assertRaises(ValueError):
+            self.sync()
+        self.assertFalse(self.writes)
+
+    def test_paid_renewal_no_routes_defers_before_any_write(self):
+        from inbound_policy import RenewalDeferred
+        self.catalog={4:(True,True)}
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(RenewalDeferred):
+                renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.tracked(),[3,4])
+        with sqlite3.connect(self.path) as db:
+            self.assertFalse(blocked(db,1))
+
+    def test_verified_empty_catalog_defers_unattached_renewal(self):
+        from inbound_policy import RenewalDeferred
+        self.catalog={}
+        self.ids=[]
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(RenewalDeferred):
+                renew_subscription(self.path,1,3,1,self.f.factory,clock=lambda:fixtures.NOW)
+        self.assertFalse(self.writes)
+
+
+    def test_isolated_test_default_activation_and_production_rollback(self):
+        from inbound_policy import dynamic_enabled
+        from pathlib import Path
+        with patch.dict(os.environ,{},clear=True):
+            with patch("runtime_config.DATA_DIR",Path("/var/lib/vpn4us-test/data")):
+                self.assertFalse(dynamic_enabled())
+                with patch.dict(os.environ,{"VPN4US_PAYMENT_MODE":"test"}):
+                    self.assertTrue(dynamic_enabled())
+                    with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"0"}):
+                        self.assertFalse(dynamic_enabled())
+            with patch("runtime_config.DATA_DIR",Path("/var/lib/vpn4us/data")):
+                with patch.dict(os.environ,{"VPN4US_PAYMENT_MODE":"test"}):
+                    self.assertFalse(dynamic_enabled())
+
+
+    def _insert_legacy(self,server_id=None,managed=0,duplicate=False):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions(id,telegram_id,server_id,xui_email,xui_client_uid,xui_subid,end_date,tariff_id,is_active,auto_renew,managed_by_vpn4us,traffic_used_gb,sub_url) VALUES(2,11,?,?,?,?,?,1,1,0,?,0,?)",
+                       (server_id,"user_test" if duplicate else "old_unassigned",
+                        fixtures.UID if duplicate else "12345678-4321-4234-8234-123456789abc",
+                        "sub" if duplicate else "old-sub",self.f.end,managed,"https://sub.invalid/old"))
+
+    def _dynamic_cycle(self):
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            return run_cycle(self.path,self.f.factory,repair_cycle=True)
+
+    def test_unassigned_legacy_does_not_block_membership_repair(self):
+        self._insert_legacy()
+        report=self._dynamic_cycle()
+        self.assertEqual(report["status"],"PARTIAL")
+        self.assertFalse(report["repair_enabled"])
+        self.assertTrue(report["membership_repair_enabled"])
+        self.assertEqual(report["unassigned_legacy_count"],1)
+        self.assertEqual(report["unconfigured_server_ids"],[None])
+        self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT server_id,managed_by_vpn4us FROM subscriptions WHERE id=2").fetchone(),(None,0))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM subscription_inbound_memberships WHERE subscription_id=2").fetchone()[0],0)
+
+    def test_unassigned_legacy_duplicate_still_blocks_key(self):
+        self._insert_legacy(duplicate=True)
+        report=self._dynamic_cycle()
+        self.assertTrue(report["membership_repair_enabled"])
+        self.assertEqual(report["counts"].get("IDENTITY_CONFLICT"),1)
+        self.assertFalse(self.writes)
+
+    def test_managed_unassigned_or_removed_server_blocks_membership_repair(self):
+        self._insert_legacy(managed=1)
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE subscriptions SET server_id=99,managed_by_vpn4us=0 WHERE id=2")
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        self.assertFalse(self.writes)
+
+    def test_unavailable_configured_panel_still_blocks_membership_repair(self):
+        self._insert_legacy()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO servers VALUES(3,'https://other.invalid','fake',0)")
+        self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
+        self.assertFalse(self.writes)

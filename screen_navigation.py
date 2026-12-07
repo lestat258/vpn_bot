@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from weakref import WeakValueDictionary
 from runtime_config import DATA_DIR, DB_PATH
-from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup
+from callback_navigation import prepare_buttons, invalidate, remember, NOTICE_PREFIXES, KEY_NOTICE_PREFIXES, durable_install_markup, PURCHASE_NOTICE_PREFIXES
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply
 
@@ -20,7 +20,7 @@ LOG=logging.getLogger(__name__)
 
 def significant_message(message):
     text=getattr(message,"text",None) or getattr(message,"caption",None) or ""
-    if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES):
+    if text.startswith(KEY_NOTICE_PREFIXES + NOTICE_PREFIXES + PURCHASE_NOTICE_PREFIXES + ("Оплата получена\n\nСумма: ",)):
         return True
     if durable_install_markup(message):
         return True
@@ -156,9 +156,23 @@ async def prune_checkout_screens(bot,*,db_path=None):
     if not rows:
         return
     with closing(sqlite3.connect(db_path or DB_PATH,timeout=5)) as db:
-        due=[(chat_id,mid,pid) for chat_id,mid,pid in rows if db.execute(
-            """SELECT 1 FROM payments WHERE payment_id=? AND telegram_id=?
-            AND status IN ('paid','canceled','refunded')""",(pid,chat_id)).fetchone()]
+        # A verified deferred renewal is paid even though fulfillment is
+        # pending. Retire only the exact tracked order, not another checkout.
+        has_deferred=bool(db.execute("""SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='deferred_payment_outbox'""").fetchone())
+        due=[]
+        for chat_id,mid,pid in rows:
+            terminal=db.execute("""SELECT 1 FROM payments WHERE payment_id=? AND telegram_id=?
+                AND status IN ('paid','canceled','refunded')""",(pid,chat_id)).fetchone()
+            deferred=has_deferred and db.execute("""SELECT 1 FROM payments p
+                JOIN payment_processing j USING(payment_id)
+                JOIN deferred_payment_outbox d USING(payment_id)
+                WHERE p.payment_id=? AND p.telegram_id=? AND p.status='pending'
+                  AND j.payment_state='verified' AND j.is_legacy=0
+                  AND j.refund_state='none' AND j.vpn_state IN ('not_started','processing','needs_review')""",
+                (pid,chat_id)).fetchone()
+            if terminal or deferred:
+                due.append((chat_id,mid,pid))
     for chat_id,mid,pid in due[:25]:
         key=(bot.id,chat_id)
         async with _lock(key):

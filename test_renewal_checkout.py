@@ -75,6 +75,24 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         await self.env["handle_renew_choose"](self.callback)
         self.pay.assert_awaited_once_with(self.callback,1,"Test",1,3,0,3,action="renew",subscription_id=2,back_to="renew_select_1")
 
+    async def test_profile_warns_about_verified_deferred_order(self):
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE payments ADD COLUMN payment_id TEXT")
+            db.execute("INSERT INTO payments VALUES(42,1,1,'pending','waiting')")
+            db.execute("CREATE TABLE payment_processing(payment_id TEXT,payment_state TEXT,vpn_state TEXT,last_error TEXT,is_legacy INTEGER,refund_state TEXT)")
+            db.execute("INSERT INTO payment_processing VALUES('waiting','verified','not_started','waiting_visible_routes:2',0,'none')")
+        kb=Mock()
+        render=AsyncMock()
+        env=load_functions("handlers/profile.py",{"renew_from_key"},
+            dict(DB_PATH=self.path,renewable_subscriptions=renewable_subscriptions,
+                 expiry_presentation=expiry_presentation,escape=escape,get_tariffs_keyboard=kb,
+                 render_screen=render,types=SimpleNamespace(CallbackQuery=object)))
+        self.callback.data="renew_from_key_2"
+        await env["renew_from_key"](self.callback)
+        self.assertIn("Повторная оплата не требуется",self.callback.answer.await_args.args[0])
+        kb.assert_not_called()
+        render.assert_not_awaited()
+
     async def test_profile_passes_exact_id(self):
         kb=Mock(return_value="keyboard")
         env=load_functions("handlers/profile.py",{"renew_from_key"},

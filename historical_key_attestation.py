@@ -110,7 +110,7 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
     from lifecycle_sync import tx,save_traffic
     from admin_key_edit import assert_supported,verified_state
     from expired_key_archive import read_snapshot
-    from inbound_policy import select_for_server
+    from inbound_policy import select_for_restore,select_for_server,dynamic_enabled
     from missing_key_restore import store_backup,table as backup_table
     now=(clock or (lambda:time.time_ns()//1000000))()
     with renewal_lock(path,sid):
@@ -130,7 +130,9 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
                 raise ValueError("Expired key")
             if (before["totalGB"],before["limitIp"])!=limits:
                 raise ValueError("Limits differ")
-            if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=ids:
+            rows=api.get_inbounds(use_cache=False)
+            selected=select_for_restore(path,key["server_id"],rows,ids) if dynamic_enabled() else select_for_server(path,key["server_id"],rows)
+            if tuple(sorted(selected))!=ids:
                 raise ValueError("Inbound policy differs")
             ident=identity(key["xui_email"],key["xui_client_uid"],key["xui_subid"])
             # Check every configured panel, including inactive ones, for identity reuse.

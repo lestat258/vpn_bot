@@ -342,8 +342,13 @@ async def send_trial_card(message,result):
 async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
     """Обрабатывает создание платежа"""
     from tariff_schedule import PriceChanged
+    from promo_checkout import DeferredRenewalCheckout
+    from payment_ledger import waiting_renewal, WAITING_RENEWAL_TEXT
     target_text = ""
     if action == "renew":
+        if await asyncio.to_thread(waiting_renewal,DB_PATH,callback.from_user.id,subscription_id):
+            await callback.answer(WAITING_RENEWAL_TEXT,show_alert=True)
+            return
         rows = renewable_subscriptions(DB_PATH, callback.from_user.id, subscription_id) if subscription_id is not None else []
         if not rows or renewal_tariff(DB_PATH, tariff_id) != (tariff_id,name,price,days,traffic_gb,ip_limit):
             await callback.answer("Продление недоступно", show_alert=True)
@@ -384,6 +389,9 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
                       payment_instruction=instruction)
         await render_screen(callback.message,text,reply_markup=kb,parse_mode="HTML",
                             checkout_payment_id=getattr(checkout,"payment_id",None) if url else None)
+    except DeferredRenewalCheckout:
+        await callback.answer(WAITING_RENEWAL_TEXT,show_alert=True)
+        return
     except ReservationBusy:
         token=await asyncio.to_thread(prepare_full_price,DB_PATH,callback.from_user.id,
                                       tariff_id,price,action,subscription_id)
