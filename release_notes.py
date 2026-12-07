@@ -13,7 +13,7 @@ VERSION = re.compile(r"V[1-9][0-9]{0,5}")
 MAX_BYTES = 8192
 FALLBACK = "ℹ️ Описание изменений недоступно для этой версии."
 
-def validate(raw, installed):
+def parse(raw, installed):
     if not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise ValueError("Invalid notes size")
     data=json.loads(raw)
@@ -30,22 +30,35 @@ def validate(raw, installed):
         if (not isinstance(item,str) or not 1<=len(item)<=180 or item!=item.strip()
                 or any(unicodedata.category(c).startswith("C") or c in "<>" or c in "\u2028\u2029" for c in item)):
             raise ValueError("Invalid change description")
-    return "🆕 Что нового в "+data["version"]+":\n"+"\n".join("• "+item for item in changes)
+    return data
 
-async def describe(installed,target):
+
+def validate(raw, installed):
+    data=parse(raw,installed)
+    return "🆕 Что нового в "+data["version"]+":\n"+"\n".join("• "+item for item in data["changes"])
+
+async def lookup(installed,target):
+    """Advisory metadata only; the updater still owns release approval."""
     if not isinstance(installed,str) or not SHA.fullmatch(installed) or not isinstance(target,str) or not SHA.fullmatch(target) or installed==target:
-        return FALLBACK
+        return None
     try:
         timeout=aiohttp.ClientTimeout(total=6)
         async with aiohttp.ClientSession(timeout=timeout,trust_env=False) as session:
             async with session.get(ROOT+target+"/release_notes_data.py",allow_redirects=False) as response:
                 if response.status!=200:
-                    return FALLBACK
+                    return None
                 raw=bytearray()
                 async for chunk in response.content.iter_chunked(1024):
                     raw.extend(chunk)
                     if len(raw)>MAX_BYTES:
-                        return FALLBACK
-                return validate(bytes(raw),installed)
+                        return None
+                return parse(bytes(raw),installed)
     except (aiohttp.ClientError,OSError,TimeoutError,ValueError,TypeError):
+        return None
+
+
+async def describe(installed,target):
+    data=await lookup(installed,target)
+    if data is None:
         return FALLBACK
+    return "🆕 Что нового в "+data["version"]+":\n"+"\n".join("• "+item for item in data["changes"])
