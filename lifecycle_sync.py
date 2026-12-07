@@ -351,9 +351,17 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
         # configuration. Do not mark the overall report complete or authorize
         # scheduled repair simply because all *configured* servers answered.
         configured_ids={server_id for server_id,_,_,_ in servers}
-        missing_ids=sorted({r["server_id"] for r in rows if r["id"] not in removed and r["server_id"] not in configured_ids},
-                           key=lambda x:(x is None,str(x)))
+        missing_rows=[r for r in rows if r["id"] not in removed and r["server_id"] not in configured_ids]
+        missing_ids=sorted({r["server_id"] for r in missing_rows},key=lambda x:(x is None,str(x)))
         complete=bool(snapshots and not unavailable and not missing_ids)
+        # Unassigned, explicitly unmanaged historical rows are still included in
+        # inventory/duplicate checks and keep the report PARTIAL. They cannot
+        # authorize a write, but do not prevent attaching a verified managed key
+        # when every configured panel has been checked. Keep terms repair and
+        # missing-client creation on the original, stricter completeness gate.
+        unassigned_legacy=[r for r in missing_rows if r["server_id"] is None and r["managed_by_vpn4us"]==0]
+        membership_complete=bool(dynamic and snapshots and not unavailable
+                                 and len(missing_rows)==len(unassigned_legacy))
         inventory,unlinked=classify(rows,snapshots)
         local={r["id"]:r for r in rows}
         details=[]
@@ -374,7 +382,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             elif archived in ("archived","archiving","restoring","review"):
                 status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
                         "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
-            if status=="ABSENT_ON_CHECKED_PANELS" and dynamic and complete and row["is_active"]==1:
+            if status=="ABSENT_ON_CHECKED_PANELS" and membership_complete and row["is_active"]==1:
                 # The last inbound may have been deleted while the global
                 # client record (identity and counters) still exists.
                 # Prefer reattachment over creating any new client.
@@ -419,7 +427,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                     status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
-                    if dynamic and complete:
+                    if membership_complete:
                         from dynamic_memberships import reconcile_locked, MembershipReview
                         with renewal_lock(path,sid):
                             with closing(sqlite3.connect(path,timeout=10)) as db:
@@ -478,6 +486,8 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             details.append({"subscription_id":sid,"server_id":item["server_id"],"status":status})
         report={"status":"OK" if complete else "PARTIAL",
                 "repair_enabled":bool(enabled and complete),
+                "membership_repair_enabled":membership_complete,
+                "unassigned_legacy_count":len(unassigned_legacy),
                 "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
                 "unconfigured_server_ids":missing_ids,
                 "counts":dict(Counter(r["status"] for r in details)),
