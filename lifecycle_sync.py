@@ -84,10 +84,10 @@ def tx(path):
         yield db
 
 
-def eligible(db,sid,owner,*,historical=False):
+def eligible(db,sid,owner,*,historical=False,allow_traffic_only=False):
     if historical:
         from historical_key_attestation import confirmed_target
-        key,ids=confirmed_target(db,sid,owner)
+        key,ids=confirmed_target(db,sid,owner,allow_traffic_only=allow_traffic_only)
     else:
         key,ids=target(db,sid,owner)
     return eligible_terms(db,key,ids,owner)
@@ -147,7 +147,9 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
             db.row_factory=sqlite3.Row
-            key,ids,limits,previous=eligible(db,sid,owner,historical=True)
+            from historical_key_attestation import traffic_only
+            key,ids,limits,previous=eligible(db,sid,owner,historical=True,allow_traffic_only=True)
+            restricted=traffic_only(db,sid)
             try:
                 target(db,sid,owner)
                 native=True
@@ -166,7 +168,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             changes={}
             # A confirmed DB expiry and recorded per-key limits are authoritative.
             # Do not infer historic paid limits from a subsequently edited tariff.
-            if native and desired is not None and (desired==0 or desired>now) and before["expiryTime"]>=0:
+            if native and not restricted and desired is not None and (desired==0 or desired>now) and before["expiryTime"]>=0:
                 if status=="EXPIRY_DIFFERS":
                     changes={"expiryTime":desired}
                 elif status in ("UNLIMITED_CONFLICT","EXPIRED_CONFLICT","LIMITS_DIFFER"):
@@ -183,18 +185,19 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 from missing_key_restore import read_backup,store_backup,invalidate
                 with closing(sqlite3.connect(path)) as db:
                     backup_installed=table_exists(db,"active_key_snapshots")
-                saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if backup_installed and status in ("MATCH","UNLIMITED_OK") else None
+                saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if not restricted and backup_installed and status in ("MATCH","UNLIMITED_OK") else None
                 with tx(path) as db:
-                    if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or reference(db,sid,key["end_date"])!=desired:
+                    if (eligible(db,sid,owner,historical=True,allow_traffic_only=True)!=(key,ids,limits,previous)
+                        or traffic_only(db,sid)!=restricted or reference(db,sid,key["end_date"])!=desired):
                         raise ValueError("Subscription changed")
                     if not save_traffic(db,sid,used,previous):
                         invalidate(db,sid)
                         return "TRAFFIC_COUNTER_DECREASED"
-                    if status in ("MATCH","UNLIMITED_OK"):
+                    if not restricted and status in ("MATCH","UNLIMITED_OK"):
                         store_backup(db,key,ids,limits,desired,now,saved)
                     else:
                         invalidate(db,sid)
-                return status
+                return "MATCH_HISTORICAL_TRAFFIC_ONLY" if restricted else status
             if not preview and expected_preview is None:
                 from missing_key_restore import invalidate
                 with tx(path) as db:
