@@ -140,6 +140,8 @@ class PaymentLedger:
                 (WAITING_ROUTES+str(sid),payment_id))
             if changed.rowcount!=1:
                 raise ValueError("Payment state changed before deferral")
+            from purchase_admin_notifications import enqueue_deferred
+            enqueue_deferred(db,payment_id,sid)
 
     def due_deferred(self,limit=10):
         """Throttle existing worker checks; never release an uncertain claim."""

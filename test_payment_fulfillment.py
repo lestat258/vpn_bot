@@ -268,6 +268,71 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vpn.extend_count,1)
         self.assertEqual(vpn.create_count,0)
 
+    async def test_deferred_receipt_and_admin_notice_are_once_per_payment(self):
+        from types import SimpleNamespace
+        from purchase_admin_notifications import drain
+        class DeferredVpn(FakeVpn):
+            async def extend_subscription(self,**kwargs):
+                return {"success":False,"deferred":"no_visible_routes"}
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+        payload=self.payload("renew1","renew",7)
+        payload["object"]["refunded_amount"]=SimpleNamespace(currency="RUB",value="0.00")
+        self.assertFalse(await self.run_payment("renew1",payload,DeferredVpn()))
+        await drain(self.path,sender=self.notify)
+        self.assertEqual([u for u,_ in self.messages],[1001,42])
+        self.assertIn("Оплата получена",self.messages[0][1])
+        self.assertIn("120,00 ₽",self.messages[0][1])
+        self.assertIn("Повторная оплата не требуется",self.messages[0][1])
+        self.assertIn("Продление ожидает исполнения",self.messages[1][1])
+        self.assertFalse(await self.run_payment("renew1",payload,DeferredVpn()))
+        await drain(self.path,sender=self.notify)
+        self.assertEqual(len(self.messages),2)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_state,admin_state FROM deferred_payment_outbox").fetchall(),
+                             [("sent","sent")])
+        self.assertTrue(await self.run_payment("renew1",payload,FakeVpn()))
+        self.assertEqual(self.row("renew1"),("paid","done",7))
+        self.assertIn("Подписка продлена",self.messages[2][1])
+
+    async def test_deferred_notice_send_failure_does_not_repeat_or_lose_order(self):
+        from purchase_admin_notifications import drain
+        class DeferredVpn(FakeVpn):
+            async def extend_subscription(self,**kwargs):
+                return {"success":False,"deferred":"no_visible_routes"}
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+        self.assertFalse(await self.run_payment("renew1",self.payload("renew1","renew",7),DeferredVpn()))
+        calls=[]
+        async def sender(owner,text):
+            calls.append(owner)
+            if owner==1001:
+                raise TimeoutError("ambiguous")
+            self.assertIn("не подтверждено",text)
+        await drain(self.path,sender=sender)
+        await drain(self.path,sender=sender)
+        self.assertEqual(calls,[1001,42])
+        self.assertEqual(self.row("renew1"),("pending","not_started",None))
+
+    async def test_completed_deferred_order_does_not_send_stale_waiting_notice(self):
+        from types import SimpleNamespace
+        from purchase_admin_notifications import drain
+        class DeferredVpn(FakeVpn):
+            async def extend_subscription(self,**kwargs):
+                return {"success":False,"deferred":"no_visible_routes"}
+        payload=self.payload("renew1","renew",7)
+        payload["object"]["refunded_amount"]=SimpleNamespace(currency="RUB",value="0.00")
+        self.assertFalse(await self.run_payment("renew1",payload,DeferredVpn()))
+        self.assertTrue(await self.run_payment("renew1",payload,FakeVpn()))
+        await drain(self.path,sender=self.notify)
+        self.assertEqual(len(self.messages),1)
+        self.assertIn("Подписка продлена",self.messages[0][1])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_state,admin_state FROM deferred_payment_outbox").fetchall(),
+                             [("skipped","skipped")])
+
     async def test_deferred_refund_or_wrong_target_cannot_resume(self):
         from types import SimpleNamespace
         class DeferredVpn(FakeVpn):

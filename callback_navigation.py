@@ -40,7 +40,8 @@ NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
 KEY_NOTICE_PREFIXES=("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!",
                      "✅ Подписка продлена!", "🎉 Администратор выдал вам ключ!")
 DURABLE_INSTALL_PREFIX="notice_install_key_"
-PURCHASE_NOTICE_PREFIXES = ("Новая покупка\n\nПользователь: ", "Продление подписки\n\nПользователь: ")
+PURCHASE_NOTICE_PREFIXES = ("Новая покупка\n\nПользователь: ", "Продление подписки\n\nПользователь: ",
+                            "Продление ожидает исполнения\n\nПользователь: ")
 
 
 def purchase_profile(value):

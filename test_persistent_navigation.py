@@ -55,6 +55,23 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         await nav.prune_checkout_screens(self.bot,db_path=path)
         self.bot.delete_message.assert_awaited_once()
 
+    async def test_verified_deferred_checkout_is_retired_but_unpaid_is_preserved(self):
+        import sqlite3
+        path=self.payment_db()
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE payment_processing(payment_id TEXT,payment_state TEXT,is_legacy INTEGER,refund_state TEXT,vpn_state TEXT)")
+            db.execute("CREATE TABLE deferred_payment_outbox(payment_id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO payments VALUES('waiting',42,'pending')")
+            db.execute("INSERT INTO payment_processing VALUES('waiting','verified',0,'none','not_started')")
+            db.execute("INSERT INTO deferred_payment_outbox VALUES('waiting')")
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="pending")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_not_awaited()
+        await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="waiting")
+        await nav.prune_checkout_screens(self.bot,db_path=path)
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
+        self.assertIsNone(nav._read(self.key))
+
     async def test_navigation_reusing_message_cannot_be_deleted_by_old_payment(self):
         path=self.payment_db()
         await nav.render_screen(self.message(mid=7),"Checkout",checkout_payment_id="paid")
