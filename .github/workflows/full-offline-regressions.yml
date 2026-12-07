@@ -1,5 +1,7 @@
 name: vpn4us full offline regressions
 on:
+  push:
+    branches: [automation/v30-stable-validation]
   pull_request:
     branches:
       - feature/installer-https
@@ -18,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt openpyxl==3.1.5
       - name: Run isolated full regression suite
         shell: bash
         run: |
@@ -48,3 +50,22 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest discover -s tests -p 'test_*.py' -v
+      - name: V27 lifecycle and interface regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v \
+              test_release_watch_history test_release_control_client test_release_check test_release_notes \
+              test_admin_key_removal test_admin_key_edit test_lifecycle_sync \
+              test_missing_key_restore test_expired_key_archive test_expired_key_restore \
+              test_sync_admin test_referral_admin_view test_admin_user_list test_manual_key_terms \
+              test_admin_focus_policy test_admin_number_key_display test_subscription_traffic \
+              test_callback_navigation test_secure_backup_job test_v24_monitor_backup \
+              test_inbound_visibility test_stage4_offline test_stage6a_offline test_dynamic_memberships \
+              test_historical_attestation test_historical_traffic_only
+      - name: Shared theme logic
+        run: node test_admin_theme.js
