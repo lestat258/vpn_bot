@@ -6,6 +6,7 @@ import secrets
 import time
 from html.parser import HTMLParser
 from customer_texts import html_length
+from broadcast_personalization import used_tags, render, example_values
 
 AUDIENCES = {
     "active": "С активной подпиской",
@@ -77,10 +78,12 @@ def validate_message(message, *, photo=False):
     if not isinstance(message,str) or not message.strip() or len(message)>12000:
         raise ValueError("Введите текст сообщения")
     limit=1024 if photo else 4096
-    if not 1<=html_length(message)<=limit:
+    tags=used_tags(message)
+    longest=render(message,None,example_values(longest=True))[0] if tags else message
+    if not 1<=html_length(longest)<=limit:
         raise ValueError(f"Сообщение должно содержать от 1 до {limit} символов")
     p=PlainText()
-    p.feed(message)
+    p.feed(render(message,None,example_values())[0] if tags else message)
     p.close()
     return "".join(p.parts)
 

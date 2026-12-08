@@ -7,6 +7,7 @@ import time
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from referral_accrual import snapshot
 from customer_texts import render, Fragment
+from referral_invitation import invitation_text, share_url
 
 
 def days(n):
@@ -110,6 +111,12 @@ def screen(path,user_id,username,page):
         earned_days=days(s["centidays"]),month_days=days(s["month_centidays"]),
         progress=Fragment("\n".join(lines)),referral_url=f"https://t.me/{username}?start=ref_{user_id}",
         disabled_notice=Fragment("\n⚠️ Начисление пока не активировано." if not s["enabled"] else ""))
-    return text+policy_note,keyboard(("🏆 Все уровни и условия","referral_levels"),
+    markup=keyboard(("🏆 Все уровни и условия","referral_levels"),
         ("🎁 Бонусные дни","referral_spend"),("📊 История начислений","referral_history"),
         ("⬅️ Назад","back_to_main"))
+    try:
+        url=share_url(username,user_id,invitation_text(path))
+        markup.inline_keyboard.insert(0,[InlineKeyboardButton(text="Поделиться с другом",url=url)])
+    except ValueError:
+        pass
+    return text+policy_note,markup

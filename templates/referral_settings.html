@@ -17,6 +17,21 @@
 {% if request.query_params.get('saved') == '1' %}<div class="alert alert-success">Настройки сохранены.</div>{% endif %}
 {% if policy.invalid %}<div class="alert alert-danger">Текущая конфигурация некорректна. Заполните уровни заново.</div>{% endif %}
 <div class="card mb-3">
+    <div class="card-header">Текст приглашения другу</div>
+    <div class="card-body">
+        <form method="post" action="/referral-settings/invitation">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label for="referral-invitation">Приглашение из бота и рассылок</label>
+            <textarea class="form-control" id="referral-invitation" name="invitation" rows="7" maxlength="240" required>{{ invitation }}</textarea>
+            <p class="text-muted mt-2">Оставьте {monthly_price} в строке с ценой. Ссылка пригласившего добавляется автоматически.</p>
+            {% if monthly_price is not none %}<p>Текущий публичный тариф: <strong>{{ monthly_price }} ₽ за 30 дней</strong>.</p>
+            {% else %}<p>Публичная месячная цена недоступна. Строка с ценой будет скрыта. Проверьте раздел «Тарифы».</p>{% endif %}
+            <p class="text-muted">Цена берётся на момент формирования кнопки; уже отправленные кнопки не обновляются автоматически.</p>
+            <button type="submit" class="btn btn-primary">Сохранить приглашение</button>
+        </form>
+    </div>
+</div>
+<div class="card mb-3">
     <div class="card-header">Уровни и вознаграждения</div>
     <div class="card-body">
         <details class="referral-help"><summary>Правила настройки уровней</summary><p>До 10 уровней. Первый порог — 1 платящий друг, далее пороги строго возрастают. Процент не уменьшается. Пустые строки не сохраняются.</p>
