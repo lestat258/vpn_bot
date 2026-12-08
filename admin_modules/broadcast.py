@@ -9,9 +9,10 @@ from fastapi import APIRouter, Request, HTTPException
 from starlette.datastructures import UploadFile
 from broadcast_media import normalize_photo, MAX_PHOTO_BYTES
 from broadcast_content import validate_button, configured_admin_id, deliver_content
+from broadcast_personalization import example_values, render
 from broadcast_delivery import enqueue_broadcast
 from broadcast_schedule import parse_schedule, schedule_label, schedule_input
-from broadcast_queue import cancel as cancel_queued, delivery_page
+from broadcast_queue import cancel as cancel_queued, delivery_page, repeat_content
 import broadcast_drafts as drafts
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
@@ -45,11 +46,11 @@ def history():
         return db.execute(f"""SELECT b.id,b.message,b.filter,b.status,b.total_sent,b.created_at,{stats},{schedule}
              FROM broadcasts b {join} ORDER BY b.created_at DESC,b.id DESC LIMIT 50""").fetchall()
 
-def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None, scheduled=""):
+def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None, scheduled="", repeat_id=None, reuse_preview=None):
     return templates.TemplateResponse("broadcast.html",{
         "request":request,"broadcasts":history(),"audiences":AUDIENCES,
         "message":message,"kind":kind,"ids":ids,"preview":preview,"error":error,
-        "button":button,"notice":notice,"scheduled":scheduled,
+        "button":button,"notice":notice,"scheduled":scheduled,"repeat_id":repeat_id,"reuse_preview":reuse_preview,
         "csrf":previews.csrf(request.cookies["session_id"])
     },status_code=status,headers={"Cache-Control":"no-store"})
 
@@ -105,8 +106,11 @@ async def preview_broadcast(request: Request):
             return page(request,error="Изображение превышает допустимый размер 5 МБ. Выберите файл меньшего размера.",status=413)
         session=request.cookies["session_id"]
         message,kind,ids="","active",""
+        repeat_id=reuse_preview=None
+        button=None
+        scheduled=""
         try:
-            async with bounded.form(max_files=1,max_fields=7) as form:
+            async with bounded.form(max_files=1,max_fields=9) as form:
                 if not previews.check(session,form.get("csrf","")):
                     return PlainTextResponse("Invalid CSRF token",status_code=403)
                 message=str(form.get("message",""))
@@ -114,6 +118,8 @@ async def preview_broadcast(request: Request):
                 ids=str(form.get("ids",""))
                 if len(message)>12000 or len(ids)>2000 or len(kind)>40:
                     raise ValueError("Слишком длинные поля")
+                button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
+                scheduled=str(form.get("scheduled",""))
                 upload=form.get("photo")
                 photo=None
                 if isinstance(upload,UploadFile) and upload.filename:
@@ -121,24 +127,36 @@ async def preview_broadcast(request: Request):
                     photo=await asyncio.to_thread(normalize_photo,data)
                 elif upload and not isinstance(upload,UploadFile):
                     raise ValueError("Загрузите JPG или PNG")
+                if photo is None and form.get("keep_photo")=="1":
+                    source=str(form.get("repeat_id",""))
+                    previous=str(form.get("reuse_preview",""))
+                    if previous:
+                        payload,_,_,_=previews.peek(session,previous)
+                        photo=payload[1]
+                        reuse_preview=previous if photo is not None else None
+                    elif source:
+                        if not source.isascii() or not source.isdigit() or len(source)>18:
+                            raise ValueError("Некорректный номер рассылки")
+                        photo=(await asyncio.to_thread(repeat_content,DB_PATH,int(source)))["photo"]
+                        repeat_id=int(source) if photo is not None else None
                 if photo is not None and not message.strip():
                     message=""
                 plain=validate_message(message,photo=photo is not None)
                 targets=recipients(kind,ids)
                 if not targets:
                     raise ValueError("Нет получателей по выбранному фильтру")
-                button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
-                due=parse_schedule(str(form.get("scheduled","")))
+                due=parse_schedule(scheduled)
                 token=previews.create(session,(message,photo,button,due,None),kind,ids,targets)
         except ValueError as exc:
-            return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400)
+            return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400,
+                        button=button,scheduled=scheduled[:32],repeat_id=repeat_id,reuse_preview=reuse_preview)
         return preview_page(request,token,message,photo,button,kind,ids,targets,plain=plain,due=due)
 
 
 def preview_page(request,token,message,photo,button,kind,ids,targets,*,plain=None,notice=None,error=None,status=200,due=None):
     return page(request,message=message,kind=kind,ids=ids,button=button,notice=notice,error=error,status=status,scheduled=schedule_input(due),
                 preview={"token":token,"text":validate_message(message,photo=photo is not None) if plain is None else plain,
-                         "count":len(targets),"label":AUDIENCES[kind],"button":button,"schedule":schedule_label(due),"delayed":due is not None,
+                         "count":len(targets),"label":AUDIENCES[kind],"button":render("",button,example_values())[1],"schedule":schedule_label(due),"delayed":due is not None,
                          "photo":base64.b64encode(photo).decode("ascii") if photo else None})
 
 
@@ -293,3 +311,18 @@ async def open_draft(request:Request):
     notice=("Срок сохранённого расписания истёк. Новый предпросмотр — немедленная отправка только после вашего подтверждения."
             if saved["expired_schedule"] else "Черновик открыт. Аудитория пересчитана.")
     return preview_page(request,token,message,photo,button,kind,ids,targets,due=due,notice=notice)
+
+
+@broadcast_router.get("/broadcast/{bid}/repeat")
+async def repeat_broadcast(request: Request,bid:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    try:
+        saved=await asyncio.to_thread(repeat_content,DB_PATH,bid)
+    except ValueError as exc:
+        return page(request,error=str(exc),status=400)
+    kind=saved["kind"] if saved["kind"] in AUDIENCES else "active"
+    notice=("Скопирован старый текст. Изображение и кнопка старой версии не сохранены; добавьте их заново."
+            if saved["legacy"] else "Рассылка скопирована. Проверьте получателей и создайте новый предпросмотр. Отправка не запущена.")
+    return page(request,message=saved["message"],kind=kind,ids=saved["ids"],button=saved["button"],
+                repeat_id=bid if saved["photo"] is not None else None,notice=notice)

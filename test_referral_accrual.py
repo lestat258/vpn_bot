@@ -309,7 +309,12 @@ class ReferralAccrualTests(unittest.TestCase):
         self.assertIn("1/5",text)
         self.assertIn("Ещё 4",text)
         self.assertIn("ref_3",text)
-        self.assertEqual([r[0].callback_data for r in kb.inline_keyboard],
+        from urllib.parse import parse_qs,urlsplit
+        share=kb.inline_keyboard[0][0]
+        self.assertEqual(share.text,"Поделиться с другом")
+        self.assertEqual(urlsplit(share.url).netloc,"t.me")
+        self.assertEqual(parse_qs(urlsplit(share.url).query)["url"],["https://t.me/example_bot?start=ref_3"])
+        self.assertEqual([r[0].callback_data for r in kb.inline_keyboard[1:]],
                          ["referral_levels","referral_spend","referral_history","back_to_main"])
 
     def test_levels_history_spend_are_read_only(self):

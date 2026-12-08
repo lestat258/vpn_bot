@@ -186,8 +186,8 @@ def finish(path,bid,now):
         sent=counts.get("sent",0)
         status="sent" if sent and sent==sum(counts.values()) else "partial" if sent else "failed"
         db.execute("UPDATE broadcasts SET status=?,sent_at=CURRENT_TIMESTAMP WHERE id=?",(status,bid))
-        # Keep audit metadata, not copies of all historical image uploads.
-        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?,photo=NULL,button_json=NULL,message=''
+        # Preserve the original template for an explicitly confirmed new broadcast.
+        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?
             WHERE broadcast_id=? AND completed_at IS NULL""",(now,bid))
         return counts
 
@@ -239,3 +239,25 @@ def delivery_page(path,bid,page=1,page_size=100,state="all"):
         return {"id":row[0],"status":row[1],"due":row[2],"completed":row[3],
                 "counts":counts,"total":total,"rows":rows,"page":page,"state":state,
                 "pages":max(1,(filtered+page_size-1)//page_size)}
+
+
+def repeat_content(path,bid):
+    """Read an immutable completed template, or recover legacy text only."""
+    if type(bid) is not int or bid<=0:
+        raise ValueError("Некорректный номер рассылки")
+    with closing(sqlite3.connect(path,timeout=10)) as db:
+        db.execute("PRAGMA query_only=ON")
+        row=db.execute("SELECT message,filter,status FROM broadcasts WHERE id=?",(bid,)).fetchone()
+        if not row or row[2] not in ("sent","partial","failed"):
+            raise ValueError("Повтор доступен для завершённых рассылок")
+        text,kind,_=row
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_queue_v23'").fetchone()
+        if exists:
+            saved=db.execute("""SELECT message,photo,button_json,kind,audience_ids
+                FROM broadcast_queue_v23 WHERE broadcast_id=? AND completed_at IS NOT NULL""",(bid,)).fetchone()
+            if saved and (saved[0] or saved[1] is not None):
+                message,photo,button,kind,ids=saved
+                return dict(message=message,photo=photo,button=validate_button(*json.loads(button)) if button else None,
+                            kind=kind,ids=ids,legacy=False)
+        return dict(message=text.removeprefix("[Фото] "),photo=None,button=None,
+                    kind=kind,ids="",legacy=True)

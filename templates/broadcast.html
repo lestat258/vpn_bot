@@ -17,16 +17,30 @@
 <div class="card-body">
 <form id="broadcast-create-form" method="post" action="/broadcast/preview" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+{% set saved_preview = preview.token if preview and preview.photo else reuse_preview %}
+{% if saved_preview or repeat_id %}
+{% if saved_preview %}<input type="hidden" name="reuse_preview" value="{{ saved_preview }}">{% else %}<input type="hidden" name="repeat_id" value="{{ repeat_id }}">{% endif %}
+<div class="form-group"><label><input type="checkbox" name="keep_photo" value="1" checked> Сохранить ранее выбранное изображение</label><p class="text-muted">Новый загруженный файл заменит изображение. Снимите отметку, чтобы удалить его.</p></div>{% endif %}
 <div class="form-group"><label for="broadcast-photo">Изображение (необязательно)</label>
 <input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png" aria-describedby="broadcast-photo-error">
 <p id="broadcast-photo-error" class="text-danger" role="alert" hidden></p>
-<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При новом предпросмотре выберите файл заново.</p></div>
+<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При наличии сохранённого изображения можно использовать его повторно.</p></div>
 <div class="form-group"><label for="broadcast-message">Текст сообщения или подпись (HTML)</label>
-<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea></div>
+<textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea>
+<p class="text-muted mt-2">Персональные теги: нажмите, чтобы вставить в текст.</p>
+<div style="display:flex;flex-wrap:wrap;gap:6px">
+{% for tag, label in [('{referral_link}','Моя ссылка'),('{referral_share}','Поделиться'),('{referral_percent}','Процент'),('{referral_days}','Бонусные дни'),('{referral_count}','Приглашено друзей')] %}
+<button type="button" class="btn btn-outline-primary btn-sm broadcast-tag" data-tag="{{ tag }}">{{ label }}</button>
+{% endfor %}
+</div></div>
 <div class="form-group"><label for="broadcast-button-label">Кнопка под сообщением (необязательно)</label>
 <input id="broadcast-button-label" class="form-control" name="button_label" maxlength="64" placeholder="Например, Продлить подписку" value="{{ button[0] if button else '' }}">
-<input class="form-control mt-2" aria-label="HTTPS-ссылка кнопки" name="button_url" type="url" maxlength="2048" placeholder="https://vpn4us.ru/" value="{{ button[1] if button else '' }}">
-<p class="text-muted">Одна кнопка с HTTPS-ссылкой. Без команд и произвольных callback.</p></div>
+<input id="broadcast-button-url" class="form-control mt-2" aria-label="HTTPS-ссылка или персональный тег кнопки" name="button_url" type="text" maxlength="2048" placeholder="https://vpn4us.ru/" value="{{ button[1] if button else '' }}">
+<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+<button type="button" class="btn btn-outline-primary btn-sm" data-referral-button="{referral_share}" data-label="Поделиться с другом">Поделиться с другом</button>
+<button type="button" class="btn btn-outline-primary btn-sm" data-referral-button="{referral_link}" data-label="Моя реферальная ссылка">Персональная ссылка</button>
+</div>
+<p class="text-muted">Одна кнопка: HTTPS-ссылка или тег {referral_link} / {referral_share} целиком.</p></div>
 <div class="form-group"><label for="broadcast-filter">Получатели</label>
 <select id="broadcast-filter" class="form-control" name="filter">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if value==kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -45,7 +59,7 @@
 <div class="card-body">
 <p><strong>{{ preview.label }}</strong> · {{ preview.count|ru_number }} получателей</p>
 {% if preview.schedule %}<p>Отправка: <strong>{{ preview.schedule }}</strong></p>{% endif %}
-<p class="text-muted">Текст без форматирования и активных ссылок. Предпросмотр действует 5 минут.</p>
+<p class="text-muted">Текст без форматирования и активных ссылок. Персональные теги показаны на условном примере; тест использует данные администратора. Предпросмотр действует 5 минут.</p>
 {% if preview.photo %}<img class="broadcast-preview-photo" alt="Изображение рассылки" src="data:image/jpeg;base64,{{ preview.photo }}">{% endif %}
 <div class="broadcast-preview">{{ preview.text }}</div>
 {% if preview.button %}<div class="text-center mt-2"><span class="btn btn-outline-primary">{{ preview.button[0] }}</span><div class="text-muted" style="overflow-wrap:anywhere">{{ preview.button[1] }}</div></div>{% endif %}
@@ -76,11 +90,20 @@
 <td data-label="Доставлено">{{ (b[4] or 0)|ru_number }}</td>
 <td data-label="Не доставлено">{{ b[7]|ru_number if b[7] is not none else 'Нет данных' }}</td>
 <td data-label="Дата (МСК)">{{ b[5]|display_utc_msk }}</td>
-<td data-label="Отправка / журнал">{% if b|length > 8 and b[8] is not none %}<span style="display:block">{{ b[8]|schedule_label }}</span><a style="display:inline-block;white-space:nowrap;overflow-wrap:normal" href="/broadcast/{{ b[0] }}/delivery">Подробнее</a>{% else %}Нет подробного журнала{% endif %}</td></tr>
+<td data-label="Отправка / журнал">{% if b|length > 8 and b[8] is not none %}<span style="display:block">{{ b[8]|schedule_label }}</span><a style="display:inline-block;white-space:nowrap;overflow-wrap:normal" href="/broadcast/{{ b[0] }}/delivery">Подробнее</a>{% else %}Нет подробного журнала{% endif %}{% if b[3] in ['sent','partial','failed'] %}<div><a href="/broadcast/{{ b[0] }}/repeat">Повторить рассылку</a></div>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p>Нет рассылок</p>{% endif %}
 </div></div>
 <script>
+const broadcastMessage=document.getElementById('broadcast-message');
+document.querySelectorAll('.broadcast-tag').forEach(button=>button.addEventListener('click',()=>{
+    broadcastMessage.setRangeText(button.dataset.tag,broadcastMessage.selectionStart,broadcastMessage.selectionEnd,'end');
+    broadcastMessage.focus();
+}));
+document.querySelectorAll('[data-referral-button]').forEach(button=>button.addEventListener('click',()=>{
+    document.getElementById('broadcast-button-url').value=button.dataset.referralButton;
+    document.getElementById('broadcast-button-label').value=button.dataset.label;
+}));
 const filter=document.getElementById('broadcast-filter'), idField=document.getElementById('broadcast-id-field');
 function updateBroadcastIds(){idField.hidden=filter.value!=='individual';document.getElementById('broadcast-ids').required=filter.value==='individual';}
 filter.addEventListener('change',updateBroadcastIds);updateBroadcastIds();
