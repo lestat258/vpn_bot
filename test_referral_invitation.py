@@ -29,7 +29,7 @@ class InvitationTests(unittest.TestCase):
             self.assertEqual(invitation_text(path),"Попробуй VPN4US!")
 
     def test_invalid_templates(self):
-        for text in ("120 ₽","{monthly_price}","Hi\n{monthly_price} {other}","Hi\n{monthly_price} {monthly_price}"):
+        for text in ("","{monthly_price}","Hi\n{monthly_price} {other}","Hi\n{monthly_price} {monthly_price}"):
             with self.assertRaises(ValueError):
                 validate_template(text)
 
@@ -55,3 +55,17 @@ class InvitationTests(unittest.TestCase):
             custom="Свой текст\n{monthly_price} ₽"
             save(path,custom)
             self.assertEqual(template(path),custom)
+
+    def test_general_invitation_without_price_tag(self):
+        from unittest.mock import patch
+        from referral_invitation import DEFAULT
+        self.assertNotIn("{monthly_price}",DEFAULT)
+        self.assertNotIn("₽",DEFAULT)
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"data.db")
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            with patch("referral_invitation.current_price",side_effect=AssertionError("Unnecessary lookup")):
+                self.assertEqual(invitation_text(path),DEFAULT)
+                save(path,"Попробуй VPN4US!\n3 дня бесплатно")
+                self.assertEqual(invitation_text(path),"Попробуй VPN4US!\n3 дня бесплатно")

@@ -23,9 +23,9 @@
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <label for="referral-invitation">Приглашение из бота и рассылок</label>
             <textarea class="form-control" id="referral-invitation" name="invitation" rows="7" maxlength="240" required>{{ invitation }}</textarea>
-            <p class="text-muted mt-2">Оставьте {monthly_price} в строке с ценой. Ссылка пригласившего добавляется автоматически.</p>
+            <p class="text-muted mt-2">Цена необязательна. При желании добавьте {monthly_price} в отдельную строку. Ссылка пригласившего добавляется автоматически.</p>
             {% if monthly_price is not none %}<p>Текущий публичный тариф: <strong>{{ monthly_price }} ₽ за 30 дней</strong>.</p>
-            {% else %}<p>Публичная месячная цена недоступна. Строка с ценой будет скрыта. Проверьте раздел «Тарифы».</p>{% endif %}
+            {% else %}<p>Публичная месячная цена недоступна. Если в шаблоне есть тег цены, соответствующая строка будет скрыта.</p>{% endif %}
             <p class="text-muted">Цена берётся на момент формирования кнопки; уже отправленные кнопки не обновляются автоматически.</p>
             <button type="submit" class="btn btn-primary">Сохранить приглашение</button>
         </form>

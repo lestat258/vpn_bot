@@ -16,11 +16,14 @@ LEGACY_DEFAULT = ("Попробуй VPN4US!\n\n"
                   "Стоимость — {monthly_price} ₽ за 30 дней\n"
                   "Подключение в один клик\n\n"
                   "Подключайся по моей ссылке:")
+PRICED_DEFAULT = ("Попробуй VPN4US!\n\n"
+                  "✓ 3 дня бесплатно\n"
+                  "✓ {monthly_price} ₽ за 30 дней\n"
+                  "✓ Подключение в один клик\n\n"
+                  "Подключайся по ссылке выше.")
 DEFAULT = ("Попробуй VPN4US!\n\n"
-           "✓ 3 дня бесплатно\n"
-           "✓ {monthly_price} ₽ за 30 дней\n"
-           "✓ Подключение в один клик\n\n"
-           "Подключайся по ссылке выше.")
+           "Быстрый и удобный VPN для телефона и компьютера.\n\n"
+           "3 дня бесплатно. Подключение в один клик.")
 
 
 def validate_template(text):
@@ -29,9 +32,9 @@ def validate_template(text):
     text=text.replace("\r\n","\n").strip()
     if not text or len(text)>240 or any(ord(c)<32 and c!="\n" for c in text):
         raise ValueError("Текст приглашения: от 1 до 240 символов")
-    if text.count(PRICE)!=1 or any(c in text.replace(PRICE,"") for c in "{}"):
-        raise ValueError("Укажите {monthly_price} ровно один раз, в отдельной строке с ценой")
-    if not any(line.strip() and PRICE not in line for line in text.splitlines()):
+    if text.count(PRICE)>1 or any(c in text.replace(PRICE,"") for c in "{}"):
+        raise ValueError("Необязательный тег {monthly_price} можно указать один раз")
+    if PRICE in text and not any(line.strip() and PRICE not in line for line in text.splitlines()):
         raise ValueError("Добавьте текст приглашения отдельно от строки с ценой")
     return text
 
@@ -40,7 +43,7 @@ def template(path):
     try:
         with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
             row=db.execute("SELECT value FROM settings WHERE key=?",(SETTING,)).fetchone()
-        return validate_template(row[0]) if row and row[0]!=LEGACY_DEFAULT else DEFAULT
+        return validate_template(row[0]) if row and row[0] not in (LEGACY_DEFAULT, PRICED_DEFAULT) else DEFAULT
     except (sqlite3.Error,ValueError,TypeError):
         return DEFAULT
 
@@ -67,6 +70,8 @@ def current_price(path):
 
 def invitation_text(path):
     source=template(path)
+    if PRICE not in source:
+        return source
     price=current_price(path)
     if price is None:
         return "\n".join(line for line in source.splitlines() if PRICE not in line).strip()
