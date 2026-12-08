@@ -92,3 +92,35 @@ class TelegramConfirmTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class RepeatFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeat_uses_shared_history_and_never_enqueues(self):
+        from admin_broadcast_flow import open_broadcast
+        callback=SimpleNamespace(answer=AsyncMock(),message=object())
+        state=SimpleNamespace()
+        saved=dict(message="{referral_link}",photo=b"jpeg",button=("Share","{referral_share}"),kind="active",ids="",legacy=False)
+        with patch("admin_broadcast_flow.repeat_content",return_value=saved) as load, \
+             patch("admin_broadcast_flow.show",new_callable=AsyncMock) as show, \
+             patch("admin_broadcast_flow.enqueue_broadcast") as enqueue:
+            await open_broadcast(callback,state,42,"bc23_repeat_7",None)
+            load.assert_called_once()
+            self.assertEqual(load.call_args.args[1],7)
+            fields=show.await_args.args[-1]
+            self.assertEqual((fields["message"],fields["photo"],fields["button"],fields["due_at"]),
+                             ("{referral_link}",b"jpeg",("Share","{referral_share}"),None))
+            self.assertEqual(show.await_args.args[2],AdminBroadcast.audience)
+            enqueue.assert_not_called()
+
+    async def test_repeat_blocked_when_form_active(self):
+        from admin_broadcast_flow import open_broadcast
+        callback=SimpleNamespace(answer=AsyncMock())
+        with patch("admin_broadcast_flow.repeat_content") as load:
+            await open_broadcast(callback,object(),42,"bc23_repeat_7",AdminBroadcast.confirm.state)
+            load.assert_not_called()
+
+    def test_summary_renders_same_sample_link(self):
+        out=summary({"message":"{referral_link}","photo":None,"kind":"active","targets":(1,),
+                     "button":("Share","{referral_share}")})
+        self.assertIn("https://t.me/example_vpn_bot?start=ref_123456789",out)
+        self.assertIn("https://t.me/share/url?",out)

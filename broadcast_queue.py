@@ -261,3 +261,18 @@ def repeat_content(path,bid):
                             kind=kind,ids=ids,legacy=False)
         return dict(message=text.removeprefix("[Фото] "),photo=None,button=None,
                     kind=kind,ids="",legacy=True)
+
+
+def recent_history(path):
+    """The same 50 history rows for both admin interfaces."""
+    with closing(sqlite3.connect(path,timeout=10)) as db:
+        db.execute("PRAGMA query_only=ON")
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_delivery_stats'").fetchone()
+        stats="s.total,s.failed" if exists else "NULL,NULL"
+        join="LEFT JOIN broadcast_delivery_stats s ON s.broadcast_id=b.id" if exists else ""
+        queued=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_queue_v23'").fetchone()
+        schedule="q.due_at,q.completed_at" if queued else "NULL,NULL"
+        if queued:
+            join+=" LEFT JOIN broadcast_queue_v23 q ON q.broadcast_id=b.id"
+        return db.execute(f"""SELECT b.id,b.message,b.filter,b.status,b.total_sent,b.created_at,{stats},{schedule}
+             FROM broadcasts b {join} ORDER BY b.created_at DESC,b.id DESC LIMIT 50""").fetchall()
