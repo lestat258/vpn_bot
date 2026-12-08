@@ -46,11 +46,11 @@ def history():
         return db.execute(f"""SELECT b.id,b.message,b.filter,b.status,b.total_sent,b.created_at,{stats},{schedule}
              FROM broadcasts b {join} ORDER BY b.created_at DESC,b.id DESC LIMIT 50""").fetchall()
 
-def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None, scheduled="", repeat_id=None):
+def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None, scheduled="", repeat_id=None, reuse_preview=None):
     return templates.TemplateResponse("broadcast.html",{
         "request":request,"broadcasts":history(),"audiences":AUDIENCES,
         "message":message,"kind":kind,"ids":ids,"preview":preview,"error":error,
-        "button":button,"notice":notice,"scheduled":scheduled,"repeat_id":repeat_id,
+        "button":button,"notice":notice,"scheduled":scheduled,"repeat_id":repeat_id,"reuse_preview":reuse_preview,
         "csrf":previews.csrf(request.cookies["session_id"])
     },status_code=status,headers={"Cache-Control":"no-store"})
 
@@ -106,6 +106,9 @@ async def preview_broadcast(request: Request):
             return page(request,error="Изображение превышает допустимый размер 5 МБ. Выберите файл меньшего размера.",status=413)
         session=request.cookies["session_id"]
         message,kind,ids="","active",""
+        repeat_id=reuse_preview=None
+        button=None
+        scheduled=""
         try:
             async with bounded.form(max_files=1,max_fields=9) as form:
                 if not previews.check(session,form.get("csrf","")):
@@ -115,6 +118,8 @@ async def preview_broadcast(request: Request):
                 ids=str(form.get("ids",""))
                 if len(message)>12000 or len(ids)>2000 or len(kind)>40:
                     raise ValueError("Слишком длинные поля")
+                button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
+                scheduled=str(form.get("scheduled",""))
                 upload=form.get("photo")
                 photo=None
                 if isinstance(upload,UploadFile) and upload.filename:
@@ -122,22 +127,29 @@ async def preview_broadcast(request: Request):
                     photo=await asyncio.to_thread(normalize_photo,data)
                 elif upload and not isinstance(upload,UploadFile):
                     raise ValueError("Загрузите JPG или PNG")
-                repeat_id=str(form.get("repeat_id",""))
-                if photo is None and repeat_id and form.get("keep_photo")=="1":
-                    if not repeat_id.isascii() or not repeat_id.isdigit() or len(repeat_id)>18:
-                        raise ValueError("Некорректный номер рассылки")
-                    photo=(await asyncio.to_thread(repeat_content,DB_PATH,int(repeat_id)))["photo"]
+                if photo is None and form.get("keep_photo")=="1":
+                    source=str(form.get("repeat_id",""))
+                    previous=str(form.get("reuse_preview",""))
+                    if previous:
+                        payload,_,_,_=previews.peek(session,previous)
+                        photo=payload[1]
+                        reuse_preview=previous if photo is not None else None
+                    elif source:
+                        if not source.isascii() or not source.isdigit() or len(source)>18:
+                            raise ValueError("Некорректный номер рассылки")
+                        photo=(await asyncio.to_thread(repeat_content,DB_PATH,int(source)))["photo"]
+                        repeat_id=int(source) if photo is not None else None
                 if photo is not None and not message.strip():
                     message=""
                 plain=validate_message(message,photo=photo is not None)
                 targets=recipients(kind,ids)
                 if not targets:
                     raise ValueError("Нет получателей по выбранному фильтру")
-                button=validate_button(str(form.get("button_label","")),str(form.get("button_url","")))
-                due=parse_schedule(str(form.get("scheduled","")))
+                due=parse_schedule(scheduled)
                 token=previews.create(session,(message,photo,button,due,None),kind,ids,targets)
         except ValueError as exc:
-            return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400)
+            return page(request,message=message[:12000],kind=kind[:40],ids=ids[:2000],error=str(exc),status=400,
+                        button=button,scheduled=scheduled[:32],repeat_id=repeat_id,reuse_preview=reuse_preview)
         return preview_page(request,token,message,photo,button,kind,ids,targets,plain=plain,due=due)
 
 

@@ -17,12 +17,14 @@
 <div class="card-body">
 <form id="broadcast-create-form" method="post" action="/broadcast/preview" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-{% if repeat_id %}<input type="hidden" name="repeat_id" value="{{ repeat_id }}">
-<div class="form-group"><label><input type="checkbox" name="keep_photo" value="1" checked> Использовать изображение исходной рассылки</label><p class="text-muted">Новый загруженный файл заменит исходное изображение.</p></div>{% endif %}
+{% set saved_preview = preview.token if preview and preview.photo else reuse_preview %}
+{% if saved_preview or repeat_id %}
+{% if saved_preview %}<input type="hidden" name="reuse_preview" value="{{ saved_preview }}">{% else %}<input type="hidden" name="repeat_id" value="{{ repeat_id }}">{% endif %}
+<div class="form-group"><label><input type="checkbox" name="keep_photo" value="1" checked> Сохранить ранее выбранное изображение</label><p class="text-muted">Новый загруженный файл заменит изображение. Снимите отметку, чтобы удалить его.</p></div>{% endif %}
 <div class="form-group"><label for="broadcast-photo">Изображение (необязательно)</label>
 <input id="broadcast-photo" class="form-control" type="file" name="photo" accept="image/jpeg,image/png" aria-describedby="broadcast-photo-error">
 <p id="broadcast-photo-error" class="text-danger" role="alert" hidden></p>
-<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При новом предпросмотре выберите файл заново.</p></div>
+<p class="text-muted">JPG или PNG, до 5 МБ. Для фотографии подпись необязательна, до 1024 символов после форматирования. При наличии сохранённого изображения можно использовать его повторно.</p></div>
 <div class="form-group"><label for="broadcast-message">Текст сообщения или подпись (HTML)</label>
 <textarea id="broadcast-message" class="form-control" name="message" rows="6" maxlength="12000">{{ message }}</textarea>
 <p class="text-muted mt-2">Персональные теги: нажмите, чтобы вставить в текст.</p>
