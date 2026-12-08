@@ -12,7 +12,7 @@ from broadcast_content import validate_button, configured_admin_id, deliver_cont
 from broadcast_personalization import example_values, render
 from broadcast_delivery import enqueue_broadcast
 from broadcast_schedule import parse_schedule, schedule_label, schedule_input
-from broadcast_queue import cancel as cancel_queued, delivery_page, repeat_content
+from broadcast_queue import cancel as cancel_queued, delivery_page, repeat_content, recent_history
 import broadcast_drafts as drafts
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
@@ -35,16 +35,7 @@ test_send_lock=asyncio.Lock()
 last_test_send=None
 
 def history():
-    with closing(sqlite3.connect(DB_PATH)) as db:
-        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_delivery_stats'").fetchone()
-        stats="s.total,s.failed" if exists else "NULL,NULL"
-        join="LEFT JOIN broadcast_delivery_stats s ON s.broadcast_id=b.id" if exists else ""
-        queued=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_queue_v23'").fetchone()
-        schedule="q.due_at,q.completed_at" if queued else "NULL,NULL"
-        if queued:
-            join+=" LEFT JOIN broadcast_queue_v23 q ON q.broadcast_id=b.id"
-        return db.execute(f"""SELECT b.id,b.message,b.filter,b.status,b.total_sent,b.created_at,{stats},{schedule}
-             FROM broadcasts b {join} ORDER BY b.created_at DESC,b.id DESC LIMIT 50""").fetchall()
+    return recent_history(DB_PATH)
 
 def page(request, *, message="", kind="active", ids="", preview=None, error=None, status=200, button=None, notice=None, scheduled="", repeat_id=None, reuse_preview=None):
     return templates.TemplateResponse("broadcast.html",{
