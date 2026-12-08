@@ -1,5 +1,6 @@
 """Shared content delivery for text/photo broadcasts and admin-only test sends."""
 from urllib.parse import urlsplit
+from broadcast_personalization import URL_TAGS, recipient_content
 
 
 def validate_button(label, url):
@@ -14,6 +15,10 @@ def validate_button(label, url):
         raise ValueError("Укажите текст кнопки (до 64 символов) и ссылку")
     if any(ord(c)<32 or ord(c)==127 for c in label+url) or any(c.isspace() for c in url) or "\\" in url:
         raise ValueError("Некорректный текст или ссылка")
+    if url in URL_TAGS:
+        return label,url
+    if "{referral_" in url:
+        raise ValueError("Укажите тег ссылки целиком: {referral_link} или {referral_share}")
     try:
         parts=urlsplit(url)
         port=parts.port
@@ -35,6 +40,12 @@ def configured_admin_id(value):
 
 async def deliver_content(bot, uid, message, photo=None, button=None):
     from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+    from runtime_config import DB_PATH
+    from admin_broadcast import validate_message
+    if button is not None:
+        button=validate_button(*button)
+    message,button=await recipient_content(bot,uid,message,button,DB_PATH)
+    validate_message(message,photo=photo is not None)
     kwargs={"chat_id":uid,"parse_mode":"HTML"}
     if button is not None:
         label,url=validate_button(*button)
