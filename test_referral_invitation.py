@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import parse_qs,urlsplit
+from urllib.parse import parse_qs,urlsplit,unquote
 from referral_invitation import invitation_text,save,share_url,validate_template
 
 
@@ -32,3 +32,26 @@ class InvitationTests(unittest.TestCase):
         for text in ("120 ₽","{monthly_price}","Hi\n{monthly_price} {other}","Hi\n{monthly_price} {monthly_price}"):
             with self.assertRaises(ValueError):
                 validate_template(text)
+
+    def test_share_percent_encoding_matches_ios_decoder(self):
+        text="Попробуй VPN4US!\n\n✓ 3 дня бесплатно\n✓ 333 ₽ за 30 дней\nЦена + бонус"
+        url=share_url("vpn_test_bot",123,text)
+        raw=dict(pair.split("=",1) for pair in urlsplit(url).query.split("&"))
+        self.assertNotIn("+",url)
+        self.assertIn("%20",raw["text"])
+        self.assertIn("%2B",raw["text"])
+        self.assertIn("%0A",raw["text"])
+        self.assertEqual(unquote(raw["text"]),text)
+        self.assertEqual(unquote(raw["url"]),"https://t.me/vpn_test_bot?start=ref_123")
+
+    def test_old_default_is_replaced_without_overwriting_custom_text(self):
+        from referral_invitation import DEFAULT, LEGACY_DEFAULT, template
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"data.db")
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+            save(path,LEGACY_DEFAULT)
+            self.assertEqual(template(path),DEFAULT)
+            custom="Свой текст\n{monthly_price} ₽"
+            save(path,custom)
+            self.assertEqual(template(path),custom)

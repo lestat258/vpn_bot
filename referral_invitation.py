@@ -4,18 +4,23 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from tariff_schedule import public_price
 
 LOG = logging.getLogger(__name__)
 SETTING = "referral_invitation_text"
 PRICE = "{monthly_price}"
+LEGACY_DEFAULT = ("Попробуй VPN4US!\n\n"
+                  "3 дня бесплатно\n"
+                  "Стоимость — {monthly_price} ₽ за 30 дней\n"
+                  "Подключение в один клик\n\n"
+                  "Подключайся по моей ссылке:")
 DEFAULT = ("Попробуй VPN4US!\n\n"
-           "3 дня бесплатно\n"
-           "Стоимость — {monthly_price} ₽ за 30 дней\n"
-           "Подключение в один клик\n\n"
-           "Подключайся по моей ссылке:")
+           "✓ 3 дня бесплатно\n"
+           "✓ {monthly_price} ₽ за 30 дней\n"
+           "✓ Подключение в один клик\n\n"
+           "Подключайся по ссылке выше.")
 
 
 def validate_template(text):
@@ -35,7 +40,7 @@ def template(path):
     try:
         with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
             row=db.execute("SELECT value FROM settings WHERE key=?",(SETTING,)).fetchone()
-        return validate_template(row[0]) if row else DEFAULT
+        return validate_template(row[0]) if row and row[0]!=LEGACY_DEFAULT else DEFAULT
     except (sqlite3.Error,ValueError,TypeError):
         return DEFAULT
 
@@ -74,7 +79,9 @@ def share_url(username,uid,text):
     if type(uid) is not int or not 0<uid<2**63:
         raise ValueError("Некорректный получатель")
     link=f"https://t.me/{username}?start=ref_{uid}"
-    url="https://t.me/share/url?"+urlencode({"url":link,"text":text})
+    # Telegram iOS may interpret '+' literally rather than as a form-space.
+    # Percent-encode spaces, line breaks and literal plus signs separately.
+    url="https://t.me/share/url?"+urlencode({"url":link,"text":text},quote_via=quote)
     if len(url)>2048:
         raise ValueError("Приглашение слишком длинное для кнопки Telegram")
     return url
