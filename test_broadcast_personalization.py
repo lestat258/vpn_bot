@@ -21,6 +21,8 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(kwargs["text"],f"<b>{link}</b>")
             url=kwargs["reply_markup"].inline_keyboard[0][0].url
             self.assertEqual(parse_qs(urlsplit(url).query)["url"],[link])
+            self.assertNotIn("+",url)
+            self.assertIn("%20",url)
 
     def test_stats_and_validation(self):
         mapping=values("test_vpn_bot",123,{"centidays":350,"current":(1,"",10),"invited":2})
