@@ -177,9 +177,11 @@ async def referral_settings_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
     from referral_settings_policy import status
+    from referral_invitation import template, current_price
     policy=await asyncio.to_thread(status,DB_PATH)
+    invite,price=await asyncio.gather(asyncio.to_thread(template,DB_PATH),asyncio.to_thread(current_price,DB_PATH))
     return templates.TemplateResponse("referral_settings.html", {
-        "request":request,"policy":policy,"csrf":activation_token(request),
+        "request":request,"policy":policy,"csrf":activation_token(request),"invitation":invite,"monthly_price":price,
     },headers={"Cache-Control":"no-store"})
 
 
@@ -196,6 +198,24 @@ async def save_referral_settings(request: Request):
         await asyncio.to_thread(save,DB_PATH,form)
     except StalePolicy as exc:
         return HTMLResponse(escape(str(exc)),status_code=409,headers={"Cache-Control":"no-store"})
+    except ValueError as exc:
+        return HTMLResponse(escape(str(exc)),status_code=400,headers={"Cache-Control":"no-store"})
+    return RedirectResponse("/referral-settings?saved=1",status_code=303)
+
+
+@settings_router.post("/referral-settings/invitation")
+async def save_referral_invitation(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    if not hmac.compare_digest(activation_token(request).encode(),str(form.get("csrf","")).encode()):
+        return HTMLResponse("Обновите страницу настроек.",status_code=403,headers={"Cache-Control":"no-store"})
+    from referral_invitation import save,share_url,validate_template
+    from html import escape
+    try:
+        text=validate_template(form.get("invitation",""))
+        share_url("x"*32,2**63-1,text.replace("{monthly_price}","99999999999999999,99"))
+        await asyncio.to_thread(save,DB_PATH,text)
     except ValueError as exc:
         return HTMLResponse(escape(str(exc)),status_code=400,headers={"Cache-Control":"no-store"})
     return RedirectResponse("/referral-settings?saved=1",status_code=303)
