@@ -30,3 +30,17 @@ jobs:
       - name: Run VPN offline regression suite
         run: |
           python -m unittest -q test_stage4_offline test_release_invariants test_promo_reservations test_promo_archive
+      - name: Install pinned application dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run isolated broadcast and referral regression tests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v test_broadcast_personalization test_referral_invitation \
+              test_broadcast_content test_broadcast_queue test_broadcast_drafts test_broadcast_media \
+              test_broadcast_photo_preview test_broadcast_schedule test_admin_broadcast_flow \
+              test_referral_settings_policy test_referral_accrual test_referral_redemption test_tariff_schedule
