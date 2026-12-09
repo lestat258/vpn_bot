@@ -4,6 +4,8 @@ distinguished from quota enforcement by this API version.
 """
 import fcntl
 import logging
+import hashlib
+import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -52,9 +54,13 @@ def renewal_lock(path, subscription_id):
 def paid_limits(db, payment_id, owner, tariff_id, days):
     """The frozen terms of the verified order, not the current tariff catalog."""
     from expired_key_restore import paid_claim
+    paid_claim(db,payment_id,owner,tariff_id,days)
+    return frozen_limits(db,payment_id,owner,tariff_id,days)
+
+
+def frozen_limits(db,payment_id,owner,tariff_id,days):
     from manual_key_terms import validate_terms, require_schema
     from vpn_creation_guard import gb_to_bytes
-    paid_claim(db,payment_id,owner,tariff_id,days)
     require_schema(db)
     row=db.execute("""SELECT traffic_gb,ip_limit FROM checkout_terms
         WHERE payment_id=? AND telegram_id=? AND tariff_id=? AND duration_days=?""",
@@ -100,7 +106,21 @@ def paid_renewal_held(db, sid, payment_id=None):
         (payment_id,sid)).fetchone())
 
 
-def reserve_paid_renewal(db,payment_id,sid,owner,old_ms,target_ms,tariff_id,days,paid):
+def renewal_fingerprint(api,key,ids,client):
+    """Fingerprint immutable settings, without retaining credentials in the journal."""
+    from admin_key_removal import verify_memberships
+    from dynamic_memberships import _member_records
+    rows=api.get_inbounds(use_cache=False)
+    verify_memberships(rows,key,ids)
+    members=_member_records(rows,key,ids)
+    ignored={"expiryTime","totalGB","limitIp","enable","updatedAt","updated_at"}
+    def stable(item):
+        return {k:v for k,v in item.items() if k not in ignored}
+    value=[list(ids),stable(client),{i:stable(item) for i,item in members.items()}]
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def reserve_paid_renewal(db,payment_id,sid,owner,old_ms,target_ms,tariff_id,days,paid,*,evidence):
     """Commit one durable intent before any paid term write."""
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -111,13 +131,16 @@ def reserve_paid_renewal(db,payment_id,sid,owner,old_ms,target_ms,tariff_id,days
             state TEXT NOT NULL CHECK(state IN ('prepared','local_done')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        if "evidence_json" not in {r[1] for r in db.execute("PRAGMA table_info(restricted_paid_renewal_ops)")}:
+            db.execute("ALTER TABLE restricted_paid_renewal_ops ADD COLUMN evidence_json TEXT")
         if paid_renewal_held(db,sid,payment_id):
             raise ValueError("Paid renewal awaits reconciliation")
         if paid_limits(db,payment_id,owner,tariff_id,days)!=paid:
             raise ValueError("Paid terms changed before renewal")
         db.execute("""INSERT INTO restricted_paid_renewal_ops
-            (payment_id,subscription_id,telegram_id,original_expiry_ms,target_expiry_ms,state)
-            VALUES(?,?,?,?,?,'prepared')""",(payment_id,sid,owner,old_ms,target_ms))
+            (payment_id,subscription_id,telegram_id,original_expiry_ms,target_expiry_ms,state,evidence_json)
+            VALUES(?,?,?,?,?,'prepared',?)""",(payment_id,sid,owner,old_ms,target_ms,
+                    json.dumps(evidence,sort_keys=True)))
 
 
 def paid_write(api,endpoint,payload,readback,*,stage,delays=(0,0.3,1,2)):
@@ -325,7 +348,13 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                 uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
             if paid is not None:
-                reserve_paid_renewal(db,payment_id,subscription_id,owner,old_ms,target_ms,tariff_id,paid_days,paid)
+                old_tariff=db.execute("SELECT tariff_id FROM subscriptions WHERE id=?",(subscription_id,)).fetchone()[0]
+                evidence={"version":1,"server_id":server_id,"original_end":end,
+                          "original_tariff":old_tariff,"tariff_id":tariff_id,"days":paid_days,
+                          "inbounds":list(inbounds),"used_bytes":used,
+                          "traffic_bytes":paid[2],"ip_limit":paid[1],
+                          "fingerprint":renewal_fingerprint(api,key,inbounds,before)}
+                reserve_paid_renewal(db,payment_id,subscription_id,owner,old_ms,target_ms,tariff_id,paid_days,paid,evidence=evidence)
                 LOG.info("Paid renewal intent recorded sid=%s",subscription_id)
                 endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
                 if before["enable"]:
