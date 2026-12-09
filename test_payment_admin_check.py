@@ -134,6 +134,8 @@ class RenewalReconciliationTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.executescript("""
                 ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0;
+                ALTER TABLE subscriptions ADD COLUMN sub_url TEXT;
+                UPDATE subscriptions SET sub_url='https://sub.invalid/original';
                 CREATE TABLE vpn4us_issue_journal(subscription_id INTEGER,state TEXT,telegram_id INTEGER,
                     server_id INTEGER,email TEXT,client_uuid TEXT,subid TEXT);
                 UPDATE subscriptions SET xui_client_uid='12345678-1234-4234-8234-123456789abc' WHERE id=1;
@@ -231,12 +233,18 @@ class RenewalReconciliationTests(unittest.TestCase):
         from payment_admin_check import drain_paid_reconciliations
         self.simulate()
         provider=AsyncMock(return_value=self.data)
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        notifier=AsyncMock()
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
         self.assertEqual(len(self.f.panel.writes),1)
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         provider.assert_awaited_once_with(self.path,"pay")
         self.assertEqual(len(self.f.panel.writes),1)
+        notifier.assert_awaited_once()
+        self.assertEqual(notifier.await_args.args[0],42)
+        self.assertIn("https://sub.invalid/original",notifier.await_args.args[1])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_card FROM purchase_admin_outbox").fetchone(),("sent",))
 
     def test_automatic_worker_throttles_and_leaves_partial_effect_held(self):
         import asyncio
@@ -246,14 +254,15 @@ class RenewalReconciliationTests(unittest.TestCase):
         target=self.f.panel.client["expiryTime"]
         self.f.panel.client["expiryTime"]-=1000
         provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
         for _ in range(2):
-            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         provider.assert_awaited_once()
         self.assertEqual(self.states(),("pending",("needs_review","done","receipt1"),"prepared",1))
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE paid_reconciliation_checks SET checked_at=datetime('now','-6 minutes')")
         self.f.panel.client["expiryTime"]=target
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         self.assertEqual(provider.await_count,2)
         self.assertEqual(self.states()[0],"paid")
         self.assertEqual(len(self.f.panel.writes),1)
@@ -264,13 +273,14 @@ class RenewalReconciliationTests(unittest.TestCase):
         from payment_admin_check import drain_paid_reconciliations
         self.simulate()
         provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE payment_processing SET vpn_state='processing'")
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE payment_processing SET vpn_state='needs_review'")
             db.execute("UPDATE restricted_paid_renewal_ops SET evidence_json=NULL")
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         provider.assert_not_awaited()
         self.assertEqual(self.states()[0],"pending")
         self.assertEqual(len(self.f.panel.writes),1)
@@ -282,10 +292,26 @@ class RenewalReconciliationTests(unittest.TestCase):
         self.simulate()
         self.data["refunded_amount"]["value"]="1.00"
         provider=AsyncMock(return_value=self.data)
-        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        notifier=AsyncMock()
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
         provider.assert_awaited_once()
         self.assertEqual(self.states()[0],"pending")
         self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_reconciled_card_delivery_failure_does_not_repeat_or_reopen_order(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock(side_effect=TimeoutError)
+        for _ in range(2):
+            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        notifier.assert_awaited_once()
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(len(self.f.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_card FROM purchase_admin_outbox").fetchone(),("unconfirmed",))
 
     def test_failed_ledger_completion_rolls_back_all_local_changes(self):
         self.simulate()
