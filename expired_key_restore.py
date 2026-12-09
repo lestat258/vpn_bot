@@ -131,7 +131,7 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     return client
 
 
-def load(db,sid,owner,payment_id,tariff_id,days,now):
+def archive_facts(db,sid,owner,now):
     from refund_access import blocks_renewal as refund_blocks
     from auto_renewal import pending
     key,ids=target(db,sid,owner)
@@ -146,7 +146,6 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
     expiry=require_reference(db,sid,key["end_date"])
     if expiry>now:
         raise ValueError("Subscription has not expired")
-    paid_claim(db,payment_id,owner,tariff_id,days)
     # No duplicate local identity anywhere, even inactive historical rows.
     if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
             (xui_email=? OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
@@ -154,6 +153,12 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
         raise ValueError("Duplicate local identity")
     client=snapshot_payload(key,archive,ids,expiry)
     return key,ids,dict(archive),client,configured_servers(db)
+
+
+def load(db,sid,owner,payment_id,tariff_id,days,now):
+    facts=archive_facts(db,sid,owner,now)
+    paid_claim(db,payment_id,owner,tariff_id,days)
+    return facts
 
 
 def verify_restored(api,key,ids,expected,used_bytes):
