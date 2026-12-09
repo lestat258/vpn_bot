@@ -1,8 +1,8 @@
 """One guarded 3X-UI subscription-visibility service for both admin interfaces.
 
 Visibility is read from the panel, never persisted as a second configuration.
-The existing inbound policy determines which routes the bot may administer.
-Neither hiding nor showing a route changes the issuance policy or memberships.
+Visibility is independent of ownership and issuance policy. The latter is
+read only to protect the last route for new keys. No membership writes.
 """
 from contextlib import closing, contextmanager
 import fcntl
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from inbound_policy import dynamic_enabled, dynamic_routes, get_policy, select_matching_inbounds
+from inbound_policy import dynamic_enabled, get_policy, select_matching_inbounds
 from services.xui_client import XUIClient
 from panel_transport import inbound_snapshot
 
@@ -31,6 +31,8 @@ REQUIRED = set(FIELDS) - {
     "nodeId", "preserveClientTraffic",
 }
 VOLATILE = {"up", "down", "lastTrafficResetTime"}
+# Protocols used by VPN4US; other protocols require separate API validation.
+SUPPORTED = {"vless", "trojan", "hysteria", "hysteria2"}
 
 
 def _json(value):
@@ -42,29 +44,26 @@ def _digest(value):
         separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
-def _client_id(client):
-    identity = tuple(client.get(k) for k in ("email", "id", "subId"))
-    if not all(isinstance(v, str) and v for v in identity):
-        raise VisibilityError("Личность клиента не подтверждена")
-    return identity
-
-
-def _clients(row):
+def _subscription_ids(row):
+    """Native subscription identifiers, not bot ownership or protocol credentials."""
     try:
         clients = _json(row["settings"])["clients"]
         if not isinstance(clients, list):
             raise ValueError()
-        result = {}
+        result = set()
         for client in clients:
-            if not isinstance(client, dict):
+            if not isinstance(client, dict) or type(client.get("enable")) is not bool:
                 raise ValueError()
-            identity = _client_id(client)
-            if identity in result or type(client.get("enable")) is not bool:
+            if not client["enable"]:
+                continue
+            subid = client.get("subId")
+            if not isinstance(subid, str):
                 raise ValueError()
-            result[identity] = client
+            if subid:  # A client without a subscription has no link to lose.
+                result.add(subid)
         return result
     except (ValueError, KeyError, TypeError) as exc:
-        raise VisibilityError("Состав клиентов inbound не подтверждён") from exc
+        raise VisibilityError("Состав подписок inbound не подтверждён") from exc
 
 
 def _index(rows):
@@ -75,6 +74,7 @@ def _index(rows):
         if (not isinstance(row, dict) or type(row.get("id")) is not int
                 or row["id"] <= 0 or row["id"] in result
                 or type(row.get("enable")) is not bool
+                or not isinstance(row.get("protocol"), str)
                 or type(row.get("excludeFromSub")) is not bool):
             raise VisibilityError("Состояние inbound не подтверждено")
         result[row["id"]] = row
@@ -90,51 +90,39 @@ def _server(path, server_id):
     return dict(zip(("id", "name", "url", "api_token"), row))
 
 
-def _known(path, server_id):
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        records = db.execute("""
-            SELECT s.xui_email,s.xui_client_uid,s.xui_subid,m.inbound_id
-            FROM subscriptions s JOIN subscription_inbound_memberships m
-              ON m.subscription_id=s.id AND m.server_id=s.server_id
-            WHERE s.server_id=? AND s.managed_by_vpn4us=1
-              AND (SELECT COUNT(*) FROM subscriptions t
-                   WHERE t.xui_email=s.xui_email OR t.xui_client_uid=s.xui_client_uid
-                      OR t.xui_subid=s.xui_subid)=1
-        """, (server_id,)).fetchall()
-    return {(tuple(r[:3]), r[3]) for r in records}
-
-
-def _eligible(path, server_id, rows):
-    if dynamic_enabled():
-        dynamic_routes(rows)  # validate all native visibility flags
+def _eligible(policy, rows, dynamic):
+    if dynamic:
         return {r["id"] for r in rows if r["protocol"] == "vless"}
-    policy = get_policy(path, server_id)
-    # Legacy "all" does not establish a safe administrative allowlist.
-    if not policy or policy["mode"] == "all":
+    if not policy:
         return set()
-    return set(select_matching_inbounds(policy, rows, include_disabled=True))
+    selected = set(select_matching_inbounds(policy, rows, include_disabled=True))
+    return {r["id"] for r in rows if r["id"] in selected and r["protocol"] == "vless"}
 
 
-def _reason(iid, rows, eligible, known, hidden):
+def _reason(iid, rows, eligible, hidden):
     target = rows[iid]
-    if iid not in eligible or target.get("protocol") != "vless":
-        return "Не входит в разрешённый набор подключений"
-    if not target["enable"]:
-        return "Inbound отключён в панели"
+    if target["protocol"] not in SUPPORTED:
+        return "Изменение видимости этого протокола не проверено"
+    # Showing a route or changing an already disabled listener cannot remove
+    # a currently available subscription link. Ownership is irrelevant here.
+    if not hidden or not target["enable"]:
+        return ""
+    alternatives = [r for other, r in rows.items()
+        if other != iid and r["enable"] and not r["excludeFromSub"]
+        and r["protocol"] in SUPPORTED]
+    if not alternatives:
+        return "Нельзя скрыть последний доступный маршрут"
+    if iid in eligible and not any(r["id"] in eligible for r in alternatives):
+        return "Нельзя скрыть последний маршрут для выдачи ключей"
     try:
-        clients = _clients(target)
-        if any((identity, iid) not in known for identity in clients):
-            return "Есть клиенты вне подтверждённого управления ботом"
-        if hidden:
-            alternatives = [r for other, r in rows.items()
-                if other != iid and other in eligible and r["enable"]
-                and not r["excludeFromSub"] and r.get("protocol") == "vless"]
-            if not alternatives:
-                return "Нельзя скрыть последний доступный маршрут"
-            available = {identity for r in alternatives for identity, client
-                         in _clients(r).items() if client["enable"]}
-            if any(identity not in available for identity in clients):
-                return "Не у всех клиентов есть другое видимое подключение"
+        required = _subscription_ids(target)
+        if required:
+            # Require the same protocol as a conservative compatibility guard.
+            # An alternative using a different protocol may not work in a client's app.
+            available = {subid for r in alternatives
+                if r["protocol"] == target["protocol"] for subid in _subscription_ids(r)}
+            if not required <= available:
+                return "Не у всех клиентов есть другое видимое подключение того же протокола"
     except VisibilityError as exc:
         return str(exc)
     return ""
@@ -167,12 +155,11 @@ def _config(row, *, ignore_visibility=False):
     return data
 
 
-def _revision(rows, eligible, known, policy, tracked):
+def _revision(rows, eligible, policy, dynamic):
     return _digest([
-        policy, sorted(tracked), sorted(eligible),
-        sorted((list(identity), iid) for identity, iid in known),
-        [(iid, r["enable"], r["excludeFromSub"], r.get("protocol"), r.get("tag"),
-          r.get("remark"), r.get("port"), r.get("settings")) for iid,r in sorted(rows.items())],
+        policy, dynamic, sorted(eligible),
+        [(iid, {k: r[k] for k in FIELDS if k in r and k not in VOLATILE})
+         for iid, r in sorted(rows.items())],
     ])[:24]
 
 
@@ -186,30 +173,28 @@ def _lock(path):
 
 def _view(path, server_id, api):
     rows = _read(api)
-    eligible = _eligible(path, server_id, list(rows.values()))
-    known = _known(path, server_id)
     policy = get_policy(path, server_id)
-    tracked = _tracked(path, server_id)
-    revision = _revision(rows, eligible, known, policy, tracked)
-    return rows, eligible, known, revision, policy, tracked
+    dynamic = dynamic_enabled()
+    eligible = _eligible(policy, list(rows.values()), dynamic)
+    return rows, eligible, _revision(rows, eligible, policy, dynamic), dynamic
 
 
 def inventory(path, server_id, *, api_factory=XUIClient):
     server = _server(path, server_id)
     api = api_factory(url=server["url"], api_token=server["api_token"])
     try:
-        rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
+        rows, eligible, revision, dynamic = _view(path, server_id, api)
         result = []
         for iid, row in sorted(rows.items()):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
                 protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
                 enabled=row["enable"], hidden=hidden, eligible=iid in eligible and row["enable"] and not hidden,
-                reason=_reason(iid, rows, eligible, known, not hidden),
+                reason=_reason(iid, rows, eligible, not hidden),
                 selectable=row["protocol"] == "vless"))
         return {"server_id":server_id, "name":server["name"],
                 "revision":revision, "inbounds":result,
-                "dynamic":dynamic_enabled()}
+                "dynamic":dynamic}
     finally:
         api.session.close()
 
@@ -222,12 +207,12 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
         server = _server(path, server_id)
         api = api_factory(url=server["url"], api_token=server["api_token"])
         try:
-            rows, eligible, known, revision, policy, tracked = _view(path, server_id, api)
+            rows, eligible, revision, dynamic = _view(path, server_id, api)
             if iid not in rows:
                 raise VisibilityError("Inbound не найден")
             if revision != expected_revision:
                 raise VisibilityError("Данные изменились. Обновите список")
-            reason = _reason(iid, rows, eligible, known, hidden)
+            reason = _reason(iid, rows, eligible, hidden)
             if reason:
                 raise VisibilityError(reason)
             if rows[iid]["excludeFromSub"] is hidden:
@@ -258,12 +243,3 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
                 raise VisibilityError("Результат не подтверждён. Не повторяйте автоматически") from exc
         finally:
             api.session.close()
-
-
-def _tracked(path, server_id):
-    """All recorded memberships, even archived; do not silently orphan them."""
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        return {r[0] for r in db.execute(
-            "SELECT DISTINCT inbound_id FROM subscription_inbound_memberships WHERE server_id=?",
-            (server_id,))}
-
