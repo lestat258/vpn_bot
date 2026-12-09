@@ -306,7 +306,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_save_preserves_html_and_finishes(self):
         self.callback.data="edittext_text_faq"
         await self.call(self.callback,lambda event,data:self.env["edit_text_start"](event,self.state))
-        self.assertIn("<b>Old</b>",form.render_screen.await_args.args[1])
+        self.assertIn("&lt;b&gt;Old&lt;/b&gt;",form.render_screen.await_args.args[1])
         await self.enter("<b>New</b>","edit_text_save")
         self.settings.assert_called_once_with("text_faq","<b>New</b>")
         self.assertIsNone(self.state.current)
