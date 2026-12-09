@@ -1,7 +1,7 @@
 name: vpn4us full offline regressions
 on:
   push:
-    branches: [automation/v22-key-lifecycle-audit]
+    branches: [automation/v22-key-lifecycle-audit, automation/v34-test-visibility-optimization]
   pull_request:
     branches:
       - feature/installer-https
@@ -50,3 +50,12 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Run additional UI and release regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -q test_ui_wiring test_navigation_route_order test_menu_structure test_release_notes test_release_screen test_release_check test_release_control_client test_release_watch_history test_web_admin_sessions test_web_key_issue test_admin_key_edit test_admin_key_removal test_expiry_reminders test_connect_import test_secure_backup_job test_admin_excel test_v24_legacy_renewal
