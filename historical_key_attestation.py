@@ -1,11 +1,7 @@
-"""Explicit local confirmation of a managed historical key, never a fake issue.
+"""One-time adoption of existing identity-proven keys into the shared registry.
 
-Preview and confirmation perform read-only panel requests. Only a previously
-managed, currently enabled client with exact identity, terms and supported
-snapshot can be enrolled. The proof authorizes traffic/snapshot collection and
-operator recovery, NOT native-only deletion, archive or parameter edits.
-Legacy auth/password/group options receive a separate traffic-only proof,
-which never authorizes panel writes or recovery (including on rollback).
+Old proof tables are read solely as migration evidence; no new proof is issued.
+Existing rows remain intact for rollback. Never import an unknown panel client.
 """
 import argparse
 import hashlib
@@ -110,105 +106,9 @@ def traffic_only(db,sid):
         "SELECT 1 FROM historical_traffic_attestations WHERE subscription_id=?",(sid,)).fetchone() is not None
 
 
-def local_facts(db,sid,owner):
-    from lifecycle_sync import eligible_terms
-    key,ids=candidate(db,sid,owner)
-    if already_confirmed(db,sid):
-        raise ValueError("Already confirmed")
-    _,_,limits,previous=eligible_terms(db,key,ids,owner)
-    if previous is None or not isinstance(previous,(int,float)) or previous<0:
-        raise ValueError("Traffic not established")
-    return key,ids,limits,previous,configured_servers(db),identity_digest(db,key,ids)
-
-
-def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
-    """Without expected fingerprint: preview only. Confirmation writes only local evidence."""
-    from lifecycle_sync import tx,save_traffic
-    from admin_key_edit import assert_supported,verified_state
-    from expired_key_archive import read_snapshot
-    from inbound_policy import select_for_restore,select_for_server,dynamic_enabled
-    from missing_key_restore import store_backup,invalidate,table as backup_table
-    now=(clock or (lambda:time.time_ns()//1000000))()
-    with renewal_lock(path,sid):
-        with closing(sqlite3.connect(path,timeout=10)) as db:
-            db.row_factory=sqlite3.Row
-            original=local_facts(db,sid,owner)
-            key,ids,limits,previous,servers,bound=original
-            known=reference(db,sid,key["end_date"])
-        api=api_factory(url=key["url"],api_token=key["api_token"])
-        try:
-            assert_supported(api)
-            before,used=verified_state(api,key,ids)
-            expiry=before["expiryTime"]
-            if not compatible(key["end_date"],expiry) or (known is not None and abs(known-expiry)>1):
-                raise ValueError("Expiry differs")
-            if expiry and expiry<=now:
-                raise ValueError("Expired key")
-            if (before["totalGB"],before["limitIp"])!=limits:
-                raise ValueError("Limits differ")
-            rows=api.get_inbounds(use_cache=False)
-            selected=select_for_restore(path,key["server_id"],rows,ids) if dynamic_enabled() else select_for_server(path,key["server_id"],rows)
-            if tuple(sorted(selected))!=ids:
-                raise ValueError("Inbound policy differs")
-            ident=identity(key["xui_email"],key["xui_client_uid"],key["xui_subid"])
-            # Check every configured panel, including inactive ones, for identity reuse.
-            for server_id,url,token,_ in servers:
-                if not url or not token:
-                    raise ValueError("Panel unavailable")
-                if server_id==key["server_id"]:
-                    continue
-                other=api_factory(url=url,api_token=token)
-                try:
-                    for peer in index_snapshot(other.get_inbounds(use_cache=False)):
-                        if overlaps(ident,peer) or peer[0].casefold()==ident[0].casefold():
-                            raise ValueError("Identity present on another panel")
-                finally:
-                    other.session.close()
-            saved=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
-                                enabled=True,allow_legacy_traffic=True)
-            restricted=saved.get("traffic_only",False)
-            if restricted:
-                repeated=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
-                                       enabled=True,allow_legacy_traffic=True)
-                if (not repeated.get("traffic_only") or repeated["option_digest"]!=saved["option_digest"]
-                    or repeated["used_bytes"]<saved["used_bytes"]):
-                    raise ValueError("Legacy options changed during confirmation")
-                saved=repeated
-            after,after_used=verified_state(api,key,ids)
-            if before!=after or after_used<saved["used_bytes"]:
-                raise ValueError("Panel settings changed during confirmation")
-            saved["used_bytes"]=after_used
-            proof_material=saved["option_digest"] if restricted else saved["client_json"]
-            receipt={"subscription_id":sid,"expiry_ms":expiry,"server_id":key["server_id"],
-                     "inbounds":list(ids),"fingerprint":digest([bound,key["end_date"],limits,servers,proof_material])}
-            if restricted:
-                receipt["scope"]="traffic_only"
-            if expected is None:
-                return receipt
-            if expected!=receipt["fingerprint"]:
-                raise ValueError("Confirmation stale")
-            with tx(path) as db:
-                if local_facts(db,sid,owner)!=original or reference(db,sid,key["end_date"])!=known:
-                    raise ValueError("Local state changed")
-                proof_table="historical_traffic_attestations" if restricted else "historical_key_attestations"
-                if not table(db,proof_table) or not backup_table(db,"active_key_snapshots"):
-                    raise ValueError("Confirmation schema unavailable")
-                if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
-                    raise ValueError("Expiry crossed")
-                if not save_traffic(db,sid,after_used,previous):
-                    raise ValueError("Traffic decreased")
-                record(db,sid,key["end_date"],expiry,"operator_historical_attestation")
-                if restricted:
-                    invalidate(db,sid)
-                elif not store_backup(db,key,ids,limits,expiry,now,saved):
-                    raise ValueError("Backup not saved")
-                db.execute("INSERT INTO "+proof_table+
-                    "(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
-                    (sid,bound,key["end_date"],expiry))
-            return receipt
-        finally:
-            api.session.close()
-
+def attest(*args,**kwargs):
+    """Retired operator entry point; no new legacy proofs may be created."""
+    raise ValueError("Legacy attestation retired; use explicit batch adoption")
 
 
 def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
@@ -221,7 +121,8 @@ def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
     from admin_key_removal import blocked as removed
     from lifecycle_sync import eligible_terms
     from admin_key_edit import assert_supported, verified_state
-    from expired_key_archive import read_snapshot, legacy_options
+    from expired_key_archive import read_snapshot
+    from expired_key_restore import client_options, options_match
     from subscription_expiry_evidence import matches
     if not subscription_ids or any(type(sid) is not int or sid<=0 for sid in subscription_ids):
         raise ValueError("Invalid migration selection")
@@ -276,7 +177,7 @@ def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
                 !={k:v for k,v in after.items() if k not in ("updatedAt","updated_at")}
                 or after_used<snapshot["used_bytes"]):
                 raise ValueError("Panel changed during migration preview")
-            options=legacy_options(after)
+            options=client_options(after)
             rows=api.get_inbounds(use_cache=False)
             from admin_key_removal import verify_memberships
             verify_memberships(rows,key,ids)
@@ -289,7 +190,7 @@ def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
                 if isinstance(settings,str):
                     settings=json.loads(settings)
                 item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
-                local_options=legacy_options(item)
+                local_options=client_options(item)
                 per_inbound[str(inbound["id"])]=sorted(local_options)
                 expected=dict(options)
                 if "group" not in local_options:
@@ -305,7 +206,7 @@ def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
                     or reference(db,sid,key["end_date"])!=known
                     or removed(db,sid)):
                     raise ValueError("Local migration target changed")
-            if not all(option_matches.values()) or snapshot.get("traffic_only") or "client_json" not in snapshot:
+            if not all(option_matches.values()) or "client_json" not in snapshot:
                 raise ValueError("Restorable client settings not confirmed")
             if _evidence is not None:
                 snapshot["used_bytes"]=after_used
@@ -313,7 +214,7 @@ def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
             results.append({"subscription_id":sid,"expiry_ms":expiry,"inbounds":list(ids),
                             "options":sorted(options),"group_global_only":options.get("group")=="GLOBAL_ONLY",
                             "per_inbound_options":per_inbound,"options_match":option_matches,
-                            "snapshot_restorable":not snapshot.get("traffic_only",False)})
+                            "snapshot_restorable":True})
         finally:
             api.session.close()
     return results
@@ -397,24 +298,5 @@ def adopt_batch(path, subscription_ids, api_factory):
         return receipts
 
 
-def main():
-    from runtime_config import DB_PATH
-    from xui_client import XUIClient
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--key",type=int,required=True)
-    parser.add_argument("--confirm",help="Exact fingerprint from a preceding preview")
-    args=parser.parse_args()
-    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri()+"?mode=ro",uri=True)) as db:
-        row=db.execute("SELECT telegram_id FROM subscriptions WHERE id=?",(args.key,)).fetchone()
-    if not row:
-        raise SystemExit("Key not found")
-    try:
-        receipt=attest(DB_PATH,args.key,row[0],XUIClient,expected=args.confirm)
-    except Exception as exc:
-        # No client credentials, tokens or URLs in CLI output.
-        raise SystemExit("Historical confirmation blocked: "+type(exc).__name__) from None
-    print(json.dumps({"state":"CONFIRMED" if args.confirm else "PREVIEW",**receipt}))
-
-
 if __name__=="__main__":
-    main()
+    raise SystemExit("Legacy attestation retired. Use the verified V34.4 migration procedure.")
