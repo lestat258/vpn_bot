@@ -19,12 +19,12 @@ a{color:var(--accent)}
 <p>Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
 {% if visibility and not visibility.dynamic %}<p class="hint">Динамическая синхронизация пока не активирована на сервере.</p>{% endif %}
 {% if visibility_error %}<p class="err" role="alert">{{ visibility_error }}</p>{% endif %}
-{% if visibility_saved %}<p role="status">Изменение видимости подтверждено.</p>{% endif %}
+{% if visibility_saved %}<p role="status">Изменение видимости подтверждено. При включённой автоматической синхронизации подтверждённые действующие ключи будут добавлены в доступные VLESS-подключения в очередном цикле.</p>{% endif %}
 {% if visibility %}
 {% for i in visibility.inbounds %}
-<div class="row">
-    <strong>{{ i.remark or i.tag }}</strong>
-    <small> · ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
+<details class="row">
+    <summary><strong>{{ i.remark or i.tag }}</strong> · {{ "Отключён" if not i.enabled else ("Скрыт" if i.hidden else "Виден") }} · Клиентов: {{ i.clients_total if i.clients_total is not none else "не подтверждено" }}</summary>
+    <small>ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
     <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Доступен для выдачи' if i.eligible else 'Недоступен для выдачи' }}</p>
     {% if i.reason %}
     <small>{{ i.reason }}</small>
@@ -38,7 +38,7 @@ a{color:var(--accent)}
         <button type="submit">{{ 'Показать в подписках' if i.hidden else 'Скрыть из подписок' }}</button>
     </form>
     {% endif %}
-</div>
+</details>
 {% endfor %}
 {% else %}
 <p class="err">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>

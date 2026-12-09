@@ -137,7 +137,7 @@ def _subid_lookup(rows):
 def _confirmation(row, dynamic):
     note = "Изменение применяется ко всем клиентам inbound. Ключи не удаляются, inbound не отключается."
     if dynamic and row["protocol"] == "vless":
-        note += (" Показанный активный VLESS участвует в выдаче; синхронизация может добавить к нему клиентов."
+        note += (" Показанный активный VLESS участвует в выдаче. Подтверждённые действующие ключи добавляются при очередной автоматической синхронизации, если она включена."
                  if row["excludeFromSub"] else
                  " Скрытый VLESS исключается из динамической выдачи; существующие привязки не удаляются.")
     return note
@@ -194,6 +194,17 @@ def _view(path, server_id, api):
     return rows, eligible, _revision(rows, eligible, policy, dynamic), dynamic
 
 
+def client_count(row):
+    """Only an aggregate; malformed inventories never look like empty ones."""
+    try:
+        clients=_json(row["settings"])["clients"]
+        if not isinstance(clients,list) or any(not isinstance(c,dict) for c in clients):
+            return None
+        return len(clients)
+    except (KeyError,TypeError,ValueError):
+        return None
+
+
 def inventory(path, server_id, *, api_factory=XUIClient):
     server = _server(path, server_id)
     api = api_factory(url=server["url"], api_token=server["api_token"])
@@ -205,7 +216,7 @@ def inventory(path, server_id, *, api_factory=XUIClient):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
                 protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
-                enabled=row["enable"], hidden=hidden, eligible=iid in eligible and row["enable"] and not hidden,
+                enabled=row["enable"], hidden=hidden, clients_total=client_count(row), eligible=iid in eligible and row["enable"] and not hidden,
                 reason=_reason(iid, rows, eligible, not hidden, subids),
                 confirmation=_confirmation(row, dynamic),
                 selectable=row["protocol"] == "vless"))

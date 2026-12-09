@@ -73,6 +73,14 @@ class VisibilityTests(unittest.TestCase):
     def toggle(self,iid,hidden,revision=None):
         change_visibility(self.db,1,iid,hidden,revision or self.view()["revision"],api_factory=self.factory)
 
+    def test_counts_are_aggregate_and_invalid_not_empty(self):
+        view=self.view()
+        self.assertEqual([i["clients_total"] for i in view["inbounds"]],[1,1,0])
+        self.panel.rows[3]["settings"]="invalid"
+        view=self.view()
+        self.assertIsNone(view["inbounds"][2]["clients_total"])
+        self.assertFalse(self.panel.writes)
+
     def test_roundtrip_full_payload_and_no_membership_writes(self):
         before=copy.deepcopy(self.panel.rows)
         self.toggle(1,True)
@@ -164,7 +172,7 @@ class VisibilityTests(unittest.TestCase):
         with patch.dict(os.environ, {"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}), \
                 patch("inbound_visibility.get_policy", side_effect=AssertionError("legacy policy read")):
             item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
-            self.assertIn("синхронизация может добавить", item["confirmation"])
+            self.assertIn("при очередной автоматической синхронизации, если она включена", item["confirmation"])
             self.toggle(3, False)
             item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
             self.assertIn("привязки не удаляются", item["confirmation"])

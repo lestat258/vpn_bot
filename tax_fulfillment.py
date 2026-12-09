@@ -71,6 +71,9 @@ def claim(path, payment_id):
             FROM payments p JOIN payment_processing j USING(payment_id)
             WHERE p.payment_id=?
         """, (payment_id,)).fetchone()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fiscal_auth_retry'").fetchone():
+            if db.execute("SELECT 1 FROM fiscal_auth_retry WHERE payment_id=? AND next_at>CURRENT_TIMESTAMP",(payment_id,)).fetchone():
+                return None
         if (not row or row["status"] not in ("paid", "pending") or row["payment_state"] != "verified"
                 or row["tax_state"] != "queued" or row["is_legacy"]
                 or row["refund_state"] != "none" or row["amount_rub"] <= 0):
@@ -130,6 +133,8 @@ def complete(path, payment_id, user_id, amount, description, receipt_uuid, url):
               (payment_id, receipt_uuid, receipt_url, amount, description, user_id)
             VALUES (?, ?, ?, ?, ?, ?)
         """, (payment_id, receipt_uuid, url, str(amount), description, user_id))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fiscal_auth_retry'").fetchone():
+            db.execute("DELETE FROM fiscal_auth_retry WHERE payment_id=?",(payment_id,))
 
 
 def review(path, payment_id, error_name):
@@ -184,20 +189,75 @@ def public_receipt_url(inn, receipt_uuid):
     return f"https://lknpd.nalog.ru/api/v1/receipt/{inn}/{receipt_uuid}/print"
 
 
+class BeforeIncomeUnavailable(RuntimeError):
+    """Network failure during authentication; income POST has not been called."""
+
+
+def retry_before_income(path,payment_id):
+    """Return a proven unsent operation to the durable queue with backoff."""
+    with transaction(path) as db:
+        row=db.execute("""SELECT tax_state,refund_state,payment_state,is_legacy,receipt_uuid,receipt_url
+            FROM payment_processing WHERE payment_id=?""",(payment_id,)).fetchone()
+        if not row or row["tax_state"]!="processing":
+            return False
+        if (row["refund_state"]!="none" or row["payment_state"]!="verified"
+                or row["is_legacy"] or row["receipt_uuid"] or row["receipt_url"]
+                or db.execute("SELECT 1 FROM tax_receipts WHERE payment_id=?",(payment_id,)).fetchone()):
+            db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?",(payment_id,))
+            return False
+        db.execute("""CREATE TABLE IF NOT EXISTS fiscal_auth_retry(
+            payment_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
+            next_at TEXT NOT NULL)""")
+        previous=db.execute("SELECT attempts FROM fiscal_auth_retry WHERE payment_id=?",(payment_id,)).fetchone()
+        attempts=min(1+(previous[0] if previous else 0),32)
+        delay=min(60*2**min(attempts-1,4),900)
+        db.execute("""INSERT INTO fiscal_auth_retry(payment_id,attempts,next_at)
+            VALUES(?,?,datetime('now',?)) ON CONFLICT(payment_id) DO UPDATE SET
+            attempts=excluded.attempts,next_at=excluded.next_at""",(payment_id,attempts,f"+{delay} seconds"))
+        db.execute("UPDATE payment_processing SET tax_state='queued',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?",(payment_id,))
+        return True
+
+
+async def authenticate_for_income(client, inn, password):
+    """Retry only authentication, before an income request is constructed."""
+    import httpx
+    for attempt in range(2):
+        stage="token"
+        try:
+            LOG.info("Fiscal stage=token attempt=%d",attempt+1)
+            token=await asyncio.wait_for(client.create_new_access_token(inn,password),timeout=35)
+            stage="authenticate"
+            LOG.info("Fiscal stage=authenticate attempt=%d",attempt+1)
+            await asyncio.wait_for(client.authenticate(token),timeout=35)
+            return
+        except (httpx.TimeoutException,httpx.NetworkError,TimeoutError) as exc:
+            LOG.warning("Fiscal stage=%s error=%s attempt=%d",stage,type(exc).__name__,attempt+1)
+            if attempt==1:
+                raise BeforeIncomeUnavailable("Fiscal authentication unavailable") from None
+            await asyncio.sleep(2)
+
+
 async def issue(path, amount, description, operation_time):
     from payment_mode import require_live_fiscal
     require_live_fiscal()
     from nalogo import Client
+    operation_time=validated_operation_time(operation_time)
     inn, password = await asyncio.to_thread(credentials, path)
     with tempfile.TemporaryDirectory(prefix="vpn4us-tax-") as tmp:
         client = Client(storage_path=str(Path(tmp) / "session.json"),
-                        device_id=uuid.uuid4().hex, timeout=15.0)
-        token = await client.create_new_access_token(inn, password)
-        await client.authenticate(token)
+                        device_id=uuid.uuid4().hex, timeout=30.0)
+        await authenticate_for_income(client,inn,password)
         income = client.income()
         disable_income_retry(income.http)
-        result = await income.create(name=description, amount=amount, quantity=1,
-                                     operation_time=validated_operation_time(operation_time))
+        income.http.timeout=90.0
+        LOG.info("Fiscal stage=income started")
+        try:
+            result = await asyncio.wait_for(income.create(name=description, amount=amount, quantity=1,
+                                     operation_time=operation_time),timeout=95)
+        except Exception as exc:
+            LOG.warning("Fiscal stage=income error=%s",type(exc).__name__)
+            raise
+        LOG.info("Fiscal stage=income response received")
         receipt_uuid = result.get("approvedReceiptUuid")
         if not isinstance(receipt_uuid, str) or not receipt_uuid:
             raise RuntimeError("Missing receipt UUID")
@@ -231,9 +291,19 @@ async def process_tax_receipt(payment_id, *, db_path=DB_PATH,
     try:
         call = (issuer(db_path, amount, description) if issuer else
                 issue(db_path, amount, description, operation_time))
-        receipt_uuid, url = await asyncio.wait_for(call, timeout=60)
+        receipt_uuid, url = await asyncio.wait_for(call, timeout=260 if issuer is None else 60)
         await asyncio.to_thread(complete, db_path, payment_id, user_id,
                                 amount, description, receipt_uuid, url)
+    except BeforeIncomeUnavailable as exc:
+        # Only the built-in adapter may prove no income POST was attempted.
+        try:
+            if issuer is None and await asyncio.to_thread(retry_before_income,db_path,payment_id):
+                LOG.warning("Fiscal authentication deferred; safe queue retry scheduled")
+                return False
+            await asyncio.to_thread(review,db_path,payment_id,type(exc).__name__)
+        except Exception:
+            LOG.error("Unable to persist fiscal retry state")
+        return False
     except (Exception, asyncio.CancelledError) as exc:
         try:
             await asyncio.to_thread(review, db_path, payment_id, type(exc).__name__)
@@ -275,6 +345,8 @@ def queued_ids(path):
     from payment_origin import columns
     with sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True) as db:
         origin = " AND p.origin='native'" if "origin" in columns(db,"payments") else ""
+        if "fiscal_auth_retry" in {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            origin += " AND NOT EXISTS (SELECT 1 FROM fiscal_auth_retry r WHERE r.payment_id=j.payment_id AND r.next_at>CURRENT_TIMESTAMP)"
         return [row[0] for row in db.execute("""
             SELECT j.payment_id FROM payment_processing j JOIN payments p USING(payment_id)
             WHERE j.tax_state='queued' AND j.payment_state='verified'

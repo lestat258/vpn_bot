@@ -13,6 +13,57 @@ class VerificationError(RuntimeError):
     """The outcome is unconfirmed: do not retry issuing; reconcile manually."""
 
 
+VISION_FLOW = "xtls-rprx-vision"
+
+
+def _object(value):
+    try:
+        value=json.loads(value) if isinstance(value,str) else value
+    except (ValueError,TypeError):
+        raise VerificationError("Invalid inbound flow settings") from None
+    if not isinstance(value,dict):
+        raise VerificationError("Missing inbound flow settings")
+    return value
+
+
+def vision_allowed(inbound):
+    """Match the reviewed 3X-UI 3.12.0 flow gate; never infer from a name."""
+    if inbound.get("protocol")!="vless":
+        return False
+    disabled=inbound.get("disableFlow")
+    if type(disabled) is not bool:
+        raise VerificationError("Inbound Disable Flow state unconfirmed")
+    if disabled:
+        return False
+    stream=_object(inbound.get("streamSettings"))
+    settings=_object(inbound.get("settings"))
+    network=stream.get("network")
+    security=stream.get("security")
+    if not isinstance(network,str) or not network or not isinstance(security,str):
+        raise VerificationError("Inbound transport unconfirmed")
+    if network=="xdrive":
+        return False
+    if network=="tcp" and security in ("tls","reality"):
+        return True
+    encryption=[settings.get(k,"") for k in ("encryption","decryption")]
+    if any(not isinstance(value,str) for value in encryption):
+        raise VerificationError("Inbound encryption unconfirmed")
+    return any(value not in ("","none") for value in encryption)
+
+
+def issuance_flows(inbounds,inbound_ids):
+    expected={}
+    wanted=set(inbound_ids)
+    for row in inbounds:
+        if row.get("id") in wanted:
+            if row["id"] in expected or row.get("protocol")!="vless":
+                raise VerificationError("Invalid selected VLESS inbound")
+            expected[row["id"]]=VISION_FLOW if vision_allowed(row) else ""
+    if not wanted or set(expected)!=wanted:
+        raise VerificationError("Selected inbound flow unconfirmed")
+    return expected
+
+
 def _str(value):
     return value.strip() if isinstance(value, str) else ''
 
@@ -28,7 +79,7 @@ def _uuid(value):
 
 
 def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
-                         expected_subid=None, minimum_expiry_ms=None, expected_terms=None):
+                         expected_subid=None, minimum_expiry_ms=None, expected_terms=None, expected_flows=None):
     """Confirm selected VLESS client on ALL inbounds and absent outside selection.
 
     Validation is deliberately strict and read-only. A mismatch needs manual
@@ -93,6 +144,9 @@ def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
         if inbound.get('protocol') != 'vless':
             raise VerificationError('Проверка пока поддерживает только VLESS')
         c = matches[0]
+        if expected_flows is not None:
+            if iid not in expected_flows or c.get('flow','')!=expected_flows[iid]:
+                raise VerificationError('Issued client Flow differs from expected configuration')
         if c.get('enable') is not True:
             raise VerificationError('Клиент отключён')
         uuid_values.append(_uuid(c.get('id')))
@@ -126,7 +180,7 @@ def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
 
 def confirm_vless_client(xui, db_path, server_id, inbound_ids, email, *,
                          expected_uuid=None, expected_subid=None,
-                         minimum_expiry_ms=None, expected_terms=None):
+                         minimum_expiry_ms=None, expected_terms=None, expected_flows=None):
     """One READ of the panel after writing. No automated retry or modifications."""
     fresh = xui.get_inbounds(use_cache=False)
     if not fresh:
@@ -134,8 +188,10 @@ def confirm_vless_client(xui, db_path, server_id, inbound_ids, email, *,
     selected_now = select_for_server(db_path, server_id, fresh)
     if set(int(i) for i in selected_now) != set(int(i) for i in inbound_ids):
         raise VerificationError('Правило inbound изменилось во время выдачи')
+    if expected_flows is not None and issuance_flows(fresh,inbound_ids)!=expected_flows:
+        raise VerificationError('Inbound Flow configuration changed during issuance')
     return inspect_vless_client(
         fresh, inbound_ids, email,
         expected_uuid=expected_uuid, expected_subid=expected_subid,
-        minimum_expiry_ms=minimum_expiry_ms, expected_terms=expected_terms,
+        minimum_expiry_ms=minimum_expiry_ms, expected_terms=expected_terms, expected_flows=expected_flows,
     )

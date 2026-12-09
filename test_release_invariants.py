@@ -71,6 +71,35 @@ class ReleaseSafety(unittest.TestCase):
             inspect_vless_client([inbound(92), inbound(100, uid='12345678-1234-4234-8234-123456789999')],
                                  [92, 100], EMAIL)
 
+    def test_flow_config_and_mixed_inbound_issuance(self):
+        from vpn_client_verify import issuance_flows,VISION_FLOW
+        a=inbound(92)
+        b=inbound(100)
+        a.update(disableFlow=False,streamSettings='{"network":"tcp","security":"reality"}')
+        b.update(disableFlow=True,streamSettings='{"network":"tcp","security":"reality"}')
+        flows=issuance_flows([a,b],[92,100])
+        self.assertEqual(flows,{92:VISION_FLOW,100:""})
+        data=json.loads(a["settings"])
+        data["clients"][0]["flow"]=VISION_FLOW
+        a["settings"]=json.dumps(data)
+        self.assertEqual(inspect_vless_client([a,b],[92,100],EMAIL,expected_flows=flows)["subid"],SID)
+        with self.assertRaises(VerificationError):
+            inspect_vless_client([a,b],[92,100],EMAIL,expected_flows={92:"",100:VISION_FLOW})
+        b["disableFlow"]=None
+        with self.assertRaises(VerificationError):
+            issuance_flows([a,b],[92,100])
+
+    def test_flow_gate_mirrors_panel(self):
+        from vpn_client_verify import vision_allowed
+        for network,security,enc,expected in [
+                ("tcp","reality","none",True),("tcp","tls","none",True),
+                ("tcp","none","none",False),("xhttp","reality","none",False),
+                ("xhttp","reality","configured",True),("xdrive","tls","configured",False)]:
+            with self.subTest(network=network,security=security,enc=enc):
+                self.assertEqual(vision_allowed({"protocol":"vless","disableFlow":False,
+                    "streamSettings":{"network":network,"security":security},
+                    "settings":{"encryption":enc}}),expected)
+
     def test_limits_and_duplicate_email(self):
         self.assertEqual(gb_to_bytes(1), 1073741824)
         with self.assertRaises(CreationPreflightError):

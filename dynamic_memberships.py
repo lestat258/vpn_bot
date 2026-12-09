@@ -13,7 +13,7 @@ from inbound_policy import dynamic_routes, RenewalDeferred
 from panel_transport import inbound_snapshot
 from subscription_renewal import client_state
 from admin_key_removal import target as native_target, configured_servers, verify_memberships
-from historical_key_attestation import confirmed_target, identity_digest, already_confirmed
+from historical_key_attestation import confirmed_target, identity_digest, already_confirmed, traffic_only
 from admin_key_edit import assert_supported
 from key_inventory import identity, overlaps, index_snapshot
 
@@ -27,7 +27,7 @@ def _facts(db, sid, owner, *, renewing=False):
     from admin_key_removal import blocked as removed, pending
     from admin_key_edit import blocked as edited
     from refund_access import blocks_renewal
-    key, tracked = confirmed_target(db,sid,owner)
+    key, tracked = confirmed_target(db,sid,owner,allow_traffic_only=not renewing)
     if (key["is_active"] != 1 or membership_held(db,sid)
             or removed(db,sid) or edited(db,sid) or blocks_renewal(db,sid)
             or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",
@@ -43,7 +43,12 @@ def _facts(db, sid, owner, *, renewing=False):
                             (sid,)).fetchone()
     if not isinstance(link,str) or not link.startswith("https://"):
         raise MembershipReview("Subscription URL unavailable")
-    return key,tracked,configured_servers(db),traffic,link
+    restricted=traffic_only(db,sid)
+    limits=None
+    if restricted:
+        from lifecycle_sync import eligible_terms
+        _,_,limits,_=eligible_terms(db,key,tracked,owner)
+    return key,tracked,configured_servers(db),traffic,link,restricted,limits
 
 
 def _read_facts(path,sid,owner,renewing):
@@ -85,6 +90,48 @@ def _observe(api,key):
 
 def _signature(client):
     return {k:v for k,v in client.items() if k not in ("updatedAt","updated_at")}
+
+
+def _member_records(rows,key,ids):
+    records={}
+    for row in rows:
+        if row["id"] not in ids:
+            continue
+        settings=row["settings"]
+        if isinstance(settings,str):
+            settings=json.loads(settings)
+        item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
+        records[row["id"]]=_signature(item)
+    return records
+
+
+def _restricted_preflight(api,key,tracked,actual,client,rows,add,limits,previous,used):
+    """Narrow attach-only permission, never a restoration or full attestation."""
+    from expired_key_archive import read_snapshot,legacy_options
+    from vpn_client_verify import vision_allowed,VISION_FLOW
+    if not actual or actual!=tracked or (client["totalGB"],client["limitIp"])!=limits:
+        raise MembershipReview("Historical membership or limits unconfirmed")
+    # Validate all unsupported/custom fields through the existing strict reader.
+    saved=read_snapshot(api,key,actual,limits,max(previous or 0,used/1024**3),
+                        client["expiryTime"],enabled=True,allow_legacy_traffic=True)
+    if not saved.get("traffic_only"):
+        raise MembershipReview("Historical restriction needs renewed confirmation")
+    options=legacy_options(client)
+    if not options or any(v!=v.strip() for v in options.values()):
+        raise MembershipReview("Historical options not canonical")
+    members=_member_records(rows,key,actual)
+    # Attach uses effective Flow and a shared client record. Only identical
+    # options on current routes and identical Flow capability are supported.
+    flow=client.get("flow")
+    if flow not in ("",VISION_FLOW):
+        raise MembershipReview("Historical Flow not supported")
+    for iid,item in members.items():
+        if legacy_options(item)!=options or item.get("flow")!=flow:
+            raise MembershipReview("Historical per-inbound options differ")
+    for row in rows:
+        if row["id"] in add and vision_allowed(row)!=(flow==VISION_FLOW):
+            raise MembershipReview("New inbound Flow differs")
+    return members,options,flow
 
 
 def _plan(tracked,actual,rows,visible):
@@ -132,7 +179,7 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
     from subscription_expiry_evidence import matches
     from missing_key_restore import invalidate
     original=_read_facts(path,sid,owner,renewing)
-    key,tracked,servers,previous,_=original
+    key,tracked,servers,previous,_,restricted,limits=original
     assert_supported(api)
     before,actual,used,rows,visible=_observe(api,key)
     expiry=before["expiryTime"]
@@ -153,11 +200,14 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
     add,desired=_plan(tracked,actual,rows,visible)
     if not add and actual==tracked:
         return actual
+    restricted_evidence=_restricted_preflight(api,key,tracked,actual,before,rows,add,limits,previous,used) if restricted else None
     _other_panels(key,servers,api_factory)
     second,second_ids,second_used,second_rows,second_visible=_observe(api,key)
     if (_signature(second)!=_signature(before) or second_ids!=actual or second_used<used
             or _plan(tracked,second_ids,second_rows,second_visible)!=(add,desired)):
         raise MembershipReview("Panel changed before synchronization")
+    if restricted and _restricted_preflight(api,key,tracked,second_ids,second,second_rows,add,limits,previous,second_used)!=restricted_evidence:
+        raise MembershipReview('Historical options changed before synchronization')
     with tx(path) as db:
         if _facts(db,sid,owner,renewing=renewing)!=original:
             raise MembershipReview("Local state changed")
@@ -181,12 +231,23 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
         if (_signature(after)!=_signature(before) or ids!=desired or new_used<second_used
                 or not final_visible <= set(ids)):
             raise MembershipReview("Membership or client terms unconfirmed")
+        if restricted:
+            from expired_key_archive import legacy_options,read_snapshot
+            members,options,flow=restricted_evidence
+            final_members=_member_records(final_rows,key,ids)
+            if any(final_members.get(i)!=record for i,record in members.items()) or any(
+                    legacy_options(final_members[i])!=options or final_members[i].get('flow')!=flow for i in add):
+                raise MembershipReview('Historical inbound settings changed')
+            saved=read_snapshot(api,key,ids,limits,new_used/1024**3,expiry,enabled=True,allow_legacy_traffic=True)
+            if not saved.get('traffic_only'):
+                raise MembershipReview('Historical restriction changed')
         # No missing expected membership may be removed from local metadata
         # while the original inbound still exists.
         if (set(tracked)-set(ids)) & {r["id"] for r in final_rows}:
             raise MembershipReview("Original inbound still exists")
         with tx(path) as db:
-            if confirmed_target(db,sid,owner)!=(key,tracked) or configured_servers(db)!=servers:
+            if (confirmed_target(db,sid,owner,allow_traffic_only=not renewing)!=(key,tracked)
+                    or traffic_only(db,sid)!=restricted or configured_servers(db)!=servers):
                 raise MembershipReview("Local identity changed after synchronization")
             if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
                 raise MembershipReview("Owner changed")
@@ -208,8 +269,10 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
             db.executemany("INSERT INTO subscription_inbound_memberships(subscription_id,server_id,inbound_id) VALUES(?,?,?)",
                            [(sid,key["server_id"],i) for i in ids])
             if historical:
-                db.execute("UPDATE historical_key_attestations SET identity_digest=? WHERE subscription_id=?",
-                           (identity_digest(db,key,ids),sid))
+                proof_table="historical_traffic_attestations" if restricted else "historical_key_attestations"
+                if db.execute("UPDATE "+proof_table+" SET identity_digest=? WHERE subscription_id=?",
+                              (identity_digest(db,key,ids),sid)).rowcount!=1:
+                    raise MembershipReview("Historical proof changed")
             current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
             if not save_traffic(db,sid,new_used,current):
                 raise MembershipReview("Traffic history decreased")

@@ -229,7 +229,19 @@ async def server_token(message: types.Message, state: FSMContext):
 
 
 # Shared 3X-UI visibility service: no separate Telegram settings or writes.
-async def _visibility_screen(callback, server_id, page=0, notice=""):
+VISIBILITY_PAGE_SIZE=8
+
+
+def _inbound_name(item):
+    return item["remark"] or item["tag"] or f"ID {item['id']}"
+
+
+def _inbound_count(item):
+    value=item["clients_total"]
+    return str(value) if value is not None else "не подтверждено"
+
+
+async def _visibility_screen(callback, server_id, page=0, notice="", *, selected=None):
     from inbound_visibility import inventory, VisibilityError
     try:
         view=await asyncio.to_thread(inventory,DB_PATH,server_id)
@@ -244,38 +256,66 @@ async def _visibility_screen(callback, server_id, page=0, notice=""):
         lines.extend(["",escape(notice)])
     buttons=[]
     if view:
-        lines.extend(["",escape(view["name"]),"Скрытие не отключает inbound и не удаляет ключи."])
         rows=view["inbounds"]
-        if not view["dynamic"]:
-            lines.append("Динамическая синхронизация пока не активирована на сервере.")
-        size=6
+        size=VISIBILITY_PAGE_SIZE
         page=max(0,min(page,max(0,(len(rows)-1)//size)))
-        for item in rows[page*size:(page+1)*size]:
+        item=next((r for r in rows if r["id"]==selected),None)
+        if item is not None:
+            page=rows.index(item)//size
             iid=item["id"]
-            name=(item["remark"] or item["tag"] or f"ID {iid}")[:90]
-            lines.extend(["",f"<b>{escape(name)}</b> · ID {iid}",
-                          f"{escape(item['protocol'])} · {escape(str(item['port']))}",
-                          ("Активен" if item["enabled"] else "Отключён")+" · "+
-                          ("Скрыт из подписок" if item["hidden"] else "Разрешён в подписках"),
-                          "Выдача: "+("доступен" if item["eligible"] else "недоступен")])
+            lines.extend(["",f"<b>{escape(_inbound_name(item)[:100])}</b>",
+                          f"ID: {iid} · {escape(item['protocol'])} · {escape(str(item['port']))}",
+                          "Состояние: "+("Активен" if item["enabled"] else "Отключён"),
+                          "Подписки: "+("Скрыт" if item["hidden"] else "Виден"),
+                          "Выдача: "+("Доступен" if item["eligible"] else "Недоступен"),
+                          "Клиентов в inbound: "+_inbound_count(item)])
             if item["reason"]:
-                lines.append(escape(item["reason"]))
+                lines.extend(["",escape(item["reason"])])
             else:
                 target="show" if item["hidden"] else "hide"
-                label=("Показать" if item["hidden"] else "Скрыть")+f" · ID {iid}"
-                buttons.append([types.InlineKeyboardButton(text=label,
+                buttons.append([types.InlineKeyboardButton(text="Показать" if item["hidden"] else "Скрыть",
                     callback_data=f"iv_ask_{server_id}_{iid}_{target}_{view['revision']}")])
-        nav=[]
-        if page>0:
-            nav.append(types.InlineKeyboardButton(text="Предыдущая",callback_data=f"iv_list_{server_id}_{page-1}"))
-        if (page+1)*size<len(rows):
-            nav.append(types.InlineKeyboardButton(text="Следующая",callback_data=f"iv_list_{server_id}_{page+1}"))
-        if nav:
-            buttons.append(nav)
-    buttons.extend([[types.InlineKeyboardButton(text="Обновить",callback_data=f"iv_list_{server_id}_{page}")],
-                    [types.InlineKeyboardButton(text="Назад",callback_data=f"server_detail_{server_id}")]])
+            if not view["dynamic"]:
+                lines.append("Динамическая синхронизация не активирована.")
+            elif item["eligible"]:
+                lines.append("Подтверждённые действующие ключи добавляются при очередной автоматической синхронизации.")
+            buttons.append([types.InlineKeyboardButton(text="Обновить",callback_data=f"iv_detail_{server_id}_{iid}")])
+            buttons.append([types.InlineKeyboardButton(text="Назад",callback_data=f"iv_list_{server_id}_{page}")])
+        else:
+            visible=sum(r["enabled"] and not r["hidden"] for r in rows)
+            lines.extend(["",escape(view["name"]),f"Всего: {len(rows)} · Активных видимых: {visible}",
+                          "Выберите подключение. ○ скрыто · ● видно · — отключено."])
+            if selected is not None:
+                lines.append("Подключение больше недоступно.")
+            if not view["dynamic"]:
+                lines.append("Динамическая синхронизация не активирована.")
+            for r in rows[page*size:(page+1)*size]:
+                marker="—" if not r["enabled"] else ("○" if r["hidden"] else "●")
+                buttons.append([types.InlineKeyboardButton(
+                    text=f"{marker} {_inbound_name(r)[:40]} · {_inbound_count(r)}",
+                    callback_data=f"iv_detail_{server_id}_{r['id']}")])
+            nav=[]
+            if page>0:
+                nav.append(types.InlineKeyboardButton(text="Предыдущая",callback_data=f"iv_list_{server_id}_{page-1}"))
+            if (page+1)*size<len(rows):
+                nav.append(types.InlineKeyboardButton(text="Следующая",callback_data=f"iv_list_{server_id}_{page+1}"))
+            if nav:
+                buttons.append(nav)
+    if not view or selected is None or item is None:
+        buttons.extend([[types.InlineKeyboardButton(text="Обновить",callback_data=f"iv_list_{server_id}_{page}")],
+                        [types.InlineKeyboardButton(text="Назад",callback_data=f"server_detail_{server_id}")]])
     await render_screen(callback.message,"\n".join(lines),
         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+
+
+@router.callback_query(F.data.startswith("iv_detail_"), F.data.regexp(r"^iv_detail_[1-9][0-9]*_[1-9][0-9]*$"))
+async def inbound_visibility_detail(callback: types.CallbackQuery):
+    if callback.from_user.id!=ADMIN_ID:
+        await callback.answer("Доступ запрещён",show_alert=True)
+        return
+    _,_,sid,iid=callback.data.split("_")
+    await callback.answer()
+    await _visibility_screen(callback,int(sid),selected=int(iid))
 
 
 @router.callback_query(F.data.startswith("iv_list_"), F.data.regexp(r"^iv_list_[1-9][0-9]*_[0-9]+$"))
@@ -315,7 +355,7 @@ async def inbound_visibility_action(callback: types.CallbackQuery):
             note=escape(item["confirmation"])
             kb=types.InlineKeyboardMarkup(inline_keyboard=[
                 [types.InlineKeyboardButton(text=verb,callback_data=f"iv_apply_{sid}_{iid}_{target}_{revision}")],
-                [types.InlineKeyboardButton(text="Отмена",callback_data=f"iv_list_{sid}_0")]])
+                [types.InlineKeyboardButton(text="Отмена",callback_data=f"iv_detail_{sid}_{iid}")]])
             await render_screen(callback.message,
                 f"<b>{verb}?</b>\n\n{description}\n{note}",
                 reply_markup=kb,parse_mode="HTML")
@@ -326,4 +366,4 @@ async def inbound_visibility_action(callback: types.CallbackQuery):
         notice=str(exc)
     except Exception:
         notice="Результат не подтверждён. Проверьте панель перед повтором."
-    await _visibility_screen(callback,server_id,notice=notice)
+    await _visibility_screen(callback,server_id,notice=notice,selected=inbound_id)
