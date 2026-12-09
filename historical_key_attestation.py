@@ -211,7 +211,7 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
 
 
 
-def adoption_preview(path, subscription_ids, api_factory):
+def adoption_preview(path, subscription_ids, api_factory, *, _evidence=None):
     """One-time migration preflight. No panel or database writes.
 
     Existing ownership evidence is checked anew against every configured panel.
@@ -305,6 +305,11 @@ def adoption_preview(path, subscription_ids, api_factory):
                     or reference(db,sid,key["end_date"])!=known
                     or removed(db,sid)):
                     raise ValueError("Local migration target changed")
+            if not all(option_matches.values()) or snapshot.get("traffic_only") or "client_json" not in snapshot:
+                raise ValueError("Restorable client settings not confirmed")
+            if _evidence is not None:
+                snapshot["used_bytes"]=after_used
+                _evidence.append((key,ids,bound,limits,servers,known,snapshot))
             results.append({"subscription_id":sid,"expiry_ms":expiry,"inbounds":list(ids),
                             "options":sorted(options),"group_global_only":options.get("group")=="GLOBAL_ONLY",
                             "per_inbound_options":per_inbound,"options_match":option_matches,
@@ -312,6 +317,84 @@ def adoption_preview(path, subscription_ids, api_factory):
         finally:
             api.session.close()
     return results
+
+
+def adopt_batch(path, subscription_ids, api_factory):
+    """Explicit one-time registration, not a new remote issuance.
+
+    All selected identities are verified before a single local transaction.
+    Caller must quiesce bot services for live use and coordinate code rollback.
+    Existing migration evidence is retained as audit/rollback material.
+    """
+    from contextlib import ExitStack
+    from lifecycle_sync import eligible_terms, tx, save_traffic
+    from admin_key_removal import blocked as removed
+    from missing_key_restore import store_backup
+    from inbound_policy import select_for_restore
+    from subscription_expiry_evidence import matches
+    from expired_key_restore import snapshot_payload
+
+    selected=tuple(sorted(subscription_ids))
+    if not selected or len(set(selected))!=len(selected):
+        raise ValueError("Invalid adoption selection")
+    with ExitStack() as locks:
+        for sid in selected:
+            locks.enter_context(renewal_lock(path,sid))
+        evidence=[]
+        receipts=adoption_preview(path,selected,api_factory,_evidence=evidence)
+        for key,ids,bound,limits,servers,known,snapshot in evidence:
+            api=api_factory(url=key["url"],api_token=key["api_token"])
+            try:
+                if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
+                    raise ValueError("Restoration policy differs")
+                # Reconfirm saved parameters on fresh reads without issuing a client.
+                from expired_key_archive import read_snapshot
+                fresh=read_snapshot(api,key,ids,limits,snapshot["used_bytes"]/1024**3,known,enabled=True)
+                if (fresh["client_json"]!=snapshot["client_json"] or
+                    fresh["inbound_ids_json"]!=snapshot["inbound_ids_json"] or
+                    fresh["used_bytes"]<snapshot["used_bytes"]):
+                    raise ValueError("Client settings changed before adoption")
+                snapshot.update(fresh)
+            finally:
+                api.session.close()
+        with tx(path) as db:
+            outstanding={row[0] for row in db.execute("""SELECT s.id FROM subscriptions s
+                WHERE s.managed_by_vpn4us=1 AND s.is_active=1
+                  AND NOT EXISTS(SELECT 1 FROM vpn4us_issue_journal j
+                    WHERE j.subscription_id=s.id AND j.state='verified')""")}
+            if outstanding!=set(selected):
+                raise ValueError("Migration selection does not cover all unmanaged registry entries")
+            now=time.time_ns()//1000000
+            for key,ids,bound,limits,servers,known,snapshot in evidence:
+                sid,owner=key["id"],key["telegram_id"]
+                if (removed(db,sid) or key["is_active"]!=1
+                    or confirmed_target(db,sid,owner,allow_traffic_only=True)!=(key,ids)
+                    or identity_digest(db,key,ids)!=bound
+                    or configured_servers(db)!=servers
+                    or reference(db,sid,key["end_date"])!=known
+                    or (known and known<=now)):
+                    raise ValueError("Adoption evidence changed")
+                _,_,current_limits,previous=eligible_terms(db,key,ids,owner)
+                if limits!=current_limits:
+                    raise ValueError("Subscription terms changed")
+                if table(db,"restricted_paid_renewal_ops") and db.execute("""SELECT 1
+                    FROM restricted_paid_renewal_ops r LEFT JOIN payment_processing p
+                    ON p.payment_id=r.payment_id WHERE r.subscription_id=?
+                    AND (r.state<>'local_done' OR COALESCE(p.vpn_state,'')<>'done') LIMIT 1""",(sid,)).fetchone():
+                    raise ValueError("Prior renewal needs reconciliation")
+                snapshot_payload(key,snapshot,ids,known,enabled=True)
+                if not save_traffic(db,sid,snapshot["used_bytes"],previous):
+                    raise ValueError("Traffic evidence changed")
+                if not store_backup(db,key,ids,limits,known,now,snapshot):
+                    raise ValueError("Common recovery snapshot not saved")
+                db.execute("""INSERT INTO vpn4us_issue_journal
+                    (telegram_id,server_id,email,tariff_id,state,subscription_id,client_uuid,subid,issue_code)
+                    VALUES(?,?,?,?,'verified',?,?,?,'adopted_yadrenovpn')""",
+                    (owner,key["server_id"],key["xui_email"],key["tariff_id"],sid,
+                     key["xui_client_uid"],key["xui_subid"]))
+                if native_target(db,sid,owner)!=(key,ids):
+                    raise ValueError("Unified ownership registration failed")
+        return receipts
 
 
 def main():
