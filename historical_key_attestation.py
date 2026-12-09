@@ -210,6 +210,103 @@ def attest(path,sid,owner,api_factory,*,expected=None,clock=None):
             api.session.close()
 
 
+
+def adoption_preview(path, subscription_ids, api_factory):
+    """One-time migration preflight. No panel or database writes.
+
+    Existing ownership evidence is checked anew against every configured panel.
+    Non-managed rows, deleted subscriptions and prefix-only panel clients
+    cannot be enrolled. Returned receipts contain no connection credentials.
+    """
+    from admin_key_removal import blocked as removed
+    from lifecycle_sync import eligible_terms
+    from admin_key_edit import assert_supported, verified_state
+    from expired_key_archive import read_snapshot, legacy_options
+    from subscription_expiry_evidence import matches
+    if not subscription_ids or any(type(sid) is not int or sid<=0 for sid in subscription_ids):
+        raise ValueError("Invalid migration selection")
+    if len(set(subscription_ids))!=len(subscription_ids):
+        raise ValueError("Duplicate migration selection")
+    results=[]
+    for sid in sorted(subscription_ids):
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT telegram_id FROM subscriptions WHERE id=? AND is_active=1 AND managed_by_vpn4us=1",(sid,)).fetchone()
+            if not row or removed(db,sid):
+                raise ValueError("Migration target is not active and managed")
+            owner=row[0]
+            key,ids=candidate(db,sid,owner)
+            if confirmed_target(db,sid,owner,allow_traffic_only=True)!=(key,ids):
+                raise ValueError("Existing identity proof mismatch")
+            bound=identity_digest(db,key,ids)
+            _,_,limits,previous=eligible_terms(db,key,ids,owner)
+            servers=configured_servers(db)
+            known=reference(db,sid,key["end_date"])
+        api=api_factory(url=key["url"],api_token=key["api_token"])
+        try:
+            assert_supported(api)
+            before,used=verified_state(api,key,ids)
+            expiry=before["expiryTime"]
+            if known is None or expiry<0 or (expiry and expiry<=time.time_ns()//1000000):
+                raise ValueError("Active expiry evidence missing")
+            with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                if not matches(db,sid,key["end_date"],expiry):
+                    raise ValueError("Expiry differs")
+            if (before["totalGB"],before["limitIp"])!=limits:
+                raise ValueError("Limits differ")
+            if previous is None or used+1<round(previous*1024**3):
+                raise ValueError("Traffic evidence differs")
+            ident=identity(key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+            for server_id,url,token,_ in servers:
+                if not url or not token:
+                    raise ValueError("Panel unavailable")
+                if server_id==key["server_id"]:
+                    continue
+                other=api_factory(url=url,api_token=token)
+                try:
+                    if any(overlaps(ident,peer) or peer[0].casefold()==ident[0].casefold()
+                           for peer in index_snapshot(other.get_inbounds(use_cache=False))):
+                        raise ValueError("Conflicting identity on another panel")
+                finally:
+                    other.session.close()
+            snapshot=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
+                                   enabled=True,allow_legacy_traffic=True)
+            after,after_used=verified_state(api,key,ids)
+            if ({k:v for k,v in before.items() if k not in ("updatedAt","updated_at")}
+                !={k:v for k,v in after.items() if k not in ("updatedAt","updated_at")}
+                or after_used<snapshot["used_bytes"]):
+                raise ValueError("Panel changed during migration preview")
+            options=legacy_options(after)
+            rows=api.get_inbounds(use_cache=False)
+            from admin_key_removal import verify_memberships
+            verify_memberships(rows,key,ids)
+            per_inbound={}
+            for inbound in rows:
+                if inbound["id"] not in ids:
+                    continue
+                settings=inbound["settings"]
+                if isinstance(settings,str):
+                    settings=json.loads(settings)
+                item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
+                per_inbound[str(inbound["id"])]=sorted(legacy_options(item))
+            with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                db.row_factory=sqlite3.Row
+                if (candidate(db,sid,owner)!=(key,ids)
+                    or identity_digest(db,key,ids)!=bound
+                    or confirmed_target(db,sid,owner,allow_traffic_only=True)!=(key,ids)
+                    or eligible_terms(db,key,ids,owner)[2]!=limits
+                    or configured_servers(db)!=servers
+                    or reference(db,sid,key["end_date"])!=known
+                    or removed(db,sid)):
+                    raise ValueError("Local migration target changed")
+            results.append({"subscription_id":sid,"expiry_ms":expiry,"inbounds":list(ids),
+                            "options":sorted(options),"per_inbound_options":per_inbound,
+                            "snapshot_restorable":not snapshot.get("traffic_only",False)})
+        finally:
+            api.session.close()
+    return results
+
+
 def main():
     from runtime_config import DB_PATH
     from xui_client import XUIClient
