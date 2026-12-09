@@ -8,17 +8,23 @@ import sqlite3
 import os
 import sys
 import importlib
-sys.path.insert(0, '/opt/vpn-bot/tests')
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
 from vpn_issue_journal import ensure_schema
 from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
-sys.path.insert(0, '/opt/vpn-bot')
+
 
 from test_helpers import create_test_db, create_test_user, create_test_tariff
 from services.vpn_service import VPNService, vpn_service
+from manual_key_terms import ensure_schema as ensure_manual_terms
+
+# The suite must never import an installed copy instead of the checkout.
+ROOT=Path(__file__).resolve().parents[1]
+if Path(sys.modules["services.vpn_service"].__file__).resolve()!=ROOT/"services/vpn_service.py":
+    raise RuntimeError("VPN service imported outside test checkout")
 
 
 class TestVPNService(unittest.TestCase):
@@ -31,6 +37,8 @@ class TestVPNService(unittest.TestCase):
         # Патчим DB_PATH на тестовую БД
         self.db_patch = patch('services.vpn_service.DB_PATH', self.temp_db)
         self.db_patch.start()
+        self.addCleanup(self.db_patch.stop)
+        self.addCleanup(lambda: Path(self.temp_db).unlink(missing_ok=True))
 
         # Создаем тестового пользователя
         self.user_id = create_test_user(self.temp_db)
@@ -43,16 +51,16 @@ class TestVPNService(unittest.TestCase):
                 ALTER TABLE subscriptions ADD COLUMN managed_by_vpn4us INTEGER DEFAULT 0;
                 ALTER TABLE subscriptions ADD COLUMN xui_subid TEXT;
                 CREATE TABLE subscription_inbound_memberships(subscription_id INTEGER, server_id INTEGER, inbound_id INTEGER);
-                INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
+                INSERT INTO servers(id,name,url,api_token,sub_url) VALUES(1,'Test','https://example.invalid','synthetic','https://example.invalid/sub/');
             """)
             ensure_schema(db)
+            ensure_manual_terms(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
         """Очистка после каждого теста"""
-        self.db_patch.stop()
-        if os.path.exists(self.temp_db):
-            os.unlink(self.temp_db)
+        # Cleanup is registered before setup can fail.
+        pass
 
     def test_generate_short_email(self):
         """Тест генерации email"""
@@ -84,10 +92,15 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance = Mock()
         clients = []
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
-            {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
+            {'id': 1, 'enable': True, 'protocol': 'vless', 'excludeFromSub': False,
+             'disableFlow': False, 'streamSettings': {'network':'tcp','security':'reality'},
+             'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, retries=None):
+            if (method,path)==("GET","/panel/api/server/status"):
+                return {"success":True,"obj":{"panelVersion":"3.12.0"}}
             if path == '/panel/api/clients/add':
+                self.assertEqual(retries,1)
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
         mock_xui_instance._request.side_effect = request
