@@ -327,6 +327,37 @@ class FiscalEvidenceTests(unittest.TestCase):
 
 
 class FiscalAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authentication_timeout_retries_before_income(self):
+        import httpx
+        from unittest.mock import Mock
+        from tax_fulfillment import authenticate_for_income
+        client=Mock()
+        client.create_new_access_token=AsyncMock(side_effect=[httpx.ReadTimeout("timeout"),"token"])
+        client.authenticate=AsyncMock()
+        with patch("tax_fulfillment.asyncio.sleep",new_callable=AsyncMock):
+            await authenticate_for_income(client,"inn","password")
+        self.assertEqual(client.create_new_access_token.await_count,2)
+        client.authenticate.assert_awaited_once_with("token")
+        client.income.assert_not_called()
+
+    async def test_income_timeout_is_never_replayed(self):
+        import httpx
+        from decimal import Decimal
+        from unittest.mock import Mock
+        from tax_fulfillment import issue
+        client=Mock()
+        client.create_new_access_token=AsyncMock(return_value="token")
+        client.authenticate=AsyncMock()
+        income=client.income.return_value
+        income.http._handle_401_response=AsyncMock()
+        income.create=AsyncMock(side_effect=httpx.ReadTimeout("timeout"))
+        with patch("nalogo.Client",return_value=client),patch(
+            "tax_fulfillment.credentials",return_value=("123456789012","password")):
+            with self.assertRaises(httpx.ReadTimeout):
+                await issue("unused",Decimal("120"),"Test",validated_operation_time("2026-11-26T12:30:00Z"))
+        income.create.assert_awaited_once()
+        client.create_new_access_token.assert_awaited_once()
+
     async def test_real_adapter_builds_one_income_request_without_network(self):
         from decimal import Decimal
         from unittest.mock import Mock

@@ -184,20 +184,45 @@ def public_receipt_url(inn, receipt_uuid):
     return f"https://lknpd.nalog.ru/api/v1/receipt/{inn}/{receipt_uuid}/print"
 
 
+async def authenticate_for_income(client, inn, password):
+    """Retry only authentication, before an income request is constructed."""
+    import httpx
+    for attempt in range(2):
+        stage="token"
+        try:
+            LOG.info("Fiscal stage=token attempt=%d",attempt+1)
+            token=await asyncio.wait_for(client.create_new_access_token(inn,password),timeout=35)
+            stage="authenticate"
+            LOG.info("Fiscal stage=authenticate attempt=%d",attempt+1)
+            await asyncio.wait_for(client.authenticate(token),timeout=35)
+            return
+        except (httpx.TimeoutException,httpx.NetworkError,TimeoutError) as exc:
+            LOG.warning("Fiscal stage=%s error=%s attempt=%d",stage,type(exc).__name__,attempt+1)
+            if attempt==1:
+                raise
+            await asyncio.sleep(2)
+
+
 async def issue(path, amount, description, operation_time):
     from payment_mode import require_live_fiscal
     require_live_fiscal()
     from nalogo import Client
+    operation_time=validated_operation_time(operation_time)
     inn, password = await asyncio.to_thread(credentials, path)
     with tempfile.TemporaryDirectory(prefix="vpn4us-tax-") as tmp:
         client = Client(storage_path=str(Path(tmp) / "session.json"),
-                        device_id=uuid.uuid4().hex, timeout=15.0)
-        token = await client.create_new_access_token(inn, password)
-        await client.authenticate(token)
+                        device_id=uuid.uuid4().hex, timeout=30.0)
+        await authenticate_for_income(client,inn,password)
         income = client.income()
         disable_income_retry(income.http)
-        result = await income.create(name=description, amount=amount, quantity=1,
-                                     operation_time=validated_operation_time(operation_time))
+        LOG.info("Fiscal stage=income started")
+        try:
+            result = await asyncio.wait_for(income.create(name=description, amount=amount, quantity=1,
+                                     operation_time=operation_time),timeout=45)
+        except Exception as exc:
+            LOG.warning("Fiscal stage=income error=%s",type(exc).__name__)
+            raise
+        LOG.info("Fiscal stage=income response received")
         receipt_uuid = result.get("approvedReceiptUuid")
         if not isinstance(receipt_uuid, str) or not receipt_uuid:
             raise RuntimeError("Missing receipt UUID")
@@ -231,7 +256,7 @@ async def process_tax_receipt(payment_id, *, db_path=DB_PATH,
     try:
         call = (issuer(db_path, amount, description) if issuer else
                 issue(db_path, amount, description, operation_time))
-        receipt_uuid, url = await asyncio.wait_for(call, timeout=60)
+        receipt_uuid, url = await asyncio.wait_for(call, timeout=200 if issuer is None else 60)
         await asyncio.to_thread(complete, db_path, payment_id, user_id,
                                 amount, description, receipt_uuid, url)
     except (Exception, asyncio.CancelledError) as exc:
