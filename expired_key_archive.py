@@ -65,7 +65,6 @@ def facts(db,sid,owner,now):
         raise ValueError("Automatic renewal still requested")
     if state(db,sid) not in (None,"restored"):
         raise ValueError("Archive operation already exists")
-    # Identity-proven legacy rows are deliberately not promoted here.
     if not db.execute("SELECT 1 FROM tariffs WHERE is_active=1 AND price_rub>0 AND duration_days>0 AND lower(trim(name))<>'admin tariff' LIMIT 1").fetchone():
         raise ValueError("No purchasable restoration tariff")
     return key,ids,limits,previous,configured_servers(db),delay,expiry
@@ -84,18 +83,10 @@ def empty(value):
     return value is None or value is False or value=="" or value==0 or value==[] or value=={}
 
 
-LEGACY_TRAFFIC_FIELDS={"auth","password","group"}
+SUPPORTED_OPTIONS=set(OPTIONAL_FIELDS)|{"group"}
 
 
-def legacy_options(raw):
-    options={field:raw[field] for field in LEGACY_TRAFFIC_FIELDS
-             if field in raw and not empty(raw[field])}
-    if any(not isinstance(value,str) for value in options.values()):
-        raise ValueError("Invalid legacy client options")
-    return options
-
-
-def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legacy_traffic=False,validate_catalog=None):
+def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,validate_catalog=None):
     reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""),retries=1)
     if not isinstance(reply,dict) or reply.get("success") is not True:
         raise ValueError("Client unavailable")
@@ -108,11 +99,8 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
     raw=obj["client"]
     if set(raw)-set(FIELDS)-EMPTY_FIELDS-META_FIELDS:
         raise ValueError("Unrecognized client settings")
-    if allow_legacy_traffic and not enabled:
-        raise ValueError("Traffic-only inspection requires an enabled client")
-    allowed=LEGACY_TRAFFIC_FIELDS
+    allowed=SUPPORTED_OPTIONS
     custom=client_options(raw)
-    per_inbound={}
     if any(not empty(raw.get(field)) for field in EMPTY_FIELDS-allowed):
         raise ValueError("Custom client options require review")
     if raw.get("trafficReset") not in ("never","",None) or raw.get("trafficResetDay") not in (0,1,None):
@@ -142,14 +130,10 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
         raise ValueError("Invalid Telegram binding")
     saved={field:raw[field] for field in FIELDS if field!="id"}
     saved["id"]=identity
-    if not allow_legacy_traffic:
-        saved.update({field:custom[field] for field in OPTIONAL_FIELDS if field in custom})
+    saved.update({field:custom[field] for field in OPTIONAL_FIELDS if field in custom})
     archive={"client_json":json.dumps(saved,sort_keys=True),"inbound_ids_json":json.dumps(list(ids)),
              "used_bytes":used}
-    validation=dict(archive)
-    if allow_legacy_traffic and "group" in custom:
-        validation["client_json"]=json.dumps(dict(saved,group=""),sort_keys=True)
-    snapshot_payload(key,validation,ids,expiry,enabled=enabled)
+    snapshot_payload(key,archive,ids,expiry,enabled=enabled)
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
     if validate_catalog is not None:
@@ -168,11 +152,7 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
                 raise ValueError("Inconsistent inbound terms")
         if item.get("flow","")!=saved["flow"]:
             raise ValueError("Per-inbound flow differs")
-        if allow_legacy_traffic:
-            options=legacy_options(item)
-            if options:
-                per_inbound[row["id"]]=options
-        elif not options_match(item,raw,inbound=True):
+        if not options_match(item,raw,inbound=True):
             raise ValueError("Inconsistent inbound client options")
         if any(not empty(item.get(field)) for field in EMPTY_FIELDS-allowed):
             raise ValueError("Custom inbound client options")
@@ -180,11 +160,6 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
             raise ValueError("Unknown inbound client options")
         if item.get("trafficReset") not in ("never","",None) or item.get("trafficResetDay") not in (0,1,None):
             raise ValueError("Custom inbound traffic reset")
-    if allow_legacy_traffic and (custom or per_inbound):
-        # Never return a restorable payload or persist custom credentials.
-        option_digest=hashlib.sha256(json.dumps(
-            [saved,custom,per_inbound],sort_keys=True).encode()).hexdigest()
-        return {"used_bytes":used,"traffic_only":True,"option_digest":option_digest}
     return archive
 
 
