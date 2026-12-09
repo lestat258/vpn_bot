@@ -146,6 +146,44 @@ class RenewalTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.paid_renew()
         self.assertFalse(self.panel.writes)
 
+    def test_restricted_paid_renewal_updates_expiry_only(self):
+        from unittest.mock import patch
+        self.setup_paid(NOW+DAY_MS,total=0,traffic=0,ip=10)
+        self.panel.client["group"]="GLOBAL_ONLY"
+        proof=({},(5,8),{"group":"GLOBAL_ONLY"},{},self.panel.used)
+        with patch("inbound_policy.dynamic_enabled",return_value=True), \
+             patch("historical_key_attestation.traffic_only",return_value=True), \
+             patch("subscription_renewal.restricted_paid_snapshot",return_value=proof) as snap, \
+             patch("dynamic_memberships.reconcile_locked") as reconcile:
+            self.assertEqual(int(self.paid_renew().timestamp()*1000),NOW+4*DAY_MS)
+            reconcile.assert_not_called()
+            self.assertEqual(snap.call_count,3)
+        self.assertEqual(self.panel.writes,[
+            ("/panel/api/clients/update/test%40example.invalid?inboundIds=5,8",
+             {"expiryTime":NOW+4*DAY_MS},1)])
+        self.assertEqual(self.panel.client["group"],"GLOBAL_ONLY")
+
+    def test_restricted_paid_preflight_failure_never_writes(self):
+        from unittest.mock import patch
+        self.setup_paid(NOW+DAY_MS,total=0,traffic=0,ip=10)
+        with patch("inbound_policy.dynamic_enabled",return_value=True), \
+             patch("historical_key_attestation.traffic_only",return_value=True), \
+             patch("subscription_renewal.restricted_paid_snapshot",side_effect=ValueError("proof failed")):
+            with self.assertRaises(ValueError):
+                self.paid_renew()
+        self.assertFalse(self.panel.writes)
+
+    def test_restricted_paid_expired_key_never_writes(self):
+        from unittest.mock import patch
+        self.setup_paid(NOW-DAY_MS,enabled=False,total=0,traffic=0,ip=10)
+        with patch("inbound_policy.dynamic_enabled",return_value=True), \
+             patch("historical_key_attestation.traffic_only",return_value=True), \
+             patch("subscription_renewal.restricted_paid_snapshot") as snap:
+            with self.assertRaises(ValueError):
+                self.paid_renew()
+            snap.assert_not_called()
+        self.assertFalse(self.panel.writes)
+
     def test_exact_day_and_boundary(self):
         self.assertEqual(renewal_days(NOW,NOW,3),3)
         self.assertEqual(renewal_days(NOW-DAY_MS,NOW,3),4)
