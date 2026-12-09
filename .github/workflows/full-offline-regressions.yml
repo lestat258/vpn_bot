@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt 'openpyxl==3.1.5'
       - name: Run isolated full regression suite
         shell: bash
         run: |
