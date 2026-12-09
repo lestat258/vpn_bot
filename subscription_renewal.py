@@ -89,7 +89,14 @@ def verify_paid_update(api,key,ids,before,used,changes,*,reenable=False):
 
 
 def restricted_paid_snapshot(path, sid, owner, payment_id, paid, end, expiry, api, api_factory):
-    """Narrow proof for an enabled historical key: expiry only, no attach or restore."""
+    """Payment execution requires an exact registered order, never a checkout preview."""
+    if not isinstance(payment_id,str) or not payment_id:
+        raise ValueError("Explicit paid renewal binding required")
+    return _restricted_snapshot(path,sid,owner,payment_id,paid,end,expiry,api,api_factory)
+
+
+def _restricted_snapshot(path, sid, owner, payment_id, paid, end, expiry, api, api_factory):
+    """Read-only shared proof. None payment ID is used only before checkout."""
     from historical_key_attestation import candidate, confirmed_target, traffic_only, table
     from dynamic_memberships import _observe, _other_panels, _member_records
     from admin_key_removal import blocked as removed, configured_servers
@@ -111,7 +118,7 @@ def restricted_paid_snapshot(path, sid, owner, payment_id, paid, end, expiry, ap
                 or blocks_renewal(check,sid) or not check.execute(
                 "SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()):
             raise ValueError("Restricted key held or unavailable")
-        if not check.execute("""SELECT 1 FROM manual_renewal_attempts m
+        if payment_id is not None and not check.execute("""SELECT 1 FROM manual_renewal_attempts m
             JOIN checkout_terms c ON c.checkout_id=m.checkout_id
             WHERE c.payment_id=? AND c.telegram_id=? AND m.telegram_id=?
               AND m.subscription_id=? AND m.state='registered'""",
@@ -143,6 +150,48 @@ def restricted_paid_snapshot(path, sid, owner, payment_id, paid, end, expiry, ap
             or second_members!=members):
         raise ValueError("Restricted key changed during verification")
     return key,ids,stable(second),{i:stable(v) for i,v in second_members.items()},second_used
+
+
+def restricted_checkout_preflight(path, sid, owner, tariff_id, api_factory=None, *, clock=None):
+    """Read-only eligibility for the narrow historical renewal path, before invoice creation.
+    Caller holds the subscription lock. Returns frozen candidate terms or None for other keys.
+    """
+    from historical_key_attestation import traffic_only, confirmed_target
+    from inbound_policy import dynamic_enabled
+    from subscription_expiry_evidence import matches
+    from manual_key_terms import validate_terms, require_schema
+    from vpn_creation_guard import gb_to_bytes
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
+        db.row_factory=sqlite3.Row
+        if not traffic_only(db,sid):
+            return None
+        if not dynamic_enabled():
+            raise ValueError("Restricted historical renewal unavailable")
+        restricted_renewal_hold(db,sid,None)
+        require_schema(db)
+        key,ids=confirmed_target(db,sid,owner,allow_traffic_only=True)
+        terms=db.execute("""SELECT duration_days,traffic_gb,ip_limit FROM tariffs
+            WHERE id=? AND is_active=1 AND price_rub>0 AND duration_days>0
+                AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone()
+        if not terms:
+            raise ValueError("Renewal tariff unavailable")
+        days,traffic,ip=validate_terms(*terms)
+        paid=(traffic,ip,gb_to_bytes(traffic))
+        if api_factory is None:
+            from xui_client import XUIClient
+            api_factory=XUIClient
+        api=api_factory(url=key["url"],api_token=key["api_token"])
+        try:
+            before,actual,_=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
+            now=(clock or (lambda:time.time_ns()//1000000))()
+            expiry=before["expiryTime"]
+            if (not before["enable"] or expiry<=now or actual!=ids
+                    or not matches(db,sid,key["end_date"],expiry,allow_legacy=True)):
+                raise ValueError("Restricted key expiry or membership unavailable")
+            _restricted_snapshot(path,sid,owner,None,paid,key["end_date"],expiry,api,api_factory)
+            return days,traffic,ip
+        finally:
+            api.session.close()
 
 
 def restricted_renewal_hold(db, sid, payment_id):
