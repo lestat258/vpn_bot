@@ -62,7 +62,7 @@ class RecoveryTests(unittest.TestCase):
         from missing_key_restore import read_backup
         with sqlite3.connect(self.path) as db:
             db.row_factory=sqlite3.Row
-            key,ids,limits,previous=eligible(db,1,10,historical=True)
+            key,ids,limits,previous=eligible(db,1,10)
         self.f.api.get_inbounds.reset_mock()
         with patch("missing_key_restore.select_for_restore",return_value=[3,4]) as policy:
             result=read_backup(self.path,self.f.api,key,ids,limits,previous,self.expiry,NOW)
