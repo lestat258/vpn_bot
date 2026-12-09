@@ -140,6 +140,94 @@ def paid_write(api,endpoint,payload,readback,*,stage,delays=(0,0.3,1,2)):
     raise ValueError("Paid renewal outcome requires reconciliation") from last
 
 
+def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=None):
+    """Read-only check before a provider invoice, under the caller's key lock.
+
+    A successful check is not a guarantee of later fulfillment: all paid
+    operations must revalidate their own facts. No panel write is attempted.
+    """
+    from admin_key_removal import target, configured_servers, absent_on_panel
+    from admin_key_edit import assert_supported, verified_state
+    from auto_renewal import pending, manual_attempt_pending
+    from refund_access import blocks_renewal
+    from expired_key_restore import state, archive_facts
+    from inbound_policy import dynamic_enabled, select_for_restore, select_for_server
+    from dynamic_memberships import _observe,_plan,_attach_evidence,_other_panels
+    from subscription_expiry_evidence import matches
+    from order_terms import catalog_terms
+    from balance_ledger import kopecks
+    from vpn_creation_guard import gb_to_bytes
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    now=(clock or (lambda:time.time_ns()//1000000))()
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        key,ids=target(db,sid,owner)
+        if (key["is_active"]!=1 or not key["end_date"] or
+            not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
+            or pending(db,sid) or manual_attempt_pending(db,sid)
+            or blocks_renewal(db,sid) or paid_renewal_held(db,sid)):
+            raise ValueError("Renewal unavailable")
+        if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+            (lower(xui_email)=lower(?) OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
+            (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
+            raise ValueError("Duplicate local identity")
+        terms=catalog_terms(db,owner,tariff_id,kopecks(price,positive=True))
+        cap=gb_to_bytes(terms[4])
+        servers=configured_servers(db)
+        archived=state(db,sid)=="archived"
+        if archived:
+            _,_,archive,_,_=archive_facts(db,sid,owner,now)
+    api=api_factory(url=key["url"],api_token=key["api_token"])
+    try:
+        assert_supported(api)
+        if archived:
+            rows=api.get_inbounds(use_cache=False)
+            destination=tuple(sorted(select_for_server(path,key["server_id"],rows))) if dynamic_enabled() else ids
+            if not destination or (not dynamic_enabled() and tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids):
+                raise ValueError("Archived destination unavailable")
+            for server_id,url,token,_ in servers:
+                if not url or not token:
+                    raise ValueError("Panel unavailable")
+                if server_id==key["server_id"]:
+                    absent_on_panel(api,key,destination)
+                else:
+                    other=api_factory(url=url,api_token=token)
+                    try:
+                        absent_on_panel(other,key,())
+                    finally:
+                        other.session.close()
+            used=archive["used_bytes"]
+        else:
+            if dynamic_enabled():
+                client,actual,used,rows,visible=_observe(api,key)
+                add,_=_plan(ids,actual,rows,visible)
+                if add or actual!=ids:
+                    _attach_evidence(key,actual,client,rows,add)
+                if client["totalGB"] and used>=client["totalGB"]:
+                    raise ValueError("Current quota exhausted")
+                with closing(sqlite3.connect(path)) as db:
+                    previous=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
+                if previous is not None and (not isinstance(previous,(int,float)) or previous<0 or used+1<round(previous*1024**3)):
+                    raise ValueError("Traffic decreased")
+            else:
+                client,used=verified_state(api,key,ids,allow_disabled=True)
+            _other_panels(key,servers,api_factory)
+            expiry=client["expiryTime"]
+            with closing(sqlite3.connect(path)) as db:
+                if expiry<=0 or not matches(db,sid,key["end_date"],expiry,allow_legacy=True):
+                    raise ValueError("Expiry unconfirmed")
+            if not client["enable"] and (expiry>now or
+                (client["totalGB"] and used>=client["totalGB"])):
+                raise ValueError("Client unavailable")
+        if cap and used>=cap:
+            raise ValueError("Purchased traffic cap depleted")
+        return terms
+    finally:
+        api.session.close()
+
+
 def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None, bonus=None, payment_id=None):
     if type(subscription_id) is not int or subscription_id<=0 or type(paid_days) is not int or paid_days<=0:
         raise ValueError("Invalid subscription or duration")
