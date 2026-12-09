@@ -32,16 +32,10 @@ from keyboards import (
 )
 from states import EnterPromocode, AdminAddKey, UserExtendKey, CustomDeposit
 from utils import (
-    get_active_subscriptions,
     get_user_balance,
-    find_subid_by_email,
-    get_server_link,
-    extend_subscription,
     get_subscription_details,
     get_tariff_by_id
 )
-from server_manager import server_manager
-from services.vpn_service import vpn_service
 from xui_client import XUIClient
 
 router = Router()

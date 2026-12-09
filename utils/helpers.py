@@ -5,9 +5,7 @@ from runtime_config import DB_PATH
 import hashlib
 import sqlite3
 import logging
-import json
-from datetime import datetime, timedelta
-from typing import Optional, Tuple, List, Dict
+from datetime import datetime
 
 from xui_client import XUIClient
 from server_manager import server_manager
@@ -28,39 +26,6 @@ def generate_short_email(telegram_id, username=None):
     hash_short = hashlib.md5(hash_input.encode()).hexdigest()[:5]
 
     return f"user_{name_part}_{hash_short}"
-
-def find_subid_by_email(email):
-    """Ищет subId клиента по email на всех активных серверах"""
-    logging.info(f"🔍 Ищем subId для email: {email}")
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, url, api_token FROM servers WHERE is_active = 1')
-    servers = c.fetchall()
-    conn.close()
-
-    if not servers:
-        logging.warning("⚠️ Нет активных серверов в БД")
-        return None
-
-    for server_id, server_name, url, api_token in servers:
-        try:
-            xui = XUIClient(url=url, api_token=api_token)
-            inbounds = xui.get_inbounds()
-            for inbound in inbounds:
-                settings = inbound.get('settings')
-                if isinstance(settings, str):
-                    settings = json.loads(settings)
-                for client in settings.get('clients', []):
-                    if client.get('email') == email:
-                        subid = client.get('subId')
-                        if subid:
-                            logging.info(f"✅ Найден subId {subid} на сервере {server_name}")
-                            return subid
-        except Exception as e:
-            logging.error(f"❌ Ошибка на сервере {server_name}: {e}")
-
-    return None
 
 def has_used_trial(telegram_id):
     from contextlib import closing
@@ -154,19 +119,3 @@ def get_user_by_telegram_id(telegram_id):
     conn.close()
     return user
 
-def get_promocode_discount(user_id):
-    """Получает скидку по промокоду для пользователя"""
-    from database import get_setting
-    promocode_data = get_setting(f'promocode_user_{user_id}')
-    discount_percent = 0
-    discount_amount = 0
-
-    if promocode_data:
-        try:
-            parts = promocode_data.split('|')
-            discount_percent = int(parts[0]) if len(parts) > 0 else 0
-            discount_amount = float(parts[1]) if len(parts) > 1 else 0
-        except:
-            pass
-
-    return discount_percent, discount_amount

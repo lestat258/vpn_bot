@@ -36,18 +36,6 @@ from states import (
     AdminDeposit,
     AdminWithdraw
 )
-from utils import (
-    generate_short_email,
-    find_subid_by_email,
-    has_used_trial,
-    get_active_subscriptions,
-    get_server_link,
-    get_user_balance,
-    get_tariff_by_id,
-    get_user_by_telegram_id
-)
-from xui_client import XUIClient
-from server_manager import server_manager
 
 router = Router()
 
