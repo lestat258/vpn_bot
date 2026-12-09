@@ -82,3 +82,26 @@ class ReviewNoticeTests(unittest.IsolatedAsyncioTestCase):
             db.execute("INSERT INTO settings VALUES('admin_id','42')")
         await drain_review_notices(self.path,sender=self.sender)
         self.assertEqual(self.sender.await_count,2)
+
+
+    async def test_old_alert_and_detailed_worker_share_durable_claim(self):
+        from payment_admin_alerts import drain_alerts
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE payment_processing ADD COLUMN tax_state TEXT DEFAULT 'done'")
+            db.execute("""CREATE TABLE payment_admin_alerts(
+                order_id INTEGER,category TEXT,state TEXT DEFAULT 'attempted',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(order_id,category))""")
+            db.execute("INSERT INTO payment_admin_alerts(order_id,category,state) VALUES(209,'vpn','sent')")
+            db.execute("UPDATE payment_processing SET tax_state='needs_review' WHERE payment_id='review'")
+        await drain_alerts(self.path,sender=self.sender)
+        await drain_review_notices(self.path,sender=self.sender)
+        await drain_alerts(self.path,sender=self.sender)
+        await drain_review_notices(self.path,sender=self.sender)
+        self.assertEqual(self.sender.await_count,3)
+        messages=[call.args[1] for call in self.sender.await_args_list]
+        self.assertEqual(sum("Заказ №209" in m and "Формирование чека" in m for m in messages),1)
+        self.assertEqual(sum("Заказ: №211" in m for m in messages),1)
+        self.assertEqual(sum("Заказ №214" in m for m in messages),1)
+        self.assertEqual(self.rows(),{"stuck":"sent"})
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM payment_admin_alerts WHERE order_id=211 AND category='vpn'").fetchone(),("sent",))
