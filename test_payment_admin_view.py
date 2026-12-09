@@ -40,6 +40,21 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(data["payments"][2]["customer"],None)
         self.assertEqual(data["paid_without_refunds"],121.0)
 
+    def test_order_name_is_frozen_and_foreign_terms_are_not_used(self):
+        from order_terms import ensure_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_schema(db)
+            db.execute("UPDATE tariffs SET name='New name'")
+            db.executemany("INSERT INTO checkout_terms VALUES(?,?,?,?,?,?,?,?)",[
+                ("a","review",1,1,"Original paid name",30,0,10),
+                ("b","refund",2,1,"Wrong owner",30,0,10),
+                ("c","pending",1,99,"Wrong tariff",30,0,10)])
+        rows={r["id"]:r for r in load_journal(self.path)["payments"]}
+        self.assertEqual(rows[11]["tariff"],"Original paid name")
+        self.assertEqual(rows[9]["tariff"],"New name")
+        self.assertEqual(rows[8]["tariff"],"New name")
+        self.assertEqual(len(rows),6)
+
     def test_operation_labels_and_owned_key_names(self):
         with sqlite3.connect(self.path) as db:
             db.executescript("""

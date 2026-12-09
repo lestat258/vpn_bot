@@ -25,6 +25,16 @@ class CatalogTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute("SELECT * FROM tariffs WHERE id=?",(tid,)).fetchone()
 
+    def test_shared_tariff_reads_keep_archive_and_admin_filters(self):
+        from catalog_admin import list_tariffs,tariff_snapshot
+        self.assertEqual([r[0] for r in list_tariffs(self.path)],[1,2])
+        self.assertEqual([r[0] for r in list_tariffs(self.path,editable=True)],[1])
+        self.assertEqual(tariff_snapshot(self.path,1),(1,"Month",150,30,0,3,1))
+        self.assertIsNone(tariff_snapshot(self.path,999))
+        archive_tariff(self.path,1)
+        self.assertFalse(list_tariffs(self.path,editable=True,active_only=True))
+        self.assertEqual(tariff_snapshot(self.path,1)[6],0)
+
     def test_create_and_update(self):
         tid=create_tariff(self.path," Week ",120.25,7,0,0)
         self.assertEqual(self.row(tid),(tid,"Week",120.25,7,0,0,1))

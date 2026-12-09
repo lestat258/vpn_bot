@@ -2,7 +2,8 @@ from runtime_config import DB_PATH
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import SKIP_TOKEN, private_admin, callback_is_current
 from screen_navigation import render_screen
-from contextlib import closing
+import asyncio
+from catalog_admin import list_tariffs,tariff_snapshot,create_tariff,update_tariff,archive_tariff
 from html import escape
 import math
 import logging
@@ -22,8 +23,7 @@ async def admin_tariffs(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
-    with closing(sqlite3.connect(DB_PATH)) as conn:
-        tariffs = conn.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs').fetchall()
+    tariffs=await asyncio.to_thread(list_tariffs,DB_PATH)
     text = "📦 <b>Тарифы:</b>\n\n"
     for t in tariffs:
         status = "✅" if t[6] else "❌"
@@ -99,8 +99,7 @@ async def tariff_ip(message: types.Message, state: FSMContext):
         return
     data=await state.get_data()
     try:
-        from catalog_admin import create_tariff
-        create_tariff(DB_PATH,data['name'],data['price'],data['days'],data['traffic'],ip_limit)
+        await asyncio.to_thread(create_tariff,DB_PATH,data['name'],data['price'],data['days'],data['traffic'],ip_limit)
     except ValueError as exc:
         await form_finish(message,state,str(exc))
         return
@@ -118,13 +117,12 @@ async def admin_edit_tariff_select(callback: types.CallbackQuery, state: FSMCont
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
-    with closing(sqlite3.connect(DB_PATH)) as conn:
-        tariffs=conn.execute("SELECT id,name,price_rub,duration_days,is_active FROM tariffs WHERE lower(trim(name))!='admin tariff'").fetchall()
+    tariffs=await asyncio.to_thread(list_tariffs,DB_PATH,editable=True)
     if not tariffs:
         await callback.answer("Нет тарифов для редактирования",show_alert=True)
         return
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text=f"{'✅' if t[4] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
+        [types.InlineKeyboardButton(text=f"{'✅' if t[6] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
             callback_data=f"admin_edit_tariff_select_{t[0]}")] for t in tariffs
     ]+[[types.InlineKeyboardButton(text="⬅️ Назад",callback_data="admin_tariffs")]])
     extend_temp.pop(callback.from_user.id,None)
@@ -141,9 +139,7 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
     except ValueError:
         await callback.answer("Некорректный тариф",show_alert=True)
         return
-    with closing(sqlite3.connect(DB_PATH)) as conn:
-        tariff=conn.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs WHERE id=?',
-                            (tariff_id,)).fetchone()
+    tariff=await asyncio.to_thread(tariff_snapshot,DB_PATH,tariff_id)
     if not tariff:
         await callback.answer("Тариф не найден. Вернитесь назад.",show_alert=True)
         return
@@ -200,8 +196,7 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, cal
         return
     name,price,days,traffic=(data.get(k,old[i]) for k,i in (("name",1),("price",2),("days",3),("traffic",4)))
     try:
-        from catalog_admin import update_tariff
-        name,price,days,traffic,ip_limit,_=update_tariff(
+        name,price,days,traffic,ip_limit,_=await asyncio.to_thread(update_tariff,
             DB_PATH,data['tariff_id'],name,price,days,traffic,ip_limit,expected=old)
     except ValueError as exc:
         await form_finish(message,state,str(exc),callback=callback)
@@ -240,11 +235,7 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
         await callback.answer("⛔ Доступ запрещён")
         return
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("SELECT id,name,price_rub,duration_days,is_active FROM tariffs WHERE is_active=1 AND lower(trim(name))!='admin tariff'")
-    tariffs = c.fetchall()
-    conn.close()
+    tariffs=await asyncio.to_thread(list_tariffs,DB_PATH,editable=True,active_only=True)
 
     if not tariffs:
         await callback.answer("📭 Нет тарифов в продаже",show_alert=True)
@@ -252,7 +243,7 @@ async def admin_delete_tariff_start(callback: types.CallbackQuery):
 
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(
-            text=f"🗑️ {'✅' if t[4] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
+            text=f"🗑️ {'✅' if t[6] else '❌'} {t[1]} — {t[2]}₽ / {t[3]} дн.",
             callback_data=f"admin_delete_tariff_confirm_{t[0]}"
         )] for t in tariffs
     ] + [[types.InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_tariffs")]])
@@ -272,13 +263,8 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
 
     tariff_id = int(callback.data.replace("admin_delete_tariff_confirm_", ""))
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name FROM tariffs WHERE id = ?', (tariff_id,))
-    tariff = c.fetchone()
-    conn.close()
-
-    if not tariff:
+    tariff=await asyncio.to_thread(tariff_snapshot,DB_PATH,tariff_id)
+    if not tariff or not tariff[6] or tariff[1].strip().lower()=="admin tariff":
         await callback.answer("❌ Тариф не найден",show_alert=True)
         return
 
@@ -289,7 +275,7 @@ async def admin_delete_tariff_confirm(callback: types.CallbackQuery):
 
     await render_screen(callback.message,
         f"⚠️ <b>Снятие тарифа с продажи</b>\n\n"
-        f"📦 Тариф: {tariff[1]}\n\n"
+        f"📦 Тариф: {escape(tariff[1])}\n\n"
         f"<b>ВНИМАНИЕ!</b> После снятия с продажи оформленные заказы и подписки сохранятся.\n\n"
         f"Вы уверены?",
         reply_markup=kb,
@@ -305,9 +291,8 @@ async def admin_delete_tariff_execute(callback: types.CallbackQuery):
 
     tariff_id = int(callback.data.replace("admin_delete_tariff_execute_", ""))
 
-    from catalog_admin import archive_tariff
     try:
-        archive_tariff(DB_PATH,tariff_id)
+        await asyncio.to_thread(archive_tariff,DB_PATH,tariff_id)
     except ValueError as exc:
         await callback.answer(str(exc),show_alert=True)
         return

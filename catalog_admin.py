@@ -22,6 +22,40 @@ def catalog_transaction(path):
         yield db
 
 
+def tariff_rows(db, *, editable=False, active_only=False):
+    conditions=[]
+    if editable:
+        conditions.append("lower(trim(name))!='admin tariff'")
+    if active_only:
+        conditions.append("is_active=1")
+    where=" WHERE "+" AND ".join(conditions) if conditions else ""
+    return db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs"+where+" ORDER BY id").fetchall()
+
+
+@contextmanager
+def catalog_read(path):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        db.execute("BEGIN")
+        yield db
+
+
+def list_tariffs(path, *, editable=False, active_only=False):
+    with catalog_read(path) as db:
+        return tariff_rows(db,editable=editable,active_only=active_only)
+
+
+def tariff_snapshot(path, tariff_id):
+    with catalog_read(path) as db:
+        return db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs WHERE id=?",(tariff_id,)).fetchone()
+
+
+def tariff_overview(path):
+    from tariff_schedule import overview
+    with catalog_read(path) as db:
+        rows=tariff_rows(db)
+        return rows,*overview(db)
+
+
 def tariff_values(name, price, days, traffic, ip):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Укажите название тарифа.")
@@ -70,7 +104,7 @@ def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, 
 
 
 def archive_tariff(path, tariff_id):
-    with closing(sqlite3.connect(path, timeout=15)) as db, db:
+    with catalog_transaction(path) as db:
         row = db.execute("""UPDATE tariffs SET is_active=0 WHERE id=?
             AND lower(trim(name))!='admin tariff'""", (tariff_id,))
         if not row.rowcount:
