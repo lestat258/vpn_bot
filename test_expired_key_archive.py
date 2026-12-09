@@ -96,6 +96,42 @@ class ArchiveTests(unittest.TestCase):
     def posts(self):
         return [c for c in self.api._request.call_args_list if c.args[0]=="POST"]
 
+    def test_checkout_preflight_live_and_archived_keys(self):
+        from subscription_renewal import checkout_preflight
+        def preflight(owner=10):
+            return checkout_preflight(self.path,1,owner,1,120,
+                api_factory=self.factory,clock=lambda:NOW)
+        expected=(10,1,"Paid",30,0,3)
+        with patch("inbound_policy.dynamic_enabled",return_value=False):
+            self.assertEqual(preflight(),expected)
+            self.assertFalse(self.posts())
+            with self.assertRaises(ValueError):
+                preflight(11)
+            self.assertEqual(self.one(),"ARCHIVED")
+            self.assertEqual(len(self.posts()),1)
+            with patch("inbound_policy.select_for_restore",return_value=[3,4]):
+                self.assertEqual(preflight(),expected)
+            self.assertEqual(len(self.posts()),1)
+
+    def test_checkout_preflight_refuses_identity_mismatch_and_disabled_live_key(self):
+        from subscription_renewal import checkout_preflight
+        def preflight():
+            return checkout_preflight(self.path,1,10,1,120,
+                api_factory=self.factory,clock=lambda:NOW)
+        with patch("inbound_policy.dynamic_enabled",return_value=False):
+            self.client["subId"]="wrong"
+            with self.assertRaises(ValueError):
+                preflight()
+            self.client["subId"]=SUB
+            expiry=NOW+DAY_MS
+            self.client["expiryTime"]=expiry
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE subscriptions SET end_date=? WHERE id=1",
+                    (datetime.fromtimestamp(expiry/1000,timezone.utc).isoformat(),))
+            with self.assertRaises(ValueError):
+                preflight()
+            self.assertFalse(self.posts())
+
     def test_preview_and_double_gate(self):
         self.assertEqual(self.one(False),"WOULD_ARCHIVE")
         with patch.dict(os.environ,{"VPN4US_LIFECYCLE_ARCHIVE_ACTIVATED":"0"}):
