@@ -261,7 +261,7 @@ def _renewal_reconciliation_facts(db,order_id,data):
     return p,j,op,ev,key,ids,paid,end,configured_servers(db)
 
 
-def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_preview=None,automatic=False):
+def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_preview=None,automatic=False,notify_customer=False):
     """Read panel only; apply a confirmed local completion in one transaction.
 
     data must be the fresh authenticated provider_read result, not request data.
@@ -332,21 +332,71 @@ def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_previe
                     WHERE payment_id=? AND vpn_state='needs_review' AND refund_state='none'""",(pid,)).rowcount!=1:
                     raise ValueError("Payment claim changed")
                 PaymentLedger.complete_in_transaction(db,pid,sid,duration_days=ev["days"],action="renew")
-                # No customer card was sent in this operation. Existing admin outbox reports it.
-                db.execute("""UPDATE purchase_admin_outbox SET customer_card='unconfirmed'
-                    WHERE payment_id=? AND customer_card='pending'""",(pid,))
+                # The async caller owns a single post-commit notification attempt.
+                # A crash before/during that attempt leaves pending for the normal
+                # admin-notice grace period; no ambiguous send is replayed.
+                if not notify_customer:
+                    db.execute("""UPDATE purchase_admin_outbox SET customer_card='unconfirmed'
+                        WHERE payment_id=? AND customer_card='pending'""",(pid,))
             return receipt
         finally:
             api.session.close()
 
 
-async def reconcile_order(path,order_id,*,expected_preview=None,provider=None,api_factory=None,automatic=False):
+def _reconciled_card_context(path,pid,receipt):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        row=db.execute("""SELECT p.telegram_id,t.name,t.duration_days,s.sub_url
+            FROM payments p JOIN payment_processing j USING(payment_id)
+            JOIN purchase_admin_outbox o USING(payment_id)
+            JOIN checkout_terms t ON t.payment_id=p.payment_id AND t.telegram_id=p.telegram_id AND t.tariff_id=p.tariff_id
+            JOIN subscriptions s ON s.id=j.subscription_id AND s.telegram_id=p.telegram_id
+            JOIN users u ON u.telegram_id=p.telegram_id
+            WHERE p.payment_id=? AND p.status='paid' AND j.vpn_state='done'
+              AND j.refund_state='none' AND o.action='renew' AND o.customer_card='pending'
+              AND o.subscription_id=s.id AND o.owner=p.telegram_id
+              AND s.id=? AND s.end_date=? AND s.is_active=1
+              AND s.managed_by_vpn4us=1 AND u.is_blocked=0
+              AND s.tariff_id=p.tariff_id AND t.duration_days=?""",
+            (pid,receipt["subscription_id"],receipt["target_end"],receipt["duration_days"])).fetchone()
+        if not row or not isinstance(row["sub_url"],str) or not row["sub_url"].strip():
+            raise ValueError("Reconciled card context unavailable")
+        return dict(row)
+
+
+async def _notify_reconciled_customer(path,pid,receipt,notifier=None):
+    """Reuse the ordinary customer card after the only successful completion."""
+    import logging
+    from purchase_admin_notifications import customer_result
+    from payment_fulfillment import _notify_completed_purchase
+    try:
+        details=await asyncio.to_thread(_reconciled_card_context,path,pid,receipt)
+        sid=receipt["subscription_id"]
+        await asyncio.wait_for(_notify_completed_purchase(
+            path,pid,details["telegram_id"],sid,None,notifier,
+            {"new_end_date":receipt["target_end"]},details["sub_url"],True,
+            {"action":"renew","subscription_id":sid},details),30)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Reconciled customer card unconfirmed: %s",type(exc).__name__)
+        try:
+            await asyncio.to_thread(customer_result,path,pid,False)
+        except Exception as error:
+            logging.getLogger(__name__).warning("Card outcome not recorded: %s",type(error).__name__)
+
+
+async def reconcile_order(path,order_id,*,expected_preview=None,provider=None,api_factory=None,automatic=False,notifier=None):
     snapshot=await asyncio.to_thread(order_snapshot,path,order_id)
     if not snapshot:
         raise ValueError("Order not found")
-    data=await asyncio.wait_for((provider or provider_read)(path,snapshot[0]["payment_id"]),20)
-    return await asyncio.to_thread(reconcile_paid_renewal,path,order_id,data,
-        api_factory=api_factory,expected_preview=expected_preview,automatic=automatic)
+    pid=snapshot[0]["payment_id"]
+    data=await asyncio.wait_for((provider or provider_read)(path,pid),20)
+    committed=automatic or expected_preview is not None
+    receipt=await asyncio.to_thread(reconcile_paid_renewal,path,order_id,data,
+        api_factory=api_factory,expected_preview=expected_preview,automatic=automatic,
+        notify_customer=committed)
+    if committed:
+        await _notify_reconciled_customer(path,pid,receipt,notifier)
+    return receipt
 
 
 def due_paid_reconciliations(path,limit=1):
@@ -376,14 +426,14 @@ def due_paid_reconciliations(path,limit=1):
         return [r[0] for r in rows]
 
 
-async def drain_paid_reconciliations(path,*,provider=None,api_factory=None,limit=1):
+async def drain_paid_reconciliations(path,*,provider=None,api_factory=None,notifier=None,limit=1):
     """Only close fully proven renewal effects. Never call provisioning or tax."""
     import logging
     log=logging.getLogger(__name__)
     for order_id in await asyncio.to_thread(due_paid_reconciliations,path,limit):
         try:
             await reconcile_order(path,order_id,provider=provider,
-                api_factory=api_factory,automatic=True)
+                api_factory=api_factory,automatic=True,notifier=notifier)
         except Exception as exc:
             log.warning("Automatic renewal reconciliation held order=%s error=%s",order_id,type(exc).__name__)
         else:
