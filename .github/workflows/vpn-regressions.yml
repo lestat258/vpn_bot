@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
       - name: Install offline-test dependency
         run: |
-          python -m pip install 'Jinja2==3.1.6'
+          python -m pip install -r requirements.txt
       - name: Run VPN offline regression suite
         run: |
-          python -m unittest -q test_stage4_offline test_release_invariants test_promo_reservations test_promo_archive
+          python -m unittest -q test_stage4_offline test_release_invariants test_promo_reservations test_promo_archive test_tax_fulfillment test_payment_admin_check test_payment_receipt_resend test_inbound_visibility test_issuance_flow test_historical_attestation test_dynamic_memberships test_lifecycle_sync test_sync_admin test_ui_wiring
