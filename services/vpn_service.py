@@ -62,16 +62,14 @@ def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, 
         return sid
 
 
-def _create_verified_client(xui, owner, server_id, email, tariff_id, payload, manual_issue, allow_additional_key):
+def _create_verified_client(xui, owner, server_id, email, tariff_id, payload, allow_additional_key):
     from vpn_creation_guard import assert_absent_on_all_inbounds
     from vpn_issue_journal import start_issue
     from vpn_client_verify import confirm_vless_client
 
     inbound_ids = payload["inboundIds"]
     client = payload["client"]
-    verification = {}
-    if manual_issue:
-        verification["expected_terms"] = {key: client[key] for key in ("expiryTime", "totalGB", "limitIp")}
+    verification = {"expected_terms": {key: client[key] for key in ("expiryTime", "totalGB", "limitIp")}}
     assert_absent_on_all_inbounds(xui.get_inbounds(use_cache=False), email)
     issue_id = start_issue(DB_PATH, owner, server_id, email, tariff_id, allow_additional_key=allow_additional_key)
     xui._request("POST", "/panel/api/clients/add", payload, retries=1)
@@ -127,16 +125,16 @@ class VPNService:
         """Создает новую VPN подписку на ВСЕХ активных инбаундах сервера"""
         xui = None
         try:
-            if manual_issue:
-                from manual_key_terms import validate_terms, require_schema, admin_tariff
-                days, traffic_gb, ip_limit = validate_terms(days, traffic_gb, ip_limit)
-                with closing(sqlite3.connect(DB_PATH)) as check:
-                    require_schema(check)
+            from manual_key_terms import validate_terms, require_schema, admin_tariff
+            days, traffic_gb, ip_limit = validate_terms(days, traffic_gb, ip_limit)
+            with closing(sqlite3.connect(DB_PATH)) as check:
+                require_schema(check)
+                if manual_issue:
                     if not admin_tariff(check, tariff_id) or not check.execute(
                         "SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0", (telegram_id,)
                     ).fetchone():
                         raise ValueError("Manual tariff or recipient unavailable")
-            elif type(days) is not int or days <= 0:
+            if not manual_issue and days <= 0:
                 raise ValueError("Paid/trial duration must be positive")
             email, best_server, subscription_base = await asyncio.to_thread(
                 _issuance_target, telegram_id, server_id)
@@ -175,7 +173,7 @@ class VPNService:
                     "email": email,
                     "totalGB": gb_to_bytes(traffic_gb),
                     "expiryTime": expiry_timestamp,
-                    "limitIp": int(ip_limit if manual_issue else (ip_limit or 3)),
+                    "limitIp": ip_limit,
                     "enable": True
                 },
                 "inboundIds": inbound_ids
@@ -183,7 +181,7 @@ class VPNService:
 
             issue_id, real_uuid, subid = await asyncio.to_thread(
                 _create_verified_client, xui, telegram_id, best_server["id"], email, tariff_id,
-                client_data, manual_issue, allow_additional_key)
+                client_data, allow_additional_key)
             sub_url = (build_subscription_link(subscription_base, subid) if subscription_base
                        else automatic_base + subid)
             subscription_id = await asyncio.to_thread(
