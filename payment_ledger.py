@@ -164,30 +164,39 @@ class PaymentLedger:
         if not isinstance(subscription_id, int) or subscription_id <= 0:
             raise ValueError('Missing positive subscription_id')
         with self._tx() as db:
-            status = db.execute(
-                'SELECT status FROM payments WHERE payment_id=?', (payment_id,)
-            ).fetchone()
-            if not status or status['status'] != 'pending':
-                raise RuntimeError('Payment no longer pending; manual review required')
-            cur = db.execute('''
-                UPDATE payment_processing
-                   SET vpn_state='done', subscription_id=?, last_error=NULL,
-                       updated_at=CURRENT_TIMESTAMP
-                 WHERE payment_id=? AND is_legacy=0 AND vpn_state='processing'
-            ''', (subscription_id, payment_id))
-            if cur.rowcount != 1:
-                raise RuntimeError('Invalid VPN state; manual review required')
-            db.execute(
-                "UPDATE payments SET status='paid' WHERE payment_id=?",
-                (payment_id,)
-            )
-            from purchase_admin_notifications import enqueue
-            enqueue(db,payment_id,subscription_id,action,duration_days)
-            if refundable_purchase:
-                from refund_access import remember_purchase
-                remember_purchase(db, payment_id, subscription_id)
-            from referral_accrual import record_completed_purchase, record_safely
-            record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
+            self.complete_in_transaction(db,payment_id,subscription_id,duration_days=duration_days,
+                                         action=action,refundable_purchase=refundable_purchase)
+
+    @staticmethod
+    def complete_in_transaction(db,payment_id,subscription_id,*,duration_days=None,action=None,
+                                refundable_purchase=False):
+        """Reuse the normal completion path inside an explicitly owned transaction."""
+        if type(subscription_id) is not int or subscription_id<=0:
+            raise ValueError("Missing positive subscription_id")
+        status = db.execute(
+            'SELECT status FROM payments WHERE payment_id=?', (payment_id,)
+        ).fetchone()
+        if not status or status['status'] != 'pending':
+            raise RuntimeError('Payment no longer pending; manual review required')
+        cur = db.execute('''
+            UPDATE payment_processing
+               SET vpn_state='done', subscription_id=?, last_error=NULL,
+                   updated_at=CURRENT_TIMESTAMP
+             WHERE payment_id=? AND is_legacy=0 AND vpn_state='processing'
+        ''', (subscription_id, payment_id))
+        if cur.rowcount != 1:
+            raise RuntimeError('Invalid VPN state; manual review required')
+        db.execute(
+            "UPDATE payments SET status='paid' WHERE payment_id=?",
+            (payment_id,)
+        )
+        from purchase_admin_notifications import enqueue
+        enqueue(db,payment_id,subscription_id,action,duration_days)
+        if refundable_purchase:
+            from refund_access import remember_purchase
+            remember_purchase(db, payment_id, subscription_id)
+        from referral_accrual import record_completed_purchase, record_safely
+        record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
 
     def mark_review(self, payment_id, reason):
         """Retain uncertain outcome for manual reconciliation. No auto-retry."""
