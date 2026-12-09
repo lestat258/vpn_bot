@@ -19,7 +19,7 @@ a{color:var(--accent)}
 <p>Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
 {% if visibility and not visibility.dynamic %}<p class="hint">Динамическая синхронизация пока не активирована на сервере.</p>{% endif %}
 {% if visibility_error %}<p class="err" role="alert">{{ visibility_error }}</p>{% endif %}
-{% if visibility_saved %}<p role="status">Изменение видимости подтверждено.</p>{% endif %}
+{% if visibility_saved %}<p role="status">Изменение видимости подтверждено. При включённой автоматической синхронизации подтверждённые действующие ключи будут добавлены в доступные VLESS-подключения в очередном цикле.</p>{% endif %}
 {% if visibility %}
 {% for i in visibility.inbounds %}
 <details class="row">

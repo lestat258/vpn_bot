@@ -331,7 +331,10 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
             removed={r[0] for r in db.execute("SELECT subscription_id FROM admin_key_removals")} if removal_exists(db) else set()
             enabled=repair_cycle and repairs_enabled(db)
         from inbound_policy import dynamic_enabled,dynamic_routes
-        dynamic=dynamic_enabled() and enabled
+        # Membership attachment is a separate, explicitly activated capability.
+        # Ordinary scheduled sync may attach verified clients, but manual scans
+        # remain read-only and expiry/restore repairs keep their own gate.
+        dynamic=dynamic_enabled() and not manual
         visible_by_server={}
         snapshots={}
         unavailable=[]
@@ -369,6 +372,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
         local={r["id"]:r for r in rows}
         details=[]
         recovered=0
+        membership_synced=0
         for item in inventory:
             sid=item["subscription_id"]
             if sid in removed:
@@ -418,6 +422,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                                         ids=reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
                                                              time.time_ns()//1000000)
                                         item["inbounds"]=list(ids)
+                                        membership_synced+=1
                                         status="MATCH_MANAGED"
                                     except Exception:
                                         status="MEMBERSHIP_REVIEW"
@@ -448,9 +453,11 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                             if needs_sync:
                                 api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
                                 try:
-                                    # Existing repair cycle owns the remote mutations.
-                                    reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
-                                                     time.time_ns()//1000000)
+                                    # Existing lifecycle cycle and per-key lock own attachment.
+                                    ids=reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
+                                                         time.time_ns()//1000000)
+                                    item["inbounds"]=list(ids)
+                                    membership_synced+=1
                                 except MembershipReview:
                                     status="MEMBERSHIP_REVIEW"
                                 finally:
@@ -490,6 +497,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
         report={"status":"OK" if complete else "PARTIAL",
                 "repair_enabled":bool(enabled and complete),
                 "membership_repair_enabled":membership_complete,
+                "membership_synced":membership_synced,
                 "unassigned_legacy_count":len(unassigned_legacy),
                 "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
                 "unconfigured_server_ids":missing_ids,

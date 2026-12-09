@@ -278,7 +278,7 @@ async def _visibility_screen(callback, server_id, page=0, notice="", *, selected
             if not view["dynamic"]:
                 lines.append("Динамическая синхронизация не активирована.")
             elif item["eligible"]:
-                lines.append("Добавление существующих ключей выполняется отдельной синхронизацией.")
+                lines.append("Подтверждённые действующие ключи добавляются при очередной автоматической синхронизации.")
             buttons.append([types.InlineKeyboardButton(text="Обновить",callback_data=f"iv_detail_{server_id}_{iid}")])
             buttons.append([types.InlineKeyboardButton(text="Назад",callback_data=f"iv_list_{server_id}_{page}")])
         else:

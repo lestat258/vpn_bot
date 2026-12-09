@@ -129,16 +129,52 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual({k:v for k,v in self.client.items() if k!="expiryTime"},
                          {k:v for k,v in before.items() if k!="expiryTime"})
 
-    def test_scheduler_uses_existing_repair_gate(self):
+    def test_scheduler_attaches_without_enabling_other_repairs(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='false' WHERE key='lifecycle_repair_enabled'")
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
-                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}):
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
             report=run_cycle(self.path,self.f.factory,repair_cycle=False)
-            self.assertFalse(self.writes)
-            with patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
-                report=run_cycle(self.path,self.f.factory,repair_cycle=True)
+            self.assertTrue(report["membership_repair_enabled"])
+            self.assertFalse(report["repair_enabled"])
+            self.assertEqual(report["membership_synced"],1)
+            again=run_cycle(self.path,self.f.factory,repair_cycle=False)
+        self.assertEqual(again["membership_synced"],0)
         self.assertEqual(self.tracked(),[4,5])
-        self.assertEqual(len(self.writes),1)
-        self.assertEqual(report["counts"].get("MATCH"),1)
+        self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
+
+    def test_manual_scan_and_disabled_dynamic_never_attach(self):
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,manual=True)
+            self.assertFalse(report["membership_repair_enabled"])
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"0",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}):
+            self.assertFalse(run_cycle(self.path,self.f.factory)["membership_repair_enabled"])
+        self.assertFalse(self.writes)
+
+    def test_disabled_scheduler_never_attaches(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES('lifecycle_sync_enabled','false')")
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            self.assertEqual(run_cycle(self.path,self.f.factory)["status"],"DISABLED")
+        self.assertFalse(self.writes)
+
+    def test_traffic_only_historical_proof_does_not_authorize_attach(self):
+        from historical_key_attestation import ensure_schema,candidate,identity_digest
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            ensure_schema(db)
+            key,ids=candidate(db,1,10)
+            db.execute("INSERT INTO historical_traffic_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
+                       (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"0"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory)
+        self.assertTrue(report["membership_repair_enabled"])
+        self.assertEqual(report["membership_synced"],0)
+        self.assertFalse(self.writes)
 
     def test_ambiguous_failed_attach_blocks_retries(self):
         self.fail=True
