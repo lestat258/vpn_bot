@@ -225,6 +225,68 @@ class RenewalReconciliationTests(unittest.TestCase):
         self.assertEqual(self.states()[0],"pending")
         self.assertEqual(len(self.f.panel.writes),1)
 
+    def test_automatic_worker_completes_only_confirmed_effect(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(len(self.f.panel.writes),1)
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        provider.assert_awaited_once_with(self.path,"pay")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_throttles_and_leaves_partial_effect_held(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        target=self.f.panel.client["expiryTime"]
+        self.f.panel.client["expiryTime"]-=1000
+        provider=AsyncMock(return_value=self.data)
+        for _ in range(2):
+            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        provider.assert_awaited_once()
+        self.assertEqual(self.states(),("pending",("needs_review","done","receipt1"),"prepared",1))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE paid_reconciliation_checks SET checked_at=datetime('now','-6 minutes')")
+        self.f.panel.client["expiryTime"]=target
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        self.assertEqual(provider.await_count,2)
+        self.assertEqual(self.states()[0],"paid")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_never_claims_processing_or_missing_evidence(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='processing'")
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='needs_review'")
+            db.execute("UPDATE restricted_paid_renewal_ops SET evidence_json=NULL")
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        provider.assert_not_awaited()
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_refunded_order_is_not_completed(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        self.data["refunded_amount"]["value"]="1.00"
+        provider=AsyncMock(return_value=self.data)
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory))
+        provider.assert_awaited_once()
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
     def test_failed_ledger_completion_rolls_back_all_local_changes(self):
         self.simulate()
         preview=self.reconcile()
