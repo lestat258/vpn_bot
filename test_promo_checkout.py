@@ -45,6 +45,15 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
             """)
         self.provider=SimpleNamespace(create=Mock(side_effect=self.create),find_one=Mock())
         self.payment=None
+        # Provider integration fixtures intentionally have no live panel.
+        # The real preflight is tested separately with the archive panel fixture.
+        from order_terms import catalog_terms
+        from balance_ledger import kopecks
+        def preflight(path,sid,owner,tariff_id,price):
+            with closing(sqlite3.connect(path)) as db:
+                return catalog_terms(db,owner,tariff_id,kopecks(price,positive=True))
+        self.preflight=patch("subscription_renewal.checkout_preflight",side_effect=preflight).start()
+        self.addCleanup(patch.stopall)
 
     def execute(self,sql,args=()):
         with closing(sqlite3.connect(self.path)) as db,db:
@@ -88,6 +97,41 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
             self.checkout(action="renew",subscription_id=17)
         self.provider.create.assert_not_called()
         self.assertEqual(self.checkout(action="renew",subscription_id=18)[0],8500)
+
+    def test_verified_held_renewal_blocks_exact_target(self):
+        from promo_checkout import DeferredRenewalCheckout
+        from payment_ledger import unresolved_paid_renewal
+        self.checkout(action="renew",subscription_id=17)
+        self.execute("ALTER TABLE payment_processing ADD COLUMN last_error TEXT")
+        self.execute("ALTER TABLE payment_processing ADD COLUMN is_legacy INTEGER DEFAULT 0")
+        self.execute("ALTER TABLE payment_processing ADD COLUMN refund_state TEXT DEFAULT 'none'")
+        self.execute("INSERT INTO payment_processing(payment_id,payment_state,vpn_state) VALUES('pay','verified','needs_review')")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertTrue(unresolved_paid_renewal(db,42,17))
+            self.assertFalse(unresolved_paid_renewal(db,42,18))
+            self.assertFalse(unresolved_paid_renewal(db,43,17))
+        with self.assertRaises(DeferredRenewalCheckout):
+            self.checkout("second",action="renew",subscription_id=17)
+        self.provider.create.assert_called_once()
+
+    def test_preflight_failure_never_reserves_or_creates(self):
+        from promo_checkout import RenewalUnavailable
+        self.preflight.side_effect=ValueError("test unavailable")
+        with self.assertRaises(RenewalUnavailable):
+            self.checkout(action="renew",subscription_id=17)
+        self.provider.create.assert_not_called()
+        self.assertIsNone(open_reservation(self.path,42))
+
+    def test_tariff_drift_after_preflight_never_reserves_or_creates(self):
+        from tariff_schedule import PriceChanged
+        def changed(path,sid,owner,tariff_id,price):
+            self.execute("UPDATE tariffs SET ip_limit=8 WHERE id=1")
+            return (owner,tariff_id,"Test",30,0,3)
+        self.preflight.side_effect=changed
+        with self.assertRaises(PriceChanged):
+            self.checkout(action="renew",subscription_id=17)
+        self.provider.create.assert_not_called()
+        self.assertIsNone(open_reservation(self.path,42))
 
     def test_create_checkout_is_bound_before_link_returned(self):
         self.assertEqual(self.checkout(),(8500,1500,"https://example.invalid/pay"))
