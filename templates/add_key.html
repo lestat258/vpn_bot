@@ -21,8 +21,8 @@
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="confirm_token" value="{{ confirm_token }}">
             <button type="submit" class="btn btn-success w-100">✅ Выдать ключ</button>
+            <button type="submit" name="revise" value="yes" class="btn btn-secondary mt-2 w-100">Изменить параметры</button>
         </form>
-        <a href="/users/{{ telegram_id }}/add-key" class="btn btn-secondary mt-2 w-100">Изменить параметры</a>
         {% else %}
         <form method="POST" action="/users/{{ telegram_id }}/add-key" class="row g-3">
             {% include "manual_key_fields.html" %}
