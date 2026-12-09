@@ -159,6 +159,15 @@ def server_revision(row, secret):
     return hmac.digest(secret,json.dumps(tuple(row),ensure_ascii=False).encode(),"sha256").hex()
 
 
+def server_identity(path, server_id):
+    """Only public admin metadata; never select the panel token."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        row=db.execute("SELECT id,name FROM servers WHERE id=?",(server_id,)).fetchone()
+    if row is None:
+        raise CatalogConflict("Сервер не найден.")
+    return dict(zip(("id","name"),row))
+
+
 def edit_server_snapshot(path,server_id,secret):
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         row=db.execute("SELECT id,name,url,sub_url,api_token,is_active FROM servers WHERE id=?",(server_id,)).fetchone()

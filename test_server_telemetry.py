@@ -55,6 +55,25 @@ class TelemetryTests(unittest.TestCase):
             db.execute("UPDATE servers SET api_token='new-secret'")
         self.assertFalse(snapshot(self.path,now=1010)[0]["fresh"])
 
+    def test_dashboard_uses_only_fresh_active_monitor_snapshot(self):
+        from server_telemetry import dashboard_snapshot
+        self.assertEqual(dashboard_snapshot(self.path,now=1000)["panels"][0]["state"],"Нет данных")
+        self.assertTrue(save(self.path,self.row,self.cards(),1000))
+        result=dashboard_snapshot(self.path,now=1010)
+        self.assertEqual(result["panels"][0]["state"],"API доступен")
+        self.assertEqual(result["panels"][0]["metrics"]["cpu"],2)
+        self.assertTrue(result["panels"][0]["fresh"])
+        self.assertNotIn("secret",str(result))
+        result=dashboard_snapshot(self.path,now=1200)
+        self.assertEqual(result["panels"][0]["state"],"Устаревшие данные")
+        self.assertIsNone(result["panels"][0]["metrics"]["cpu"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET api_token='new-secret'")
+        self.assertEqual(dashboard_snapshot(self.path,now=1010)["panels"][0]["state"],"Нет данных")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET is_active=0")
+        self.assertEqual(dashboard_snapshot(self.path,now=1010)["panels"],[])
+
     def test_union_only_for_confirmed_standalone(self):
         for nodes,expected in ((None,None),([],2)):
             result=make_cards(self.row,[],{},nodes,None,["a","b"],1000)

@@ -1,5 +1,4 @@
 from runtime_config import DB_PATH, TEMPLATE_DIR
-from fastapi.responses import RedirectResponse
 """Модуль управления серверами"""
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -102,7 +101,6 @@ async def delete_server(request: Request, server_id: int, csrf: str = Form("")):
 @servers_router.get('/servers/edit/{server_id}', response_class=HTMLResponse)
 async def edit_server_page(request: Request, server_id: int):
     """Authenticated server editor; never echo stored API tokens to HTML."""
-    from pathlib import Path
     import secrets
     from fastapi import HTTPException
     if not check_auth(request):
@@ -138,8 +136,6 @@ async def edit_server(
     """Update a server, preserving the previous token if field is empty."""
     import secrets
     import logging
-    from pathlib import Path
-    from urllib.parse import urlsplit
     from fastapi import HTTPException
     if not check_auth(request):
         return RedirectResponse('/login', status_code=303)
@@ -172,29 +168,21 @@ async def edit_server(
 @servers_router.get('/servers/inbounds/{server_id}', response_class=HTMLResponse)
 async def stage4_inbounds_page(request: Request, server_id: int):
     import secrets
-    from pathlib import Path
     from fastapi import HTTPException
     if not check_auth(request):
         return RedirectResponse('/login', status_code=303)
-    db_path = Path(DB_PATH)
-    con = sqlite3.connect(str(db_path))
-    con.row_factory = sqlite3.Row
+    from catalog_admin import server_identity,CatalogConflict
     try:
-        row = con.execute('SELECT id,name,url,api_token FROM servers WHERE id=?',
-                          (server_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail='Server not found')
-        server = dict(row)
-    finally:
-        con.close()
+        safe_server=await asyncio.to_thread(server_identity,DB_PATH,server_id)
+    except CatalogConflict:
+        raise HTTPException(status_code=404, detail='Server not found') from None
     from inbound_visibility import inventory
     visibility = None
     try:
-        visibility = await asyncio.to_thread(inventory, db_path, server_id)
+        visibility = await asyncio.to_thread(inventory, DB_PATH, server_id)
     except Exception:
         pass
     csrf = secrets.token_urlsafe(32)
-    safe_server = {'id': server['id'], 'name': server['name']}
     resp = templates.TemplateResponse('server_inbounds.html', {
         'request': request, 'server': safe_server,
         'visibility': visibility,

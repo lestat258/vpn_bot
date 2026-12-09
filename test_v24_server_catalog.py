@@ -29,6 +29,12 @@ class ServerCatalogTests(unittest.TestCase):
         args.update(changes)
         update_server(self.path,self.sid,**args,expected=expected,secret=self.secret)
 
+    def test_shared_server_identity_excludes_credentials(self):
+        from catalog_admin import server_identity
+        self.assertEqual(server_identity(self.path,self.sid),{"id":self.sid,"name":"Test"})
+        with self.assertRaises(CatalogConflict):
+            server_identity(self.path,9999)
+
     def test_create_and_rotate_without_exposure(self):
         safe,rev=self.snapshot()
         self.assertNotIn("api_token",safe)

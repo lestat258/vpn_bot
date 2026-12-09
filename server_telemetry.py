@@ -197,7 +197,7 @@ async def refresh(path,server_id=None):
                 "truncated":any(item is None for item in observations)}
 
 
-def snapshot(path,server_id=None,*,now=None):
+def snapshot(path,server_id=None,*,now=None,active_only=False):
     now=int(time.time()) if now is None else now
     with closing(read_db(path)) as db:
         db.execute("BEGIN")
@@ -205,7 +205,7 @@ def snapshot(path,server_id=None,*,now=None):
         rows=db.execute("SELECT id,name,url,api_token,is_active FROM servers ORDER BY id").fetchall()
         output=[]
         for row in rows:
-            if server_id is not None and row["id"]!=server_id:
+            if (server_id is not None and row["id"]!=server_id) or (active_only and not row["is_active"]):
                 continue
             entry=db.execute("SELECT identity,checked_at,payload FROM server_telemetry_v23 WHERE server_id=?",(row["id"],)).fetchone() if has else None
             valid=bool(entry and entry[0]==fingerprint(row) and row["is_active"])
@@ -220,6 +220,19 @@ def snapshot(path,server_id=None,*,now=None):
                 "fresh":bool(fresh),"nodes_known":bool(fresh and payload["nodes_known"]),
                 "checked_at":entry[1] if valid else None})
         return output
+
+
+def dashboard_snapshot(path, *, now=None):
+    """Reuse the monitor's durable snapshot; never trigger a panel request."""
+    panels=[]
+    for panel in snapshot(path,now=now,active_only=True):
+        local=next((card for card in panel["cards"] if card["id"]==0),None)
+        state=local["state"] if local is not None else "Нет данных"
+        panels.append({"id":panel["id"],"name":panel["name"],"state":state,
+                       "fresh":panel["fresh"],"checked_at":panel["checked_at"],
+                       "metrics":{k:local.get(k) if local is not None else None
+                                  for k in ("cpu","memory","disk")}})
+    return {"panels":panels,"truncated":False}
 
 
 def time_label(ts):
