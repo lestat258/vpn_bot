@@ -126,14 +126,14 @@ async def reconcile_payment(request: Request, order_id: int):
         return RedirectResponse("/",status_code=303)
     form=await request.form()
     submitted=form.get("csrf","")
-    if not isinstance(submitted,str) or not hmac.compare_digest(submitted,csrf_token(request)):
+    if not isinstance(submitted,str) or not hmac.compare_digest(submitted.encode(),csrf_token(request).encode()):
         raise HTTPException(status_code=403,detail="Invalid session confirmation")
     expected=None
     if form.get("confirm")=="yes":
         payload=form.get("preview","")
         signature=form.get("signature","")
         if (not isinstance(payload,str) or len(payload)>4096 or
-            not isinstance(signature,str) or not hmac.compare_digest(signature,_reconciliation_signature(request,payload))):
+            not isinstance(signature,str) or not hmac.compare_digest(signature.encode(),_reconciliation_signature(request,payload).encode())):
             raise HTTPException(status_code=403,detail="Invalid reconciliation confirmation")
         try:
             token=json.loads(payload)
