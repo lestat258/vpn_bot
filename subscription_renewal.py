@@ -212,6 +212,12 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         target_ms=old_ms+adjustment*DAY_MS
         if paid is not None:
             from admin_key_edit import assert_supported, verified_state
+            from admin_key_removal import configured_servers
+            from dynamic_memberships import _other_panels
+            servers=configured_servers(db)
+            if any(server[0]!=server_id for server in servers):
+                _other_panels({"server_id":server_id,"xui_email":email,
+                               "xui_client_uid":uid,"xui_subid":subid},servers,api_factory)
             assert_supported(api)
             key={"xui_email":email,"xui_client_uid":uid,"xui_subid":subid}
             fresh,used=verified_state(api,key,inbounds,allow_disabled=True)
