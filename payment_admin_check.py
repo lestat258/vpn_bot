@@ -261,12 +261,15 @@ def _renewal_reconciliation_facts(db,order_id,data):
     return p,j,op,ev,key,ids,paid,end,configured_servers(db)
 
 
-def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_preview=None):
+def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_preview=None,automatic=False):
     """Read panel only; apply a confirmed local completion in one transaction.
 
     data must be the fresh authenticated provider_read result, not request data.
-    Without expected_preview this function returns a credential-free preview.
+    Without expected_preview this function returns a credential-free preview,
+    unless the internal worker explicitly requests automatic local completion.
     """
+    if type(automatic) is not bool or (automatic and expected_preview is not None):
+        raise ValueError("Invalid reconciliation mode")
     import hashlib
     import json
     from admin_key_removal import tx
@@ -304,11 +307,11 @@ def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_previe
             fingerprint=hashlib.sha256(json.dumps(original,sort_keys=True,default=str).encode()).hexdigest()
             receipt={"order_id":order_id,"subscription_id":sid,"target_end":end,
                      "duration_days":ev["days"],"fingerprint":fingerprint}
-            if expected_preview is None:
+            if expected_preview is None and not automatic:
                 if read()!=original:
                     raise ValueError("Order changed")
                 return receipt
-            if receipt!=expected_preview:
+            if not automatic and receipt!=expected_preview:
                 raise ValueError("Confirmation stale")
             with tx(path) as db:
                 if _renewal_reconciliation_facts(db,order_id,data)!=original:
@@ -337,10 +340,51 @@ def reconcile_paid_renewal(path,order_id,data,*,api_factory=None,expected_previe
             api.session.close()
 
 
-async def reconcile_order(path,order_id,*,expected_preview=None,provider=None,api_factory=None):
+async def reconcile_order(path,order_id,*,expected_preview=None,provider=None,api_factory=None,automatic=False):
     snapshot=await asyncio.to_thread(order_snapshot,path,order_id)
     if not snapshot:
         raise ValueError("Order not found")
     data=await asyncio.wait_for((provider or provider_read)(path,snapshot[0]["payment_id"]),20)
     return await asyncio.to_thread(reconcile_paid_renewal,path,order_id,data,
-        api_factory=api_factory,expected_preview=expected_preview)
+        api_factory=api_factory,expected_preview=expected_preview,automatic=automatic)
+
+
+def due_paid_reconciliations(path,limit=1):
+    """Reserve bounded read-only verification attempts, never an external write."""
+    from admin_key_removal import tx
+    if type(limit) is not int or not 1<=limit<=10:
+        raise ValueError("Invalid reconciliation batch")
+    with tx(path) as db:
+        if "evidence_json" not in {r[1] for r in db.execute("PRAGMA table_info(restricted_paid_renewal_ops)")}:
+            return []
+        db.execute("""CREATE TABLE IF NOT EXISTS paid_reconciliation_checks(
+            payment_id TEXT PRIMARY KEY,checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        rows=db.execute("""SELECT p.id,p.payment_id
+            FROM restricted_paid_renewal_ops r
+            JOIN payments p ON p.payment_id=r.payment_id AND p.telegram_id=r.telegram_id
+            JOIN payment_processing j ON j.payment_id=p.payment_id
+            LEFT JOIN paid_reconciliation_checks c ON c.payment_id=p.payment_id
+            WHERE r.evidence_json IS NOT NULL AND r.state IN ('prepared','local_done')
+              AND p.status='pending' AND p.tariff_id>0 AND p.amount_rub>0
+              AND j.payment_state='verified' AND j.vpn_state='needs_review'
+              AND j.refund_state='none' AND j.is_legacy=0
+              AND (c.checked_at IS NULL OR c.checked_at<=datetime('now','-5 minutes'))
+            ORDER BY COALESCE(c.checked_at,''),p.id LIMIT ?""",(limit,)).fetchall()
+        db.executemany("""INSERT INTO paid_reconciliation_checks(payment_id) VALUES(?)
+            ON CONFLICT(payment_id) DO UPDATE SET checked_at=CURRENT_TIMESTAMP""",
+            [(r[1],) for r in rows])
+        return [r[0] for r in rows]
+
+
+async def drain_paid_reconciliations(path,*,provider=None,api_factory=None,limit=1):
+    """Only close fully proven renewal effects. Never call provisioning or tax."""
+    import logging
+    log=logging.getLogger(__name__)
+    for order_id in await asyncio.to_thread(due_paid_reconciliations,path,limit):
+        try:
+            await reconcile_order(path,order_id,provider=provider,
+                api_factory=api_factory,automatic=True)
+        except Exception as exc:
+            log.warning("Automatic renewal reconciliation held order=%s error=%s",order_id,type(exc).__name__)
+        else:
+            log.info("Automatic renewal reconciliation completed order=%s",order_id)
