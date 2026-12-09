@@ -38,11 +38,51 @@ def deferred_renewal_pending(db,owner,sid):
         (owner,WAITING_ROUTES+str(sid),sid) if has_outbox else (owner,WAITING_ROUTES+str(sid))).fetchone())
 
 
+def unresolved_paid_renewal(db,owner,sid):
+    """Exact bound renewal; unrelated verified orders do not block this key."""
+    if type(owner) is not int or type(sid) is not int or min(owner,sid)<=0:
+        return False
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"payments","payment_processing"}<=tables:
+        return False
+    if not {"payment_state","vpn_state","refund_state","is_legacy"}<={r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        return False
+    clauses=[]
+    params=[owner]
+    if {"manual_renewal_attempts","checkout_terms"}<=tables:
+        clauses.append("""EXISTS(SELECT 1 FROM manual_renewal_attempts m
+            JOIN checkout_terms c ON c.checkout_id=m.checkout_id
+            WHERE c.payment_id=p.payment_id AND m.subscription_id=?
+            AND m.telegram_id=p.telegram_id AND c.telegram_id=p.telegram_id
+            AND c.tariff_id=p.tariff_id)""")
+        params.append(sid)
+    if "restricted_paid_renewal_ops" in tables:
+        clauses.append("""EXISTS(SELECT 1 FROM restricted_paid_renewal_ops r
+            WHERE r.payment_id=p.payment_id AND r.subscription_id=?
+            AND r.telegram_id=p.telegram_id)""")
+        params.append(sid)
+    if "promo_reservations" in tables:
+        clauses.append("""EXISTS(SELECT 1 FROM promo_reservations r
+            WHERE r.payment_id=p.payment_id AND r.action='renew'
+            AND r.subscription_id=? AND r.telegram_id=p.telegram_id
+            AND r.tariff_id=p.tariff_id)""")
+        params.append(sid)
+    if not clauses:
+        return False
+    return bool(db.execute("""SELECT 1 FROM payments p
+        JOIN payment_processing j ON j.payment_id=p.payment_id
+        WHERE p.telegram_id=? AND p.status='pending' AND p.tariff_id>0
+        AND p.amount_rub>0 AND j.payment_state='verified'
+        AND j.vpn_state IN ('not_started','processing','needs_review')
+        AND j.refund_state='none' AND j.is_legacy=0 AND ("""+
+        " OR ".join(clauses)+") LIMIT 1",params).fetchone())
+
+
 def waiting_renewal(path,owner,sid):
     from contextlib import closing
     from pathlib import Path
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
-        return deferred_renewal_pending(db,owner,sid)
+        return deferred_renewal_pending(db,owner,sid) or unresolved_paid_renewal(db,owner,sid)
 
 
 class PaymentLedger:
@@ -124,30 +164,39 @@ class PaymentLedger:
         if not isinstance(subscription_id, int) or subscription_id <= 0:
             raise ValueError('Missing positive subscription_id')
         with self._tx() as db:
-            status = db.execute(
-                'SELECT status FROM payments WHERE payment_id=?', (payment_id,)
-            ).fetchone()
-            if not status or status['status'] != 'pending':
-                raise RuntimeError('Payment no longer pending; manual review required')
-            cur = db.execute('''
-                UPDATE payment_processing
-                   SET vpn_state='done', subscription_id=?, last_error=NULL,
-                       updated_at=CURRENT_TIMESTAMP
-                 WHERE payment_id=? AND is_legacy=0 AND vpn_state='processing'
-            ''', (subscription_id, payment_id))
-            if cur.rowcount != 1:
-                raise RuntimeError('Invalid VPN state; manual review required')
-            db.execute(
-                "UPDATE payments SET status='paid' WHERE payment_id=?",
-                (payment_id,)
-            )
-            from purchase_admin_notifications import enqueue
-            enqueue(db,payment_id,subscription_id,action,duration_days)
-            if refundable_purchase:
-                from refund_access import remember_purchase
-                remember_purchase(db, payment_id, subscription_id)
-            from referral_accrual import record_completed_purchase, record_safely
-            record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
+            self.complete_in_transaction(db,payment_id,subscription_id,duration_days=duration_days,
+                                         action=action,refundable_purchase=refundable_purchase)
+
+    @staticmethod
+    def complete_in_transaction(db,payment_id,subscription_id,*,duration_days=None,action=None,
+                                refundable_purchase=False):
+        """Reuse the normal completion path inside an explicitly owned transaction."""
+        if type(subscription_id) is not int or subscription_id<=0:
+            raise ValueError("Missing positive subscription_id")
+        status = db.execute(
+            'SELECT status FROM payments WHERE payment_id=?', (payment_id,)
+        ).fetchone()
+        if not status or status['status'] != 'pending':
+            raise RuntimeError('Payment no longer pending; manual review required')
+        cur = db.execute('''
+            UPDATE payment_processing
+               SET vpn_state='done', subscription_id=?, last_error=NULL,
+                   updated_at=CURRENT_TIMESTAMP
+             WHERE payment_id=? AND is_legacy=0 AND vpn_state='processing'
+        ''', (subscription_id, payment_id))
+        if cur.rowcount != 1:
+            raise RuntimeError('Invalid VPN state; manual review required')
+        db.execute(
+            "UPDATE payments SET status='paid' WHERE payment_id=?",
+            (payment_id,)
+        )
+        from purchase_admin_notifications import enqueue
+        enqueue(db,payment_id,subscription_id,action,duration_days)
+        if refundable_purchase:
+            from refund_access import remember_purchase
+            remember_purchase(db, payment_id, subscription_id)
+        from referral_accrual import record_completed_purchase, record_safely
+        record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
 
     def mark_review(self, payment_id, reason):
         """Retain uncertain outcome for manual reconciliation. No auto-retry."""

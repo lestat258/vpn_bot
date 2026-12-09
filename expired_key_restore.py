@@ -75,11 +75,34 @@ def paid_claim(db,payment_id,owner,tariff_id,days):
 # client fields. Future archive producer must reject unsupported custom features.
 FIELDS=("email","id","subId","enable","expiryTime","totalGB","limitIp",
         "flow","security","tgId","comment","group","reset","limitHwid")
+OPTIONAL_FIELDS=("auth","password")
+
+
+def client_options(raw):
+    """Shared client options, independent of subscription provenance."""
+    options={}
+    for field in ("group",*OPTIONAL_FIELDS):
+        value=raw.get(field)
+        if value is None or value=="":
+            continue
+        if not isinstance(value,str):
+            raise ValueError("Invalid client option")
+        options[field]=value
+    return options
+
+
+def options_match(item,expected,*,inbound=False):
+    """Older inbound records can omit the shared group; no conflicting value."""
+    actual=client_options(item)
+    wanted=client_options(expected)
+    if inbound and "group" not in actual:
+        wanted.pop("group",None)
+    return actual==wanted
 
 
 def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     client=json.loads(archive["client_json"])
-    if not isinstance(client,dict) or set(client)-set(FIELDS):
+    if not isinstance(client,dict) or set(client)-set(FIELDS)-set(OPTIONAL_FIELDS):
         raise ValueError("Unsupported archived client settings")
     required={"email","id","subId","enable","expiryTime","totalGB","limitIp",
               "flow","security","tgId","comment","group","reset","limitHwid"}
@@ -97,8 +120,9 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     for field in ("totalGB","limitIp","reset","limitHwid"):
         if type(client[field]) is not int or client[field]<0:
             raise ValueError("Archived limits invalid")
-    if client["reset"]!=0 or client["limitHwid"]!=0 or client["group"] not in ("",None):
-        raise ValueError("Custom quota or group requires review")
+    if client["reset"]!=0 or client["limitHwid"]!=0:
+        raise ValueError("Custom quota requires review")
+    client_options(client)
     for field in ("flow","security","comment"):
         if not isinstance(client[field],str):
             raise ValueError("Archived settings invalid")
@@ -107,7 +131,7 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     return client
 
 
-def load(db,sid,owner,payment_id,tariff_id,days,now):
+def archive_facts(db,sid,owner,now):
     from refund_access import blocks_renewal as refund_blocks
     from auto_renewal import pending
     key,ids=target(db,sid,owner)
@@ -122,7 +146,6 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
     expiry=require_reference(db,sid,key["end_date"])
     if expiry>now:
         raise ValueError("Subscription has not expired")
-    paid_claim(db,payment_id,owner,tariff_id,days)
     # No duplicate local identity anywhere, even inactive historical rows.
     if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
             (xui_email=? OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
@@ -130,6 +153,12 @@ def load(db,sid,owner,payment_id,tariff_id,days,now):
         raise ValueError("Duplicate local identity")
     client=snapshot_payload(key,archive,ids,expiry)
     return key,ids,dict(archive),client,configured_servers(db)
+
+
+def load(db,sid,owner,payment_id,tariff_id,days,now):
+    facts=archive_facts(db,sid,owner,now)
+    paid_claim(db,payment_id,owner,tariff_id,days)
+    return facts
 
 
 def verify_restored(api,key,ids,expected,used_bytes):
@@ -141,6 +170,8 @@ def verify_restored(api,key,ids,expected,used_bytes):
     for field in ("expiryTime","totalGB","limitIp","enable","subId","flow","security","tgId","comment","group","reset","limitHwid"):
         if client.get(field)!=expected[field] or type(client.get(field)) is not type(expected[field]):
             raise ValueError("Restored settings differ")
+    if not options_match(client,expected):
+        raise ValueError("Restored client options differ")
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
     for row in rows:
@@ -154,6 +185,8 @@ def verify_restored(api,key,ids,expected,used_bytes):
             actual=item.get(field,"") if field=="flow" else item.get(field)
             if actual!=expected[field] or type(actual) is not type(expected[field]):
                 raise ValueError("Restored inbound settings differ")
+        if not options_match(item,expected,inbound=True):
+            raise ValueError("Restored inbound options differ")
 
 
 def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):

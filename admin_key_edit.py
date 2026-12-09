@@ -91,6 +91,7 @@ def verified_state(api, key, ids, *, allow_disabled=False):
     rows = api.get_inbounds(use_cache=False)
     verify_memberships(rows, key, ids)
     # Verify the exact fields on every selected inbound, not only the global record.
+    from expired_key_restore import options_match
     for row in rows:
         if row["id"] not in ids:
             continue
@@ -101,6 +102,8 @@ def verified_state(api, key, ids, *, allow_disabled=False):
         for field in ("expiryTime", "totalGB", "limitIp", "enable"):
             if type(item.get(field)) is not type(client[field]) or item[field] != client[field]:
                 raise ValueError("Inbound terms disagree with client record")
+        if not options_match(item,client,inbound=True):
+            raise ValueError("Inbound client options disagree with client record")
     return client, used
 
 

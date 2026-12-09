@@ -99,7 +99,7 @@ def classify(subscriptions, snapshots):
                                   len(same_server[key]) != len(set(same_server[key])))):
             status = "IDENTITY_CONFLICT"
         elif exact:
-            status = "MATCH_MANAGED" if row["managed_by_vpn4us"] == 1 else "MATCH_HISTORICAL"
+            status = "MATCH_MANAGED" if row["managed_by_vpn4us"] == 1 else "MATCH_UNMANAGED"
         elif hits:
             status = "IDENTITY_CONFLICT"
         else:

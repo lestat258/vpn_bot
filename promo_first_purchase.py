@@ -90,8 +90,8 @@ def owner_checkout_lock(path,owner):
     # Serialize actual provider creation across bot/admin processes. Hash
     # buckets avoid unbounded lock files; collision only serializes users.
     lock=Path(path).resolve().with_name(f".paid-checkout-{owner%256:03d}.lock")
-    with lock.open("a") as handle:
-        fcntl.flock(handle,fcntl.LOCK_EX)
+    from subscription_renewal import operation_lock
+    with operation_lock(lock):
         yield
 
 

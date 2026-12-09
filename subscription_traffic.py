@@ -25,7 +25,7 @@ def lab_http_allowed(path, url):
 
 
 def identity_row(db, subscription_id, owner):
-    """Read-only authority: a unique DB subscription, not native issuance."""
+    """Read-only authority: a unique managed DB subscription."""
     from admin_key_removal import blocked
     if blocked(db, subscription_id):
         return None
@@ -33,7 +33,7 @@ def identity_row(db, subscription_id, owner):
         SELECT s.xui_email,s.xui_client_uid,s.xui_subid,v.url,v.api_token
         FROM subscriptions s JOIN servers v ON v.id=s.server_id
         JOIN users u ON u.telegram_id=s.telegram_id
-        WHERE s.id=? AND s.telegram_id=?
+        WHERE s.id=? AND s.telegram_id=? AND s.managed_by_vpn4us=1
           AND v.is_active=1 AND COALESCE(u.is_blocked,0)=0
     """, (subscription_id, owner)).fetchone()
     if not row or not all(isinstance(v,str) and v for v in row):

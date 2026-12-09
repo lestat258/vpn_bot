@@ -279,7 +279,8 @@ async def _visibility_screen(callback, server_id, page=0, notice="", *, selected
                 lines.append("Динамическая синхронизация не активирована.")
             elif item["eligible"]:
                 lines.append("Подтверждённые действующие ключи добавляются при очередной автоматической синхронизации.")
-            buttons.append([types.InlineKeyboardButton(text="Обновить",callback_data=f"iv_detail_{server_id}_{iid}")])
+            refresh="iv_refresh" if view["dynamic"] and item["eligible"] else "iv_detail"
+            buttons.append([types.InlineKeyboardButton(text="Обновить",callback_data=f"{refresh}_{server_id}_{iid}")])
             buttons.append([types.InlineKeyboardButton(text="Назад",callback_data=f"iv_list_{server_id}_{page}")])
         else:
             visible=sum(r["enabled"] and not r["hidden"] for r in rows)
@@ -316,6 +317,34 @@ async def inbound_visibility_detail(callback: types.CallbackQuery):
     _,_,sid,iid=callback.data.split("_")
     await callback.answer()
     await _visibility_screen(callback,int(sid),selected=int(iid))
+
+
+@router.callback_query(F.data.startswith("iv_refresh_"), F.data.regexp(r"^iv_refresh_[1-9][0-9]*_[1-9][0-9]*$"))
+async def inbound_visibility_refresh(callback: types.CallbackQuery):
+    from admin_form_navigation import private_admin,callback_is_current
+    if not private_admin(callback,ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Кнопка недоступна или устарела",show_alert=True)
+        return
+    _,_,sid,iid=callback.data.split("_")
+    server_id,inbound_id=int(sid),int(iid)
+    await callback.answer("Синхронизация подключений")
+    from lifecycle_sync import run_cycle
+    try:
+        report=await asyncio.to_thread(run_cycle,DB_PATH,membership_target=(server_id,inbound_id))
+        status=report["status"]
+        if status in ("OK","PARTIAL"):
+            notice=(f"Синхронизация: добавлено {report['added']} · уже подключено {report['already']} · "
+                    f"пропущено {report['skipped']} · требуют проверки {report['review']}")
+        else:
+            notice={"BUSY":"Синхронизация уже выполняется. Обновите карточку ещё раз.",
+                    "DISABLED":"Автоматическая синхронизация выключена.",
+                    "NOT_VISIBLE":"Подключение скрыто или отключено.",
+                    "UNVERIFIED":"Состав панелей не подтверждён."}.get(status,"Синхронизация не подтверждена.")
+    except Exception:
+        notice="Синхронизация не подтверждена. Проверьте карточку и журнал."
+    from form_navigation import is_current_screen
+    if is_current_screen(callback.message,callback.message.message_id):
+        await _visibility_screen(callback,server_id,notice=notice,selected=inbound_id)
 
 
 @router.callback_query(F.data.startswith("iv_list_"), F.data.regexp(r"^iv_list_[1-9][0-9]*_[0-9]+$"))

@@ -106,7 +106,7 @@ def capture(db,path,api,key,ids,limits,previous,expiry,now):
 
 def facts(db,sid,owner,now):
     from lifecycle_sync import eligible
-    key,ids,limits,previous=eligible(db,sid,owner,historical=True)
+    key,ids,limits,previous=eligible(db,sid,owner)
     expiry=require_reference(db,sid,key["end_date"])
     if expiry and expiry<=now:
         raise ValueError("Expired client must be renewed, not recovered")
@@ -148,13 +148,6 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
             assert_supported(api)
             dynamic=dynamic_enabled()
             if dynamic:
-                # A verified native issue journal is required before relocating
-                # a lost client. Historical attestation still binds original IDs.
-                from admin_key_removal import target as native_target
-                with closing(sqlite3.connect(path,timeout=10)) as db:
-                    db.row_factory=sqlite3.Row
-                    if native_target(db,sid,owner)!=(key,ids):
-                        raise ValueError("Native identity not confirmed")
                 destination=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))
             else:
                 destination=ids
@@ -188,8 +181,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     from auto_renewal import open_payment,pending
                     from referral_redemption import pending as bonus_pending
                     from admin_key_removal import blocked as removal_blocked
-                    from historical_key_attestation import confirmed_target
-                    if (confirmed_target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
+                    if (target(db,sid,owner)!=(key,ids) or configured_servers(db)!=servers
                         or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
                         or removal_blocked(db,sid) or open_payment(db,owner) or pending(db,sid) or bonus_pending(db,sid)
                         or access_refund_hold(db,sid)
