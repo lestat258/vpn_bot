@@ -42,12 +42,34 @@ def client_state(api, email, uid, subid, *, allow_unattached=False):
 
 
 @contextmanager
+def operation_lock(lock_path):
+    """Lock a private, regular file owned by the service account.
+
+    Never follow symlinks, truncate a file, or silently change its owner.
+    The deployment must repair pre-existing root-owned locks offline.
+    """
+    import os
+    import stat
+    fd=os.open(lock_path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid():
+            raise PermissionError("Unexpected operation lock owner or file type")
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        current=os.lstat(lock_path)
+        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino) or current.st_nlink!=1:
+            raise PermissionError("Operation lock was replaced")
+        os.fchmod(fd,0o600)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def renewal_lock(path, subscription_id):
     if type(subscription_id) is not int or subscription_id<=0:
         raise ValueError("Invalid subscription")
-    lock_path=Path(path).with_name(f".renew-{subscription_id}.lock")
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+    with operation_lock(Path(path).with_name(f".renew-{subscription_id}.lock")):
         yield
 
 
