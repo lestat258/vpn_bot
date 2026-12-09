@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
-from dashboard_metrics import server_targets,token_clear,probe_panel_metrics,probe_linked_nodes,read_db,panel_url_allowed
+from dashboard_metrics import server_targets,fetch_panel_object as fetch,probe_panel_metrics,probe_linked_nodes,read_db,panel_url_allowed
 
 LOG=logging.getLogger(__name__)
 MAX_AGE=150
@@ -40,41 +40,6 @@ def emails(value):
         return None
     return set(value)
 
-
-async def fetch(client,row,key,method,endpoint,*,diagnostics=None):
-    def fail(reason):
-        if diagnostics is not None:
-            diagnostics[endpoint]=reason
-        return None
-    if not panel_url_allowed(row["url"]):
-        return fail("Недопустимый адрес API")
-    try:
-        token=token_clear(row["api_token"],key)
-    except Exception:
-        return fail("Не удалось прочитать токен API")
-    try:
-        async def request():
-            async with client.stream(method,row["url"].rstrip("/")+"/panel/api/"+endpoint,
-                headers={"Authorization":"Bearer "+token,"Accept":"application/json"}) as response:
-                if response.status_code!=200:
-                    return fail(f"HTTP {response.status_code}")
-                data=bytearray()
-                async for part in response.aiter_bytes():
-                    if len(data)+len(part)>8*1024*1024:
-                        return fail("Ответ API слишком большой")
-                    data.extend(part)
-                try:
-                    result=json.loads(data)
-                except (ValueError,UnicodeError):
-                    return fail("Некорректный ответ API")
-            if not isinstance(result,dict) or result.get("success") is not True:
-                return fail("API не подтвердил запрос")
-            return result.get("obj")
-        return await asyncio.wait_for(request(),8)
-    except TimeoutError:
-        return fail("Истекло время ожидания API")
-    except Exception:
-        return fail("Ошибка подключения к API (сеть или TLS)")
 
 
 def inbound_scope(inbounds,node_id):
@@ -176,12 +141,17 @@ def make_cards(row,inbounds,metrics,nodes,online_by_node,online_union,now):
 
 async def collect(client,row,key,*,monitor=False):
     diagnostics={}
-    inbound,metrics,nodes,by_node,union=await asyncio.gather(
+    inbound,metrics,nodes,by_node=await asyncio.gather(
         fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics),
         probe_panel_metrics(client,row,key),
         probe_linked_nodes(client,row,key),
-        fetch(client,row,key,"POST","clients/onlinesByNode"),
-        fetch(client,row,key,"POST","clients/onlines"))
+        fetch(client,row,key,"POST","clients/onlinesByNode"))
+    # Global online is only usable for a confirmed standalone panel without
+    # a valid per-node local count. Do not fetch it for central panels.
+    union=None
+    if isinstance(inbound,list) and nodes == [] and (
+            not isinstance(by_node,dict) or emails(by_node.get("0")) is None):
+        union=await fetch(client,row,key,"POST","clients/onlines")
     result=make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
     if not isinstance(inbound,list):
         result["cards"][0]["reason"]=diagnostics.get("inbounds/list","Не подтверждён формат ответа API")

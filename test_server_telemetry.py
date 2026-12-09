@@ -131,5 +131,31 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failed["reason"],"HTTP 404")
             self.assertIsNone(failed["online"])
             self.assertNotIn("abc",str(failed))
+            self.assertEqual(calls.count("clients/onlines"),1)
         self.assertEqual(meter(None),"—")
         self.assertTrue(meter(0).endswith("0%"))
+
+
+    async def test_global_online_requested_only_when_needed(self):
+        import httpx
+        from server_telemetry import collect
+        row={"id":1,"name":"central","url":"https://panel.example","api_token":"abc"}
+        for nodes,by_node,expected_calls,online in (
+            ([{"id":7}],{"7":["a"]},4,None),
+            ([],{"0":[]},4,0),
+            ([],None,5,1),
+            (None,None,4,None),
+        ):
+            calls=[]
+            responses={"inbounds/list":[],"server/status":{},"nodes/list":nodes,
+                       "clients/onlinesByNode":by_node,"clients/onlines":["a"]}
+            async def handler(request):
+                endpoint=request.url.path.split("/panel/api/")[1]
+                calls.append(endpoint)
+                return httpx.Response(200,json={"success":True,"obj":responses[endpoint]})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                         trust_env=False,follow_redirects=False) as client:
+                result=await collect(client,row,None)
+            self.assertEqual(len(calls),expected_calls)
+            self.assertEqual(result["cards"][0]["online"],online)
+            self.assertEqual(calls.count("clients/onlines"),expected_calls-4)

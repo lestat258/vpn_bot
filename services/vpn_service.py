@@ -15,7 +15,7 @@ import uuid
 
 from xui_client import XUIClient
 from server_manager import server_manager
-from utils import generate_short_email, find_subid_by_email
+from utils import generate_short_email
 
 logger = logging.getLogger(__name__)
 

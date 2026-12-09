@@ -144,3 +144,28 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await probe_linked_nodes(client,row,None))
             self.assertIsNone((await probe_panel_metrics(client,row,None))["cpu"])
             self.assertEqual(len(calls),3)
+
+
+    async def test_shared_transport_rejects_bad_envelopes_and_oversize(self):
+        import httpx
+        from dashboard_metrics import fetch_panel_object,probe_panel_metrics,probe_linked_nodes
+        row={"url":"https://example.org","api_token":"abc"}
+        responses=[
+            httpx.Response(200,json={"success":False,"obj":[]}),
+            httpx.Response(200,content=b"not json"),
+            httpx.Response(200,json={"success":True,"obj":[{"id":"invalid"}]}),
+            httpx.Response(200,content=b"x"*129),
+            httpx.Response(200,json={"success":True,"obj":{"cpu":10**500}}),
+        ]
+        async def handler(request):
+            return responses.pop(0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                     follow_redirects=False,trust_env=False) as client:
+            self.assertEqual(await probe_panel(client,row,None),"Не подтверждён")
+            self.assertEqual(await probe_panel(client,row,None),"Не подтверждён")
+            self.assertIsNone(await probe_linked_nodes(client,row,None))
+            diagnostics={}
+            self.assertIsNone(await fetch_panel_object(client,row,None,"GET","inbounds/list",
+                                                       max_bytes=128,diagnostics=diagnostics))
+            self.assertEqual(diagnostics["inbounds/list"],"Ответ API слишком большой")
+            self.assertEqual(await probe_panel_metrics(client,row,None),dict.fromkeys(("cpu","memory","disk")))

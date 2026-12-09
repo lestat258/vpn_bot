@@ -159,114 +159,87 @@ def panel_url_allowed(url):
         return False
 
 
-async def probe_panel(client, row, key):
+async def fetch_panel_object(client,row,key,method,endpoint,*,diagnostics=None,
+                             max_bytes=8*1024*1024, deadline=8):
+    """One bounded read-only API transport for dashboard, telemetry and monitor."""
+    def fail(reason):
+        if diagnostics is not None:
+            diagnostics[endpoint]=reason
+        return None
+    if not panel_url_allowed(row["url"]):
+        return fail("Недопустимый адрес API")
     try:
-        if not panel_url_allowed(row["url"]):
-            return "Не проверен"
-        token = token_clear(row["api_token"],key)
-        async def fetch():
-            async with client.stream("GET",row["url"].rstrip("/")+"/panel/api/inbounds/list",
-                                     headers={"Authorization":"Bearer "+token,"Accept":"application/json"}) as resp:
-                if resp.status_code != 200:
-                    return "Не подтверждён"
-                content=bytearray()
-                async for part in resp.aiter_bytes():
-                    content.extend(part)
-                    if len(content)>8*1024*1024:
-                        return "Не подтверждён"
-                result=json.loads(content)
-                if (isinstance(result,dict) and result.get("success") is True
-                        and isinstance(result.get("obj"),list)):
-                    return "API доступен"
-                return "Не подтверждён"
-        return await asyncio.wait_for(fetch(),8)
+        token=token_clear(row["api_token"],key)
     except Exception:
-        return "Не подтверждён"
+        return fail("Не удалось прочитать токен API")
+    try:
+        async def request():
+            async with client.stream(method,row["url"].rstrip("/")+"/panel/api/"+endpoint,
+                headers={"Authorization":"Bearer "+token,"Accept":"application/json"}) as response:
+                if response.status_code!=200:
+                    return fail(f"HTTP {response.status_code}")
+                data=bytearray()
+                async for part in response.aiter_bytes():
+                    if len(data)+len(part)>max_bytes:
+                        return fail("Ответ API слишком большой")
+                    data.extend(part)
+                try:
+                    result=json.loads(data)
+                except (ValueError,UnicodeError):
+                    return fail("Некорректный ответ API")
+            if not isinstance(result,dict) or result.get("success") is not True:
+                return fail("API не подтвердил запрос")
+            return result.get("obj")
+        return await asyncio.wait_for(request(),deadline)
+    except TimeoutError:
+        return fail("Истекло время ожидания API")
+    except Exception:
+        return fail("Ошибка подключения к API (сеть или TLS)")
+
+async def probe_panel(client, row, key):
+    if not panel_url_allowed(row["url"]):
+        return "Не проверен"
+    result = await fetch_panel_object(client,row,key,"GET","inbounds/list")
+    return "API доступен" if isinstance(result,list) else "Не подтверждён"
 
 
 async def probe_panel_metrics(client, row, key):
     """Read CPU, memory and disk for the host running this 3x-ui panel."""
+    status = await fetch_panel_object(client,row,key,"GET","server/status",
+                                     max_bytes=1024*1024,deadline=6)
+    if not isinstance(status,dict):
+        return dict.fromkeys(("cpu","memory","disk"))
+    unavailable = status.get("unavailableMetrics")
+    unavailable = unavailable if isinstance(unavailable,list) else []
+
+    def percent(section):
+        item = status.get(section)
+        if section in unavailable or not isinstance(item,dict):
+            return None
+        current,total = item.get("current"),item.get("total")
+        if (type(current) not in (int,float) or type(total) not in (int,float)
+                or not math.isfinite(current) or not math.isfinite(total)
+                or total <= 0 or current < 0 or current > total):
+            return None
+        return round(100*current/total,1)
+
+    cpu = status.get("cpu")
     try:
-        if not panel_url_allowed(row["url"]):
-            return {"cpu": None, "memory": None, "disk": None}
-        token = token_clear(row["api_token"], key)
-
-        async def fetch():
-            async with client.stream(
-                "GET", row["url"].rstrip("/") + "/panel/api/server/status",
-                headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-            ) as resp:
-                if resp.status_code != 200:
-                    return {"cpu": None, "memory": None, "disk": None}
-                content = bytearray()
-                async for part in resp.aiter_bytes():
-                    content.extend(part)
-                    if len(content) > 1024 * 1024:
-                        return {"cpu": None, "memory": None, "disk": None}
-                result = json.loads(content)
-                status = result.get("obj") if isinstance(result, dict) and result.get("success") is True else None
-                if not isinstance(status, dict):
-                    return {"cpu": None, "memory": None, "disk": None}
-
-                unavailable = status.get("unavailableMetrics")
-                unavailable = unavailable if isinstance(unavailable, list) else []
-
-                def percent(section):
-                    if section in unavailable:
-                        return None
-                    item = status.get(section)
-                    if not isinstance(item, dict):
-                        return None
-                    current, total = item.get("current"), item.get("total")
-                    if (isinstance(current, bool) or isinstance(total, bool)
-                            or not isinstance(current, (int, float))
-                            or not isinstance(total, (int, float))
-                            or not math.isfinite(current) or not math.isfinite(total)
-                            or total <= 0 or current < 0 or current > total):
-                        return None
-                    return round(100 * current / total, 1)
-
-                cpu = status.get("cpu")
-                if ("cpu" in unavailable or isinstance(cpu, bool) or not isinstance(cpu, (int, float))
-                        or not math.isfinite(cpu) or not 0 <= cpu <= 100):
-                    cpu = None
-                return {"cpu": cpu, "memory": percent("mem"), "disk": percent("disk")}
-
-        return await asyncio.wait_for(fetch(), 6)
-    except Exception:
-        return {"cpu": None, "memory": None, "disk": None}
+        if ("cpu" in unavailable or type(cpu) not in (int,float)
+                or not math.isfinite(cpu) or not 0 <= cpu <= 100):
+            cpu = None
+        return {"cpu":cpu,"memory":percent("mem"),"disk":percent("disk")}
+    except (OverflowError,ValueError):
+        return dict.fromkeys(("cpu","memory","disk"))
 
 
 async def probe_linked_nodes(client, row, key):
     """Read the central panel's own heartbeat data for its attached nodes."""
-    try:
-        if not panel_url_allowed(row["url"]):
-            return None
-        token = token_clear(row["api_token"], key)
-
-        async def fetch():
-            async with client.stream(
-                "GET", row["url"].rstrip("/") + "/panel/api/nodes/list",
-                headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-            ) as response:
-                if response.status_code != 200:
-                    return None
-                body = bytearray()
-                async for part in response.aiter_bytes():
-                    body.extend(part)
-                    if len(body) > 8 * 1024 * 1024:
-                        return None
-                result = json.loads(body)
-            nodes = result.get("obj") if isinstance(result, dict) and result.get("success") is True else None
-            if not isinstance(nodes, list) or any(
-                not isinstance(node, dict) or type(node.get("id")) is not int for node in nodes
-            ):
-                return None
-            return nodes
-
-        return await asyncio.wait_for(fetch(), 6)
-    except Exception:
+    nodes = await fetch_panel_object(client,row,key,"GET","nodes/list",deadline=6)
+    if not isinstance(nodes,list) or any(
+            not isinstance(node,dict) or type(node.get("id")) is not int for node in nodes):
         return None
+    return nodes
 
 
 async def probe_panels(path, *, discover_nodes=False):
