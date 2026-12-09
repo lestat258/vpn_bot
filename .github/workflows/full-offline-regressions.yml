@@ -1,7 +1,7 @@
 name: vpn4us full offline regressions
 on:
   push:
-    branches: [automation/v22-key-lifecycle-audit, automation/v344-unified-managed-keys]
+    branches: [automation/v22-key-lifecycle-audit, automation/v344-unified-managed-keys, 'automation/v345-*']
   pull_request:
     branches:
       - feature/installer-https
@@ -37,7 +37,7 @@ jobs:
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
             test_renewal_checkout test_subscription_renewal test_credential_formats \
             test_system_monitor test_dashboard_metrics test_admin_pwa_alerts \
-            test_payment_receipt_resend test_payment_admin_check test_payment_admin_view \
+            test_payment_receipt_resend test_payment_receipt_link test_payment_admin_check test_payment_admin_view \
             test_refund_fulfillment test_tax_fulfillment test_payment_ledger \
             test_payment_fulfillment test_release_invariants test_callback_navigation \
             test_auto_renewal test_auto_renewal_review test_tax_settings_policy \
@@ -47,7 +47,7 @@ jobs:
             test_expired_key_archive test_expired_key_restore test_historical_attestation \
             test_admin_key_removal test_admin_key_edit test_subscription_traffic \
             test_key_inventory test_manual_key_terms test_orphan_key_removal \
-            test_batch_key_recovery test_sync_admin test_web_key_issue test_inbound_visibility
+            test_batch_key_recovery test_sync_admin test_web_key_issue test_inbound_visibility test_https_upload_limit test_inbound_refresh_handler
       - name: Run new isolated regression modules
         shell: bash
         run: |
