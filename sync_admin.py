@@ -25,7 +25,7 @@ LABELS={"REFUND_HELD":"Возврат: восстановление и прод�
         "RESTORE_IN_PROGRESS":"Восстановление","ARCHIVE_REVIEW":"Архив: требуется сверка",
         "MEMBERSHIP_REVIEW":"Подключения: требуется сверка","REPAIR_REVIEW":"Исправление: требуется сверка","HELD_OR_UNVERIFIED":"Не подтверждён",
         "HISTORICAL_EXPIRY_REVIEW":"Исторический ключ: срок требует проверки",
-        "MATCH_HISTORICAL":"Исторический ключ","MATCH_MANAGED":"Управляемый ключ",
+        "MATCH_HISTORICAL":"Неуправляемый ключ (старый отчёт)","MATCH_UNMANAGED":"Неуправляемый ключ","MATCH_MANAGED":"Управляемый ключ",
         "SERVER_UNVERIFIED":"Панель не проверена","IDENTITY_INCOMPLETE":"Неполная идентификация",
         "IDENTITY_CONFLICT":"Конфликт идентификации","ABSENT_ON_CHECKED_PANELS":"Нет на проверенных панелях",
         "UNLINKED_USER_PREFIX_REVIEW":"Неопознанный user/site","UNLINKED_OTHER_PREFIX_PROTECT":"Личный/неопознанный: защищён",
