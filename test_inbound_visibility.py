@@ -73,6 +73,14 @@ class VisibilityTests(unittest.TestCase):
     def toggle(self,iid,hidden,revision=None):
         change_visibility(self.db,1,iid,hidden,revision or self.view()["revision"],api_factory=self.factory)
 
+    def test_counts_are_aggregate_and_invalid_not_empty(self):
+        view=self.view()
+        self.assertEqual([i["clients_total"] for i in view["inbounds"]],[1,1,0])
+        self.panel.rows[3]["settings"]="invalid"
+        view=self.view()
+        self.assertIsNone(view["inbounds"][2]["clients_total"])
+        self.assertFalse(self.panel.writes)
+
     def test_roundtrip_full_payload_and_no_membership_writes(self):
         before=copy.deepcopy(self.panel.rows)
         self.toggle(1,True)
