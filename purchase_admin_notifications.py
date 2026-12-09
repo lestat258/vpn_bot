@@ -141,6 +141,7 @@ async def send(recipient,text,owner):
 
 async def drain(path,*,sender=None,limit=20):
     await drain_deferred_notices(path,sender=sender,limit=limit)
+    await drain_review_notices(path,sender=sender,limit=limit)
     for _ in range(limit):
         item=await asyncio.to_thread(claim,path,include_owner=True)
         if item is None:
@@ -294,3 +295,89 @@ async def drain_deferred_notices(path,*,sender=None,limit=20):
         else:
             state="sent"
         await asyncio.to_thread(finish_deferred,path,pid,stage,state)
+
+
+# Reuse the purchase notice worker. No extra service, provider request or
+# automatic renewal attempt is necessary to report a held payment.
+def _review_scope(db):
+    from payment_origin import native_sql,columns
+    if not {"payment_state","vpn_state","refund_state","is_legacy","updated_at"}<=columns(db,"payment_processing"):
+        return None
+    if not {"id","payment_id","telegram_id","tariff_id","amount_rub","status","origin"}<=columns(db,"payments"):
+        return None
+    return native_sql(db)+""" AND p.status='pending' AND p.tariff_id>0
+        AND j.payment_state='verified' AND j.refund_state='none' AND j.is_legacy=0
+        AND (j.vpn_state='needs_review' OR
+          (j.vpn_state='processing' AND j.updated_at<=datetime('now','-15 minutes')))"""
+
+
+def claim_review(path):
+    with tx(path) as db:
+        scope=_review_scope(db)
+        if scope is None or not exists(db,"settings"):
+            return None
+        row=db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
+        try:
+            admin=configured_admin_id(row[0] if row else None)
+        except ValueError:
+            return None
+        db.execute("""CREATE TABLE IF NOT EXISTS payment_review_outbox(
+            payment_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL CHECK(state IN ('attempting','sent','unconfirmed','skipped')),
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""UPDATE payment_review_outbox SET state='unconfirmed'
+            WHERE state='attempting' AND updated_at<=datetime('now','-2 minutes')""")
+        item=db.execute("""SELECT p.payment_id,p.id,p.telegram_id,p.amount_rub,j.vpn_state
+            FROM payments p JOIN payment_processing j USING(payment_id)
+            WHERE """+scope+""" AND NOT EXISTS(SELECT 1 FROM payment_review_outbox o
+                WHERE o.payment_id=p.payment_id)
+            ORDER BY j.updated_at,p.id LIMIT 1""").fetchone()
+        if not item:
+            return None
+        pid,order,owner,amount,state=item
+        money=f"{rubles(kopecks(amount,positive=True)):.2f}".replace(".",",")
+        detail=("Исполнение требует сверки." if state=="needs_review" else
+                "Исполнение находится в обработке более 15 минут.")
+        body=(f"<b>⚠️ Оплата требует внимания</b>\n\n"
+              f"Заказ: №{escape(str(order))}\nПользователь: ID {owner}\n"
+              f"Оплата: <b>{money} ₽</b>\n\n{detail}\n"
+              "Платёж подтверждён, но завершение VPN-операции не подтверждено. "
+              "Откройте журнал платежей в веб-админке. "
+              "Не продлевайте ключ повторно без сверки.")
+        db.execute("INSERT INTO payment_review_outbox(payment_id,state) VALUES(?,'attempting')",(pid,))
+        return pid,admin,body,owner
+
+
+def still_review(path,pid):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        scope=_review_scope(db)
+        return bool(scope and db.execute("""SELECT 1 FROM payments p
+            JOIN payment_processing j USING(payment_id) WHERE p.payment_id=? AND """+scope,(pid,)).fetchone())
+
+
+def finish_review(path,pid,state):
+    if state not in ("sent","unconfirmed","skipped"):
+        raise ValueError("Invalid payment review notice state")
+    with tx(path) as db:
+        db.execute("""UPDATE payment_review_outbox SET state=?,updated_at=CURRENT_TIMESTAMP
+            WHERE payment_id=? AND state='attempting'""",(state,pid))
+
+
+async def drain_review_notices(path,*,sender=None,limit=20):
+    for _ in range(limit):
+        item=await asyncio.to_thread(claim_review,path)
+        if item is None:
+            return
+        pid,recipient,body,owner=item
+        try:
+            if not await asyncio.to_thread(still_review,path,pid):
+                await asyncio.to_thread(finish_review,path,pid,"skipped")
+                continue
+            delivery=send(recipient,body,owner) if sender is None else sender(recipient,body)
+            await asyncio.wait_for(delivery,30)
+        except Exception as exc:
+            LOG.warning("Payment review notice not confirmed: %s",type(exc).__name__)
+            state="unconfirmed"
+        else:
+            state="sent"
+        await asyncio.to_thread(finish_review,path,pid,state)
