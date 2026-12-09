@@ -89,6 +89,32 @@ class PromoCheckoutTests(unittest.IsolatedAsyncioTestCase):
         self.provider.create.assert_not_called()
         self.assertEqual(self.checkout(action="renew",subscription_id=18)[0],8500)
 
+    def test_verified_held_renewal_blocks_exact_target(self):
+        from promo_checkout import DeferredRenewalCheckout
+        self.execute("ALTER TABLE payment_processing ADD COLUMN refund_state TEXT DEFAULT 'none'")
+        self.execute("ALTER TABLE payment_processing ADD COLUMN is_legacy INTEGER DEFAULT 0")
+        self.execute("INSERT INTO payment_processing(payment_id,payment_state,vpn_state) VALUES('old','verified','needs_review')")
+        self.execute("CREATE TABLE checkout_terms(checkout_id TEXT PRIMARY KEY,payment_id TEXT,telegram_id INTEGER,tariff_id INTEGER,name TEXT,duration_days INTEGER,traffic_gb REAL,ip_limit INTEGER)")
+        self.execute("INSERT INTO checkout_terms VALUES('held','old',42,1,'Test',30,0,3)")
+        self.execute("CREATE TABLE manual_renewal_attempts(checkout_id TEXT PRIMARY KEY,telegram_id INTEGER,subscription_id INTEGER,state TEXT,created_at TEXT)")
+        self.execute("INSERT INTO manual_renewal_attempts VALUES('held',42,17,'registered','2026-01-01')")
+        with self.assertRaises(DeferredRenewalCheckout):
+            self.checkout(action="renew",subscription_id=17)
+        self.provider.create.assert_not_called()
+        from payment_ledger import unresolved_paid_renewal
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertFalse(unresolved_paid_renewal(db,42,18))
+            self.assertFalse(unresolved_paid_renewal(db,43,17))
+
+    def test_preflight_refusal_cannot_create_or_reserve_payment(self):
+        from promo_checkout import RenewalUnavailable
+        with patch("subscription_renewal.restricted_checkout_preflight",side_effect=ValueError("unsafe key")):
+            with self.assertRaises(RenewalUnavailable):
+                self.checkout(action="renew",subscription_id=17)
+        self.provider.create.assert_not_called()
+        self.assertIsNone(open_reservation(self.path,42))
+        self.assertEqual(self.query("SELECT payment_id FROM payments"),[("old",)])
+
     def test_create_checkout_is_bound_before_link_returned(self):
         self.assertEqual(self.checkout(),(8500,1500,"https://example.invalid/pay"))
         self.assertEqual(self.query("SELECT amount_rub,status FROM payments WHERE payment_id='pay'"),[(85.0,"pending")])

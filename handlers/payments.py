@@ -294,7 +294,7 @@ async def send_trial_card(message,result):
 async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip_limit, action='new_key', subscription_id=None, back_to='back_to_tariffs', full_price_token=None):
     """Обрабатывает создание платежа"""
     from tariff_schedule import PriceChanged
-    from promo_checkout import DeferredRenewalCheckout
+    from promo_checkout import DeferredRenewalCheckout, RenewalUnavailable
     from payment_ledger import waiting_renewal, WAITING_RENEWAL_TEXT
     target_text = ""
     if action == "renew":
@@ -343,6 +343,9 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
                             checkout_payment_id=getattr(checkout,"payment_id",None) if url else None)
     except DeferredRenewalCheckout:
         await callback.answer(WAITING_RENEWAL_TEXT,show_alert=True)
+        return
+    except RenewalUnavailable:
+        await callback.answer("Сейчас продление этого ключа недоступно. Новый счёт не создан. Обратитесь в поддержку.",show_alert=True)
         return
     except ReservationBusy:
         token=await asyncio.to_thread(prepare_full_price,DB_PATH,callback.from_user.id,
