@@ -122,10 +122,6 @@ class WebGrantTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await notify_recipient(bot,plan,dict(success=True,link="https://sub.invalid/a")))
         bot.send_message.assert_awaited_once()
 
-if __name__=="__main__":
-    unittest.main()
-
-
 class WebKeyFormTests(unittest.IsolatedAsyncioTestCase):
     def test_shared_fields_render_values_and_explicit_skip(self):
         from jinja2 import Environment,FileSystemLoader,select_autoescape
@@ -145,34 +141,45 @@ class WebKeyFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("&lt;script&gt;",html)
 
     async def test_issue_revise_consumes_confirmation_without_issuing(self):
-        from admin_modules import users as module
+        from test_renewal_checkout import load_functions
         from unittest.mock import Mock
         store=IssuePreviews()
         plan=(43,(2,"Paid",120,30,50,3,1),(0,2.5,0))
         token=store.create("session",plan)
         request=SimpleNamespace(cookies={"session_id":"session"},form=AsyncMock(return_value={
             "csrf":store.csrf("session"),"confirm_token":token,"revise":"yes"}))
-        with patch.object(module,"check_auth",return_value=True),patch.object(module,"key_previews",store), \
-             patch.object(module,"key_issue_page",return_value="form") as page,patch.object(module,"issue",new_callable=AsyncMock) as provision:
-            self.assertEqual(await module.add_key_confirm(request,43),"form")
-            self.assertEqual(page.call_args.kwargs["values"],{"tariff_id":"2","days":"0","traffic_gb":"2.5","ip_limit":"0"})
-            provision.assert_not_awaited()
+        page=Mock(return_value="form")
+        provision=AsyncMock()
+        env=load_functions("admin_modules/users.py",{"add_key_confirm"},dict(
+            Request=object,check_auth=lambda request:True,key_previews=store,
+            key_issue_page=page,issue=provision,DB_PATH="must-not-be-opened"))
+        self.assertEqual(await env["add_key_confirm"](request,43),"form")
+        self.assertEqual(page.call_args.kwargs["values"],{"tariff_id":"2","days":"0","traffic_gb":"2.5","ip_limit":"0"})
+        provision.assert_not_awaited()
         with self.assertRaises(ValueError):
             store.take("session",token,43)
 
     async def test_edit_revise_keeps_exact_date_skip_and_consumes_confirmation(self):
-        from admin_modules import users as module
+        from test_renewal_checkout import load_functions
+        from unittest.mock import Mock
         store=IssuePreviews()
         plan={"snapshot":{"end":"2027-01-01T10:12:34","fingerprint":"original"},
               "issued_days":None,"traffic_gb":0,"ip_limit":3}
         token=store.create("session",(43,9,plan))
         request=SimpleNamespace(cookies={"session_id":"session"},form=AsyncMock(return_value={
             "csrf":store.csrf("session"),"confirm_token":token,"revise":"yes"}))
-        with patch.object(module,"check_auth",return_value=True),patch.object(module,"edit_previews",store), \
-             patch.object(module,"key_edit_page",return_value="form") as page,patch("admin_key_edit.apply") as apply:
-            self.assertEqual(await module.edit_key_confirm(request,43,9),"form")
+        page=Mock(return_value="form")
+        env=load_functions("admin_modules/users.py",{"edit_key_confirm"},dict(
+            Request=object,check_auth=lambda request:True,edit_previews=store,
+            key_edit_page=page,DB_PATH="must-not-be-opened"))
+        with patch("admin_key_edit.apply") as apply:
+            self.assertEqual(await env["edit_key_confirm"](request,43,9),"form")
             self.assertEqual(page.call_args.kwargs["snapshot"],plan["snapshot"])
             self.assertEqual(page.call_args.kwargs["values"],{"days":"/skip","traffic_gb":"0","ip_limit":"3"})
             apply.assert_not_called()
         with self.assertRaises(ValueError):
             store.take("session",token,43)
+
+
+if __name__=="__main__":
+    unittest.main()
