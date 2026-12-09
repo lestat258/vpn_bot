@@ -219,7 +219,7 @@ async def server_token(message: types.Message, state: FSMContext):
         return
     try:
         await asyncio.to_thread(create_server,DB_PATH,data["name"],data["url"],token,encode=encrypt)
-        result=f"✅ Сервер «{data['name']}» добавлен. Проверка соединения ещё не выполнена."
+        result=f"✅ Сервер «{escape(data['name'])}» добавлен.\nАдрес: {escape(data['url'])}\nAPI Token: сохранён в зашифрованном виде.\nПроверка соединения ещё не выполнена."
     except ValueError as exc:
         result=str(exc)
     except Exception as exc:
