@@ -125,6 +125,7 @@ class RenewalReconciliationTests(unittest.TestCase):
         self.f.setup_paid(fixtures.NOW+fixtures.DAY_MS)
         self.path=self.f.path
         self.f.panel.session=Mock()
+        self.f.panel.client["uuid"]="12345678-1234-4234-8234-123456789abc"
         self.factory=Mock(return_value=self.f.panel)
         self.data={"id":"pay","status":"succeeded","paid":True,
             "amount":{"currency":"RUB","value":"120.00"},
@@ -135,7 +136,8 @@ class RenewalReconciliationTests(unittest.TestCase):
                 ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0;
                 CREATE TABLE vpn4us_issue_journal(subscription_id INTEGER,state TEXT,telegram_id INTEGER,
                     server_id INTEGER,email TEXT,client_uuid TEXT,subid TEXT);
-                INSERT INTO vpn4us_issue_journal VALUES(1,'verified',42,2,'test@example.invalid','uid','sid');
+                UPDATE subscriptions SET xui_client_uid='12345678-1234-4234-8234-123456789abc' WHERE id=1;
+                INSERT INTO vpn4us_issue_journal VALUES(1,'verified',42,2,'test@example.invalid','12345678-1234-4234-8234-123456789abc','sid');
                 ALTER TABLE payments ADD COLUMN id INTEGER;
                 UPDATE payments SET id=209;
                 ALTER TABLE payment_processing ADD COLUMN last_error TEXT;
