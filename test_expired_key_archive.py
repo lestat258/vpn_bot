@@ -146,6 +146,44 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.used,123)
         self.assertEqual(self.other["email"],"family")
 
+    def test_shared_options_roundtrip(self):
+        from expired_key_archive import read_snapshot
+        from expired_key_restore import snapshot_payload,verify_restored
+        from admin_key_removal import target
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            key,ids=target(db,1,10)
+        self.client.update(group="test-group",auth="test-auth",password="test-password")
+        saved=read_snapshot(self.api,key,ids,(0,0),0,self.old)
+        payload=snapshot_payload(key,saved,ids,self.old)
+        for field in ("group","auth","password"):
+            self.assertEqual(payload[field],self.client[field])
+        self.client=dict(payload,enable=True)
+        verify_restored(self.api,key,ids,self.client,self.used)
+        expected=dict(self.client)
+        self.client["password"]="changed"
+        with self.assertRaises(ValueError):
+            verify_restored(self.api,key,ids,expected,self.used)
+        self.assertFalse(self.posts())
+
+    def test_inconsistent_inbound_options_block_archive(self):
+        self.client.update(auth="test-auth",password="test-password",group="test-group")
+        original=self.inventory
+        def conflicting_inventory():
+            rows=original()
+            rows[0]["settings"]["clients"][-1]["password"]="different"
+            return rows
+        self.api.get_inbounds.side_effect=lambda **kw:conflicting_inventory()
+        with self.assertRaises(ValueError):
+            self.one()
+        self.assertFalse(self.posts())
+
+    def test_archive_restore_with_shared_options(self):
+        options=dict(group="test-group",auth="test-auth",password="test-password")
+        self.client.update(options)
+        self.test_archive_and_paid_restore_roundtrip()
+        self.assertEqual({field:self.client[field] for field in options},options)
+
     def test_ambiguous_delete_not_replayed(self):
         self.fail=True
         self.assertEqual(self.one(),"ARCHIVE_REVIEW")
