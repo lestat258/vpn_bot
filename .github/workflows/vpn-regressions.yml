@@ -42,7 +42,7 @@ jobs:
           trap 'rm -rf "$testdir"' EXIT
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
-            "$(command -v python)" -m unittest -q test_dynamic_memberships test_lifecycle_sync \
+            "$(command -v python)" -m unittest -q test_dynamic_memberships test_lifecycle_sync test_missing_key_restore test_expired_key_archive \
               test_panel_transport test_subscription_renewal test_subscription_traffic \
               test_key_inventory test_server_telemetry test_dashboard_metrics test_system_monitor test_sync_admin \
               test_broadcast_personalization test_referral_invitation test_broadcast_content \

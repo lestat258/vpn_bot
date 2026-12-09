@@ -95,7 +95,7 @@ def legacy_options(raw):
     return options
 
 
-def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legacy_traffic=False):
+def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legacy_traffic=False,validate_catalog=None):
     reply=api._request("GET","/panel/api/clients/get/"+quote(key["xui_email"],safe=""),retries=1)
     if not isinstance(reply,dict) or reply.get("success") is not True:
         raise ValueError("Client unavailable")
@@ -151,6 +151,8 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
     snapshot_payload(key,validation,ids,expiry,enabled=enabled)
     rows=api.get_inbounds(use_cache=False)
     verify_memberships(rows,key,ids)
+    if validate_catalog is not None:
+        validate_catalog(rows)
     for row in rows:
         if row["id"] not in ids:
             continue

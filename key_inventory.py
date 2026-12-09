@@ -60,24 +60,42 @@ def index_snapshot(inbounds):
     return dict(groups)
 
 
+def _identity_fields(key):
+    return ((i, value) for i, value in enumerate(key) if value)
+
+
 def classify(subscriptions, snapshots):
     """Classify without mutating inputs. Missing/unavailable are distinct."""
+    # Each nonempty identifier is indexed in its own namespace. A shared
+    # email, UUID or subId still triggers the original conflict rules.
+    local = defaultdict(set)
+    remote = defaultdict(set)
+    records = [(row, identity(row["xui_email"], row["xui_client_uid"],
+                              row["xui_subid"])) for row in subscriptions]
+    for row, key in records:
+        for field in _identity_fields(key):
+            local[field].add(row["id"])
+    for server, groups in snapshots.items():
+        for key in groups:
+            for field in _identity_fields(key):
+                remote[field].add((server, key))
     rows = []
     panels = []
-    for row in subscriptions:
+    for row, key in records:
         sid = row["server_id"]
-        key = identity(row["xui_email"], row["xui_client_uid"], row["xui_subid"])
         same_server = snapshots.get(sid)
-        hits = [(server, other) for server, groups in snapshots.items()
-                for other in groups if overlaps(key, other)]
-        peers = [r for r in subscriptions if r["id"] != row["id"]
-                 and overlaps(key, identity(r["xui_email"], r["xui_client_uid"], r["xui_subid"]))]
+        fields = tuple(_identity_fields(key))
+        hits = any(remote.get(field) for field in fields)
+        peers = any(len(local[field]) > 1 for field in fields)
+        # With an exact match, each populated bucket already contains it.
+        # Another entry in any bucket is equivalent to multiple distinct hits.
+        multiple_hits = any(len(remote.get(field, ())) > 1 for field in fields)
         exact = same_server is not None and all(key) and key in same_server
         if same_server is None:
             status = "SERVER_UNVERIFIED"
         elif not all(key):
             status = "IDENTITY_INCOMPLETE"
-        elif peers or (exact and (len(hits) != 1 or
+        elif peers or (exact and (multiple_hits or
                                   len(same_server[key]) != len(set(same_server[key])))):
             status = "IDENTITY_CONFLICT"
         elif exact:
@@ -93,9 +111,7 @@ def classify(subscriptions, snapshots):
                      "inbounds": sorted(same_server[key]) if exact else []})
     for server, groups in sorted(snapshots.items()):
         for key, inbounds in sorted(groups.items()):
-            related = [r for r in subscriptions if overlaps(
-                key, identity(r["xui_email"], r["xui_client_uid"], r["xui_subid"]))]
-            if related:
+            if any(local.get(field) for field in _identity_fields(key)):
                 continue
             status = ("UNLINKED_USER_PREFIX_REVIEW" if key[0].casefold().startswith(("user_", "site_"))
                       else "UNLINKED_OTHER_PREFIX_PROTECT")
