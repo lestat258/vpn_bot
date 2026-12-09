@@ -35,8 +35,8 @@ class AutoRenewalTests(unittest.TestCase):
                 INSERT INTO users VALUES(42,0,200.00),(43,0,900.00);
                 CREATE TABLE servers(id INTEGER PRIMARY KEY,url TEXT,api_token TEXT,is_active INTEGER);
                 INSERT INTO servers VALUES(2,'https://correct.invalid','synthetic',1),(3,'https://other.invalid','other',1);
-                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,is_active INTEGER);
-                INSERT INTO tariffs VALUES(3,'Test',150.25,3,1);
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,price_rub REAL,duration_days INTEGER,is_active INTEGER,traffic_gb REAL,ip_limit INTEGER);
+                INSERT INTO tariffs VALUES(3,'Test',150.25,3,1,0,10);
                 CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id INTEGER,server_id INTEGER,
                     tariff_id INTEGER,end_date TEXT,xui_email TEXT,xui_client_uid TEXT,xui_subid TEXT,
                     is_active INTEGER,managed_by_vpn4us INTEGER,auto_renew INTEGER);
@@ -106,6 +106,33 @@ class AutoRenewalTests(unittest.TestCase):
         self.assertEqual(self.panel.writes[0][2],1)
         self.factory.assert_called_once_with(url="https://correct.invalid",api_token="synthetic")
         self.assertEqual(ar.review_count(self.path),0)
+
+    def test_mismatching_traffic_or_ip_never_charges(self):
+        for sql in ("UPDATE tariffs SET traffic_gb=20","UPDATE tariffs SET traffic_gb=0,ip_limit=3"):
+            self.sql(sql)
+            with self.assertRaises(ValueError): self.run_one()
+            self.assert_untouched()
+
+    def test_old_stored_limits_never_charge(self):
+        from manual_key_terms import ensure_schema
+        with sqlite3.connect(self.path) as db:
+            ensure_schema(db)
+            db.execute("INSERT INTO manual_subscription_terms VALUES(1,20,10,3)")
+        with self.assertRaises(ValueError): self.run_one()
+        self.assert_untouched()
+
+    def test_changed_ip_after_post_requires_review(self):
+        original=self.panel._request
+        def call(method,*args,**kwargs):
+            result=original(method,*args,**kwargs)
+            if method=="POST":
+                self.panel.client["limitIp"]=3
+            return result
+        self.panel._request=call
+        with self.assertRaises(ValueError): self.run_one()
+        self.assertEqual(self.state(),[("needs_review",)])
+        self.assertEqual(self.sql("SELECT limit_ip FROM auto_renewal_evidence"),[(10,)])
+        self.assertEqual(len(self.panel.writes),1)
 
     def test_stale_candidate_no_second_debit_or_post(self):
         self.run_one()

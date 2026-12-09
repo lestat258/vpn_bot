@@ -89,7 +89,10 @@ def _observe(facts, api_factory):
     panel,actual,_=client_state(api,ev["email"],op["client_uid"],op["client_subid"])
     expiry=panel["expiryTime"]
     status="unknown"
-    if actual==ids and panel["totalGB"]==ev["total_gb"]:
+    # Historical records predate IP evidence; do not invent a value for them.
+    ip=ev.get("limit_ip")
+    if actual==ids and panel["totalGB"]==ev["total_gb"] and (
+            ip is None or (type(panel.get("limitIp")) is int and panel["limitIp"]==ip)):
         if expiry==op["target_ms"] and panel["enable"] is True:
             status="target_observed"
         elif expiry==ev["original_ms"] and int(panel["enable"])==ev["enabled"]:
