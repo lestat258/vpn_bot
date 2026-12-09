@@ -147,6 +147,36 @@ class VisibilityTests(unittest.TestCase):
             self.toggle(1, True)
         self.assertFalse(self.panel.writes)
 
+    def test_inventory_parses_each_inbound_at_most_once(self):
+        from unittest.mock import patch
+        import inbound_visibility
+        self.panel.rows[3]["excludeFromSub"] = False
+        with patch.object(inbound_visibility, "_subscription_ids",
+                          wraps=inbound_visibility._subscription_ids) as parsed:
+            self.view()
+        ids = [call.args[0]["id"] for call in parsed.call_args_list]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn(1, ids)
+
+    def test_dynamic_mode_does_not_read_legacy_policy_and_warns_about_issuance(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}), \
+                patch("inbound_visibility.get_policy", side_effect=AssertionError("legacy policy read")):
+            item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
+            self.assertIn("синхронизация может добавить", item["confirmation"])
+            self.toggle(3, False)
+            item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
+            self.assertIn("привязки не удаляются", item["confirmation"])
+
+    def test_cross_protocol_alternative_does_not_count(self):
+        self.panel.rows[3]["excludeFromSub"] = False
+        self.panel.rows[3]["protocol"] = "trojan"
+        self.panel.rows[3]["settings"] = json.dumps({"clients": [client()]})
+        self.panel.rows[2]["settings"] = json.dumps({"clients": []})
+        with self.assertRaisesRegex(VisibilityError, "того же протокола"):
+            self.toggle(1, True)
+
     def test_stale_preview_and_incomplete_api(self):
         old=self.view()["revision"]
         self.panel.rows[2]["excludeFromSub"]=True
@@ -200,6 +230,7 @@ class VisibilityTests(unittest.TestCase):
         self.assertIn('name="revision"',template)
         self.assertIn('name="csrf"',template)
         self.assertIn("return confirm(",template)
+        self.assertIn("i.confirmation",template)
         self.assertIn("/servers/inbounds/",(root/"templates/servers.html").read_text())
 
 
@@ -229,3 +260,5 @@ class UploadConfigTests(unittest.TestCase):
         root = Path(__file__).resolve().parent
         source = (root / "deploy/setup_https.sh").read_text()
         self.assertIn("client_max_body_size 6m;\n        proxy_pass http://127.0.0.1:8000;", source)
+        test_source = (root / "deploy/publish_node1_test.sh").read_text()
+        self.assertIn("client_max_body_size 6m; proxy_pass http://127.0.0.1:18000;", test_source)

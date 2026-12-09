@@ -318,7 +318,7 @@ async def inbound_visibility_action(callback: types.CallbackQuery):
                 raise VisibilityError("Видимость уже изменена")
             verb="Скрыть" if hidden else "Показать"
             description=escape((item["remark"] or item["tag"])[:90])+f" · ID {iid}"
-            note="Изменение применяется ко всем клиентам этого inbound. Ключи и привязки сохраняются."
+            note=escape(item["confirmation"])
             kb=types.InlineKeyboardMarkup(inline_keyboard=[
                 [types.InlineKeyboardButton(text=verb,callback_data=f"iv_apply_{sid}_{iid}_{target}_{revision}")],
                 [types.InlineKeyboardButton(text="Отмена",callback_data=f"iv_list_{sid}_0")]])

@@ -111,7 +111,7 @@ server {
     proxy_set_header X-Forwarded-For \$remote_addr;
 
     location = /webhook/ { proxy_pass http://127.0.0.1:18081; }
-    location / { proxy_pass http://127.0.0.1:18000; }
+    location / { client_max_body_size 6m; proxy_pass http://127.0.0.1:18000; }
 }
 EOF
 install -m 0644 "$tmp/site" "$site"

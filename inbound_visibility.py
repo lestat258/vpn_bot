@@ -6,6 +6,7 @@ read only to protect the last route for new keys. No membership writes.
 """
 from contextlib import closing, contextmanager
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -99,7 +100,7 @@ def _eligible(policy, rows, dynamic):
     return {r["id"] for r in rows if r["id"] in selected and r["protocol"] == "vless"}
 
 
-def _reason(iid, rows, eligible, hidden):
+def _reason(iid, rows, eligible, hidden, subids):
     target = rows[iid]
     if target["protocol"] not in SUPPORTED:
         return "Изменение видимости этого протокола не проверено"
@@ -115,17 +116,31 @@ def _reason(iid, rows, eligible, hidden):
     if iid in eligible and not any(r["id"] in eligible for r in alternatives):
         return "Нельзя скрыть последний маршрут для выдачи ключей"
     try:
-        required = _subscription_ids(target)
+        required = subids(iid)
         if required:
             # Require the same protocol as a conservative compatibility guard.
             # An alternative using a different protocol may not work in a client's app.
             available = {subid for r in alternatives
-                if r["protocol"] == target["protocol"] for subid in _subscription_ids(r)}
+                if r["protocol"] == target["protocol"] for subid in subids(r["id"])}
             if not required <= available:
                 return "Не у всех клиентов есть другое видимое подключение того же протокола"
     except VisibilityError as exc:
         return str(exc)
     return ""
+
+
+def _subid_lookup(rows):
+    # One parse per inbound per fresh panel snapshot (never cache across requests).
+    return lru_cache(maxsize=None)(lambda iid: _subscription_ids(rows[iid]))
+
+
+def _confirmation(row, dynamic):
+    note = "Изменение применяется ко всем клиентам inbound. Ключи не удаляются, inbound не отключается."
+    if dynamic and row["protocol"] == "vless":
+        note += (" Показанный активный VLESS участвует в выдаче; синхронизация может добавить к нему клиентов."
+                 if row["excludeFromSub"] else
+                 " Скрытый VLESS исключается из динамической выдачи; существующие привязки не удаляются.")
+    return note
 
 
 def _read(api):
@@ -173,8 +188,8 @@ def _lock(path):
 
 def _view(path, server_id, api):
     rows = _read(api)
-    policy = get_policy(path, server_id)
     dynamic = dynamic_enabled()
+    policy = None if dynamic else get_policy(path, server_id)
     eligible = _eligible(policy, list(rows.values()), dynamic)
     return rows, eligible, _revision(rows, eligible, policy, dynamic), dynamic
 
@@ -184,13 +199,15 @@ def inventory(path, server_id, *, api_factory=XUIClient):
     api = api_factory(url=server["url"], api_token=server["api_token"])
     try:
         rows, eligible, revision, dynamic = _view(path, server_id, api)
+        subids = _subid_lookup(rows)
         result = []
         for iid, row in sorted(rows.items()):
             hidden = row["excludeFromSub"]
             result.append(dict(id=iid, remark=str(row.get("remark") or ""),
                 protocol=str(row.get("protocol") or ""), tag=str(row.get("tag") or ""), port=row.get("port"),
                 enabled=row["enable"], hidden=hidden, eligible=iid in eligible and row["enable"] and not hidden,
-                reason=_reason(iid, rows, eligible, not hidden),
+                reason=_reason(iid, rows, eligible, not hidden, subids),
+                confirmation=_confirmation(row, dynamic),
                 selectable=row["protocol"] == "vless"))
         return {"server_id":server_id, "name":server["name"],
                 "revision":revision, "inbounds":result,
@@ -212,7 +229,7 @@ def change_visibility(path, server_id, iid, hidden, expected_revision, *, api_fa
                 raise VisibilityError("Inbound не найден")
             if revision != expected_revision:
                 raise VisibilityError("Данные изменились. Обновите список")
-            reason = _reason(iid, rows, eligible, hidden)
+            reason = _reason(iid, rows, eligible, hidden, _subid_lookup(rows))
             if reason:
                 raise VisibilityError(reason)
             if rows[iid]["excludeFromSub"] is hidden:

@@ -30,7 +30,7 @@ a{color:var(--accent)}
     <small>{{ i.reason }}</small>
     {% else %}
     <form method="post" action="/servers/inbounds/{{ server.id }}/visibility"
-          onsubmit="return confirm('Подтвердить изменение видимости для всех клиентов этого inbound?');">
+          data-confirm="{{ i.confirmation }}" onsubmit="return confirm(this.dataset.confirm);">
         <input type="hidden" name="csrf" value="{{ csrf | e }}">
         <input type="hidden" name="revision" value="{{ visibility.revision }}">
         <input type="hidden" name="inbound_id" value="{{ i.id }}">
