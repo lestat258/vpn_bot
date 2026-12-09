@@ -86,6 +86,63 @@ def verify_paid_update(api,key,ids,before,used,changes,*,reenable=False):
     return after,after_used
 
 
+def restricted_paid_snapshot(path, sid, owner, payment_id, paid, end, expiry, api, api_factory):
+    """Narrow proof for an enabled historical key: expiry only, no attach or restore."""
+    from historical_key_attestation import candidate, confirmed_target, traffic_only, table
+    from dynamic_memberships import _observe, _other_panels, _member_records
+    from admin_key_removal import blocked as removed, configured_servers
+    from admin_key_edit import blocked as edited, assert_supported
+    from lifecycle_sync import membership_held
+    from referral_redemption import pending as bonus_pending
+    from refund_access import blocks_renewal
+    from expired_key_archive import read_snapshot
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True, timeout=15)) as check:
+        check.row_factory=sqlite3.Row
+        if not traffic_only(check,sid) or (table(check,"historical_key_attestations") and check.execute(
+            "SELECT 1 FROM historical_key_attestations WHERE subscription_id=?",(sid,)).fetchone()):
+            raise ValueError("Restricted historical proof required")
+        key,ids=candidate(check,sid,owner)
+        if confirmed_target(check,sid,owner,allow_traffic_only=True)!=(key,ids):
+            raise ValueError("Historical proof mismatch")
+        if (key["is_active"]!=1 or key["end_date"]!=end or membership_held(check,sid)
+                or removed(check,sid) or edited(check,sid) or bonus_pending(check,sid)
+                or blocks_renewal(check,sid) or not check.execute(
+                "SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()):
+            raise ValueError("Restricted key held or unavailable")
+        if not check.execute("""SELECT 1 FROM manual_renewal_attempts m
+            JOIN checkout_terms c ON c.checkout_id=m.checkout_id
+            WHERE c.payment_id=? AND c.telegram_id=? AND m.telegram_id=?
+              AND m.subscription_id=? AND m.state='registered'""",
+            (payment_id,owner,owner,sid)).fetchone():
+            raise ValueError("Explicit paid renewal binding required")
+        previous=check.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
+        if not isinstance(previous,(int,float)) or previous<0:
+            raise ValueError("Historical traffic unconfirmed")
+        servers=configured_servers(check)
+    assert_supported(api)
+    client,actual,used,rows,visible=_observe(api,key)
+    if (actual!=ids or not set(ids)&visible or not client["enable"]
+            or client["expiryTime"]!=expiry
+            or (client["totalGB"],client["limitIp"])!=(paid[2],paid[1])
+            or (paid[2] and used>=paid[2])):
+        raise ValueError("Restricted renewal requires unchanged active terms and visible membership")
+    saved=read_snapshot(api,key,ids,(paid[2],paid[1]),max(previous,used/1024**3),
+                        expiry,enabled=True,allow_legacy_traffic=True)
+    if not saved.get("traffic_only"):
+        raise ValueError("Restricted options require renewed confirmation")
+    _other_panels(key,servers,api_factory)
+    second,second_ids,second_used,second_rows,second_visible=_observe(api,key)
+    def stable(record):
+        return {k:v for k,v in record.items() if k not in ("expiryTime","updatedAt","updated_at")}
+    members=_member_records(rows,key,ids)
+    second_members=_member_records(second_rows,key,ids)
+    if (second_ids!=ids or not set(ids)&second_visible or second_used<used
+            or second["expiryTime"]!=expiry or stable(second)!=stable(client)
+            or second_members!=members):
+        raise ValueError("Restricted key changed during verification")
+    return key,ids,stable(second),{i:stable(v) for i,v in second_members.items()},second_used
+
+
 def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None, bonus=None, payment_id=None):
     if type(subscription_id) is not int or subscription_id<=0 or type(paid_days) is not int or paid_days<=0:
         raise ValueError("Invalid subscription or duration")
@@ -132,14 +189,22 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         """,(subscription_id,server_id)))
         api=api_factory(url=url,api_token=token)
         from inbound_policy import dynamic_enabled
+        restricted=None
         if dynamic_enabled():
             # Refuse an unlimited or unproven entitlement before any membership write.
             from subscription_expiry_evidence import matches
             candidate,_,_=client_state(api,email,uid,subid,allow_unattached=True)
             if candidate["expiryTime"]<=0 or not matches(db,subscription_id,end,candidate["expiryTime"],allow_legacy=auto is None):
                 raise ValueError("Local and panel subscription require reconciliation")
-            from dynamic_memberships import reconcile_locked
-            expected=reconcile_locked(path,subscription_id,owner,api,api_factory,now_ms(),renewing=True)
+            from historical_key_attestation import traffic_only
+            if payment_id is not None and traffic_only(db,subscription_id):
+                if not candidate["enable"] or candidate["expiryTime"]<=now_ms():
+                    raise ValueError("Restricted historical renewal requires an enabled unexpired key")
+                restricted=restricted_paid_snapshot(path,subscription_id,owner,payment_id,paid,end,
+                                                    candidate["expiryTime"],api,api_factory)
+            else:
+                from dynamic_memberships import reconcile_locked
+                expected=reconcile_locked(path,subscription_id,owner,api,api_factory,now_ms(),renewing=True)
         before,inbounds,used=client_state(api,email,uid,subid)
         old_ms=before["expiryTime"]
         from subscription_expiry_evidence import matches,next_end,record
@@ -174,7 +239,25 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             operation_id=bonus_reserve(path,bonus,now=now,target_ms=target_ms,server_id=server_id,
                 uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
-            if paid is not None and before["enable"] and (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
+            if restricted is not None:
+                if not before["enable"] or old_ms<=now or (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
+                    raise ValueError("Restricted key terms changed")
+                # Absolute, expiry-only update. Never attach, change limits or force enable.
+                changes={"expiryTime":target_ms}
+                fresh=restricted_paid_snapshot(path,subscription_id,owner,payment_id,paid,end,old_ms,api,api_factory)
+                if fresh[:4]!=restricted[:4] or fresh[4]<restricted[4]:
+                    raise ValueError("Restricted key changed before renewal")
+                if paid_limits(db,payment_id,owner,tariff_id,paid_days)!=paid:
+                    raise ValueError("Paid terms changed before restricted renewal")
+                endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
+                reply=api._request("POST",endpoint,changes,retries=1)
+                if not isinstance(reply,dict) or reply.get("success") is not True:
+                    raise ValueError("Restricted renewal outcome unconfirmed")
+                verify_paid_update(api,key,inbounds,before,used,changes)
+                after=restricted_paid_snapshot(path,subscription_id,owner,payment_id,paid,end,target_ms,api,api_factory)
+                if after[:4]!=fresh[:4] or after[4]<fresh[4]:
+                    raise ValueError("Restricted renewal changed historical settings")
+            elif paid is not None and before["enable"] and (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
                 # Active tariff transition: one absolute write; never add days twice.
                 changes={"expiryTime":target_ms,"totalGB":paid[2],"limitIp":paid[1]}
                 endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
