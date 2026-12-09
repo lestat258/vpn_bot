@@ -3,6 +3,7 @@ Never force enable. Direct panel-only blocks after expiry cannot be
 distinguished from quota enforcement by this API version.
 """
 import fcntl
+import logging
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -11,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 DAY_MS = 86400000
+LOG = logging.getLogger(__name__)
 
 
 def renewal_days(old_ms, now_ms, paid_days):
@@ -86,6 +88,58 @@ def verify_paid_update(api,key,ids,before,used,changes,*,reenable=False):
     return after,after_used
 
 
+# Keep the existing physical table name for Hotfix V2 rollback compatibility.
+# Every paid renewal, irrespective of how a key was issued, uses this journal.
+def paid_renewal_held(db, sid, payment_id=None):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restricted_paid_renewal_ops'").fetchone():
+        return False
+    return bool(db.execute("""SELECT 1 FROM restricted_paid_renewal_ops r
+        LEFT JOIN payment_processing p ON p.payment_id=r.payment_id
+        WHERE r.payment_id=? OR (r.subscription_id=? AND
+             (r.state<>'local_done' OR COALESCE(p.vpn_state,'')<>'done')) LIMIT 1""",
+        (payment_id,sid)).fetchone())
+
+
+def reserve_paid_renewal(db,payment_id,sid,owner,old_ms,target_ms,tariff_id,days,paid):
+    """Commit one durable intent before any paid term write."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS restricted_paid_renewal_ops(
+            payment_id TEXT PRIMARY KEY, subscription_id INTEGER NOT NULL,
+            telegram_id INTEGER NOT NULL, original_expiry_ms INTEGER NOT NULL,
+            target_expiry_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('prepared','local_done')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        if paid_renewal_held(db,sid,payment_id):
+            raise ValueError("Paid renewal awaits reconciliation")
+        if paid_limits(db,payment_id,owner,tariff_id,days)!=paid:
+            raise ValueError("Paid terms changed before renewal")
+        db.execute("""INSERT INTO restricted_paid_renewal_ops
+            (payment_id,subscription_id,telegram_id,original_expiry_ms,target_expiry_ms,state)
+            VALUES(?,?,?,?,?,'prepared')""",(payment_id,sid,owner,old_ms,target_ms))
+
+
+def paid_write(api,endpoint,payload,readback,*,stage,delays=(0,0.3,1,2)):
+    """Send exactly one POST; retry only independent read-after-write verification."""
+    try:
+        reply=api._request("POST",endpoint,payload,retries=1)
+        if not isinstance(reply,dict) or reply.get("success") is not True:
+            LOG.warning("Paid renewal acknowledgment uncertain stage=%s",stage)
+    except Exception as exc:
+        LOG.warning("Paid renewal acknowledgment error stage=%s error=%s",stage,type(exc).__name__)
+    last=None
+    for attempt,delay in enumerate(delays,1):
+        if delay:
+            time.sleep(delay)
+        try:
+            return readback()
+        except Exception as exc:
+            last=exc
+            LOG.warning("Paid renewal readback stage=%s attempt=%s error=%s",stage,attempt,type(exc).__name__)
+    raise ValueError("Paid renewal outcome requires reconciliation") from last
+
+
 def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None, bonus=None, payment_id=None):
     if type(subscription_id) is not int or subscription_id<=0 or type(paid_days) is not int or paid_days<=0:
         raise ValueError("Invalid subscription or duration")
@@ -104,6 +158,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Subscription is blocked for renewal by a refund")
         if pending(db,subscription_id):
             raise ValueError("Automatic renewal awaits reconciliation")
+        if paid_renewal_held(db,subscription_id,payment_id):
+            raise ValueError("Paid renewal awaits reconciliation")
         from expired_key_restore import state as archive_state
         if archive_state(db,subscription_id)=="archived":
             raise ValueError("Archived key requires explicit verified paid restoration")
@@ -174,33 +230,24 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             operation_id=bonus_reserve(path,bonus,now=now,target_ms=target_ms,server_id=server_id,
                 uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
-            if paid is not None and before["enable"] and (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
-                # Active tariff transition: one absolute write; never add days twice.
-                changes={"expiryTime":target_ms,"totalGB":paid[2],"limitIp":paid[1]}
+            if paid is not None:
+                reserve_paid_renewal(db,payment_id,subscription_id,owner,old_ms,target_ms,tariff_id,paid_days,paid)
+                LOG.info("Paid renewal intent recorded sid=%s",subscription_id)
                 endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
-                reply=api._request("POST",endpoint,changes,retries=1)
-                if not isinstance(reply,dict) or reply.get("success") is not True:
-                    raise ValueError("Paid renewal outcome unconfirmed")
-                verify_paid_update(api,key,inbounds,before,used,changes)
-            else:
-                reply=api._request("POST","/panel/api/clients/bulkAdjust",
-                                   {"emails":[email],"addDays":adjustment},retries=1)
-                if (not reply or reply.get("success") is not True
-                        or (reply.get("obj") or {}).get("adjusted")!=1):
-                    raise ValueError("Renewal not confirmed; manual reconciliation required")
-                if paid is None:
-                    after,after_ids,after_used=client_state(api,email,uid,subid)
-                    if (after["expiryTime"]!=target_ms or after["enable"] is not True
-                            or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
-                        raise ValueError("Renewal not confirmed; manual reconciliation required")
-                    if auto is not None and (type(after.get("limitIp")) is not int
-                            or after["limitIp"]!=before["limitIp"] or type(after_used) is not int
-                            or after_used<used):
-                        raise ValueError("Automatic renewal IP limit or usage changed")
+                if before["enable"]:
+                    # Same absolute update for every active key, with or without a tariff transition.
+                    changes={"expiryTime":target_ms}
+                    if (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
+                        changes.update(totalGB=paid[2],limitIp=paid[1])
+                    paid_write(api,endpoint,changes,
+                        lambda:verify_paid_update(api,key,inbounds,before,used,changes),
+                        stage="terms")
                 else:
-                    # Keep the existing expiry reactivation rules. Never force enable.
-                    after,after_used=verify_paid_update(api,key,inbounds,before,used,
-                        {"expiryTime":target_ms},reenable=not before["enable"])
+                    # Preserve expiry reactivation semantics; never force enable.
+                    after,after_used=paid_write(api,"/panel/api/clients/bulkAdjust",
+                        {"emails":[email],"addDays":adjustment},
+                        lambda:verify_paid_update(api,key,inbounds,before,used,
+                            {"expiryTime":target_ms},reenable=True),stage="reactivation")
                     changes={field:value for field,value in
                              {"totalGB":paid[2],"limitIp":paid[1]}.items()
                              if after[field]!=value}
@@ -209,11 +256,24 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                             raise ValueError("Purchased traffic cap depleted")
                         if paid_limits(db,payment_id,owner,tariff_id,paid_days)!=paid:
                             raise ValueError("Paid terms changed after expiry update")
-                        endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
-                        reply=api._request("POST",endpoint,changes,retries=1)
-                        if not isinstance(reply,dict) or reply.get("success") is not True:
-                            raise ValueError("Paid limit update outcome unconfirmed")
-                        verify_paid_update(api,key,inbounds,after,after_used,changes)
+                        paid_write(api,endpoint,changes,
+                            lambda:verify_paid_update(api,key,inbounds,after,after_used,changes),
+                            stage="limits")
+                LOG.info("Paid renewal panel confirmed sid=%s",subscription_id)
+            else:
+                reply=api._request("POST","/panel/api/clients/bulkAdjust",
+                                   {"emails":[email],"addDays":adjustment},retries=1)
+                if (not reply or reply.get("success") is not True
+                        or (reply.get("obj") or {}).get("adjusted")!=1):
+                    raise ValueError("Renewal not confirmed; manual reconciliation required")
+                after,after_ids,after_used=client_state(api,email,uid,subid)
+                if (after["expiryTime"]!=target_ms or after["enable"] is not True
+                        or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
+                    raise ValueError("Renewal not confirmed; manual reconciliation required")
+                if auto is not None and (type(after.get("limitIp")) is not int
+                        or after["limitIp"]!=before["limitIp"] or type(after_used) is not int
+                        or after_used<used):
+                    raise ValueError("Automatic renewal IP limit or usage changed")
             new_end=next_end(end,old_ms,target_ms)
             with db:
                 if paid is not None and paid_limits(db,payment_id,owner,tariff_id,paid_days)!=paid:
@@ -231,9 +291,18 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                 record(db,subscription_id,new_end.isoformat(),target_ms,"renewal")
                 if paid is not None:
                     store_paid_limits(db,subscription_id,paid,paid_days)
+                    finished=db.execute("""UPDATE restricted_paid_renewal_ops
+                        SET state='local_done',updated_at=CURRENT_TIMESTAMP
+                        WHERE payment_id=? AND subscription_id=? AND state='prepared'
+                          AND original_expiry_ms=? AND target_expiry_ms=?""",
+                        (payment_id,subscription_id,old_ms,target_ms))
+                    if finished.rowcount!=1:
+                        raise ValueError("Paid renewal journal changed")
                 if operation_id is not None:
                     (bonus_complete if bonus is not None else complete)(db,operation_id,subscription_id,server_id,inbounds)
-        except Exception:
+        except Exception as exc:
+            if paid is not None:
+                LOG.error("Paid renewal requires review sid=%s error=%s",subscription_id,type(exc).__name__)
             if operation_id is not None:
                 try:
                     (bonus_review if bonus is not None else review)(path,operation_id)
