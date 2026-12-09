@@ -42,6 +42,10 @@ class DeferredRenewalCheckout(ReservationBusy):
     """A verified renewal already waits for fulfillment; never offer another invoice."""
 
 
+class RenewalUnavailable(ValueError):
+    """Read-only renewal eligibility failed; no invoice may be offered."""
+
+
 class CheckoutResult(tuple):
     """Preserve the three-value checkout API while exposing the exact provider ID."""
     def __new__(cls, first, second, url, payment_id):
@@ -64,13 +68,24 @@ def _locked_checkout(path,provider,checkout_id,owner,tariff_id,name,price,userna
         from refund_access import blocks_renewal
         with renewal_lock(path,subscription_id):
             with closing(sqlite3.connect(path)) as db:
-                from payment_ledger import deferred_renewal_pending
-                if deferred_renewal_pending(db,owner,subscription_id):
+                from payment_ledger import deferred_renewal_pending, unresolved_paid_renewal
+                if deferred_renewal_pending(db,owner,subscription_id) or unresolved_paid_renewal(db,owner,subscription_id):
                     raise DeferredRenewalCheckout("Verified renewal already awaiting fulfillment")
                 if pending(db,subscription_id) or manual_attempt_pending(db,subscription_id):
                     raise ReservationBusy("Renewal awaits reconciliation")
                 if blocks_renewal(db,subscription_id):
                     raise ReservationBusy("Subscription refund awaits reconciliation or access is disabled")
+            from tariff_schedule import apply_due
+            from subscription_renewal import restricted_checkout_preflight, restricted_renewal_hold
+            apply_due(path)
+            try:
+                with closing(sqlite3.connect(path)) as db:
+                    restricted_renewal_hold(db,subscription_id,None)
+                restricted_checkout_preflight(path,subscription_id,owner,tariff_id)
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("Renewal checkout preflight refused sid=%s error=%s",subscription_id,type(exc).__name__)
+                raise RenewalUnavailable("Renewal preflight unavailable") from exc
             return _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,
                                     action=action,subscription_id=subscription_id,full_price_token=full_price_token)
     return _create_checkout(path,provider,checkout_id,owner,tariff_id,name,price,username,
