@@ -8,6 +8,7 @@ import sqlite3
 import os
 import sys
 import importlib
+import tempfile
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
@@ -32,13 +33,16 @@ class TestVPNService(unittest.TestCase):
 
     def setUp(self):
         """Подготовка перед каждым тестом"""
-        self.temp_db = create_test_db()
+        folder=tempfile.TemporaryDirectory(prefix="vpn-service-test-")
+        self.addCleanup(folder.cleanup)
+        source=create_test_db()
+        self.temp_db=str(Path(folder.name)/"test.db")
+        os.replace(source,self.temp_db)
 
-        # Патчим DB_PATH на тестовую БД
+        # Both DB and operation locks are private to this test.
         self.db_patch = patch('services.vpn_service.DB_PATH', self.temp_db)
         self.db_patch.start()
         self.addCleanup(self.db_patch.stop)
-        self.addCleanup(lambda: Path(self.temp_db).unlink(missing_ok=True))
 
         # Создаем тестового пользователя
         self.user_id = create_test_user(self.temp_db)
