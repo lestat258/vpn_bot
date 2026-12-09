@@ -38,11 +38,51 @@ def deferred_renewal_pending(db,owner,sid):
         (owner,WAITING_ROUTES+str(sid),sid) if has_outbox else (owner,WAITING_ROUTES+str(sid))).fetchone())
 
 
+def unresolved_paid_renewal(db,owner,sid):
+    """Exact bound renewal; unrelated verified orders do not block this key."""
+    if type(owner) is not int or type(sid) is not int or min(owner,sid)<=0:
+        return False
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"payments","payment_processing"}<=tables:
+        return False
+    if not {"payment_state","vpn_state","refund_state","is_legacy"}<={r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        return False
+    clauses=[]
+    params=[owner]
+    if {"manual_renewal_attempts","checkout_terms"}<=tables:
+        clauses.append("""EXISTS(SELECT 1 FROM manual_renewal_attempts m
+            JOIN checkout_terms c ON c.checkout_id=m.checkout_id
+            WHERE c.payment_id=p.payment_id AND m.subscription_id=?
+            AND m.telegram_id=p.telegram_id AND c.telegram_id=p.telegram_id
+            AND c.tariff_id=p.tariff_id)""")
+        params.append(sid)
+    if "restricted_paid_renewal_ops" in tables:
+        clauses.append("""EXISTS(SELECT 1 FROM restricted_paid_renewal_ops r
+            WHERE r.payment_id=p.payment_id AND r.subscription_id=?
+            AND r.telegram_id=p.telegram_id)""")
+        params.append(sid)
+    if "promo_reservations" in tables:
+        clauses.append("""EXISTS(SELECT 1 FROM promo_reservations r
+            WHERE r.payment_id=p.payment_id AND r.action='renew'
+            AND r.subscription_id=? AND r.telegram_id=p.telegram_id
+            AND r.tariff_id=p.tariff_id)""")
+        params.append(sid)
+    if not clauses:
+        return False
+    return bool(db.execute("""SELECT 1 FROM payments p
+        JOIN payment_processing j ON j.payment_id=p.payment_id
+        WHERE p.telegram_id=? AND p.status='pending' AND p.tariff_id>0
+        AND p.amount_rub>0 AND j.payment_state='verified'
+        AND j.vpn_state IN ('not_started','processing','needs_review')
+        AND j.refund_state='none' AND j.is_legacy=0 AND ("""+
+        " OR ".join(clauses)+") LIMIT 1",params).fetchone())
+
+
 def waiting_renewal(path,owner,sid):
     from contextlib import closing
     from pathlib import Path
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
-        return deferred_renewal_pending(db,owner,sid)
+        return deferred_renewal_pending(db,owner,sid) or unresolved_paid_renewal(db,owner,sid)
 
 
 class PaymentLedger:
