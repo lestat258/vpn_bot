@@ -107,9 +107,9 @@ def _issuance_target(owner, server_id):
         return email, server, validate_subscription_base(base) if base else ""
 
 
-def _renew(subscription_id, days, tariff_id):
+def _renew(subscription_id, days, tariff_id, payment_id=None):
     from subscription_renewal import renew_subscription
-    return renew_subscription(DB_PATH, subscription_id, days, tariff_id, XUIClient)
+    return renew_subscription(DB_PATH, subscription_id, days, tariff_id, XUIClient,payment_id=payment_id)
 
 
 class VPNService:
@@ -216,12 +216,12 @@ class VPNService:
     async def extend_subscription(
         subscription_id: int,
         days_to_add: int,
-        tariff_id: Optional[int] = None
+        tariff_id: Optional[int] = None, *, payment_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Продлевает существующую подписку"""
         from inbound_policy import RenewalDeferred
         try:
-            new_end = await asyncio.to_thread(_renew, subscription_id, days_to_add, tariff_id)
+            new_end = await asyncio.to_thread(_renew, subscription_id, days_to_add, tariff_id, payment_id)
             return {'success': True, 'new_end_date': new_end}
         except RenewalDeferred:
             return {'success': False, 'deferred': 'no_visible_routes'}

@@ -201,7 +201,7 @@ async def _execute_order(db_path, vpn_api, payment_id, owner, tariff_id, terms, 
             result = await vpn_api.restore_expired_subscription(subscription_id=sid, telegram_id=owner,
                         payment_id=payment_id, days_to_add=days, tariff_id=tariff_id)
         else:
-            result = await vpn_api.extend_subscription(subscription_id=sid, days_to_add=days, tariff_id=tariff_id)
+            result = await vpn_api.extend_subscription(subscription_id=sid, days_to_add=days, tariff_id=tariff_id, payment_id=payment_id)
     if (action=="renew" and explicit not in (None,"") and sid is not None
             and isinstance(result,dict) and result.get("success") is False
             and result.get("deferred")=="no_visible_routes"):

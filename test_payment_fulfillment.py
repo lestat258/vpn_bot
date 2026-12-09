@@ -27,6 +27,7 @@ class FakeVpn:
 
     async def extend_subscription(self, **kwargs):
         self.extend_count += 1
+        self.extend_args=kwargs
         if self.raise_error:
             raise TimeoutError('Unknown remote result')
         if self.fail:
@@ -210,6 +211,7 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         vpn = FakeVpn()
         self.assertTrue(await self.run_payment('renew1', self.payload('renew1','renew',7), vpn))
         self.assertEqual(vpn.extend_count, 1)
+        self.assertEqual(vpn.extend_args['payment_id'],'renew1')
         self.assertEqual(vpn.create_count, 0)
         self.assertEqual(self.row('renew1'), ('paid', 'done', 7))
         self.assertIn('<b>Подписка продлена!</b>', self.messages[0][1])
