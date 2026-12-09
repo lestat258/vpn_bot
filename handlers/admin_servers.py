@@ -342,7 +342,7 @@ async def inbound_visibility_refresh(callback: types.CallbackQuery):
                     "UNVERIFIED":"Состав панелей не подтверждён."}.get(status,"Синхронизация не подтверждена.")
     except Exception:
         notice="Синхронизация не подтверждена. Проверьте карточку и журнал."
-    from screen_navigation import is_current_screen
+    from form_navigation import is_current_screen
     if is_current_screen(callback.message,callback.message.message_id):
         await _visibility_screen(callback,server_id,notice=notice,selected=inbound_id)
 
