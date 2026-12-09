@@ -110,13 +110,22 @@ async def user_detail(request: Request, telegram_id: int):
 
 # ============ ДОБАВЛЕНИЕ КЛЮЧА ============
 
-def key_issue_page(request, telegram_id, *, plan=None, token=None, error=None, status=200):
+def key_form_values(form):
+    """Retain bounded, untrusted text for rendering only; never authorize issuance."""
+    result={}
+    for name,limit in (("tariff_id",20),("days",20),("traffic_gb",30),("ip_limit",20)):
+        value=form.get(name,"")
+        result[name]=value[:limit] if isinstance(value,str) else ""
+    return result
+
+
+def key_issue_page(request, telegram_id, *, plan=None, token=None, error=None, status=200, values=None):
     with closing(sqlite3.connect(DB_PATH)) as db:
         tariffs = admin_tariffs(db)
     return templates.TemplateResponse("add_key.html", {
         "request": request, "telegram_id": telegram_id, "tariffs": tariffs,
         "csrf": key_previews.csrf(request.cookies["session_id"]),
-        "plan": plan, "confirm_token": token, "error": error,
+        "plan": plan, "confirm_token": token, "error": error, "values": values or {},
     }, status_code=status, headers={"Cache-Control": "no-store"})
 
 
@@ -144,7 +153,7 @@ async def add_key_submit(request: Request, telegram_id: int):
     except (ValueError, TypeError, OverflowError):
         return key_issue_page(request, telegram_id,
                               error="Проверьте пользователя, тариф и введённые параметры.",
-                              status=400)
+                              status=400, values=key_form_values(form))
     return key_issue_page(request, telegram_id, plan=plan, token=token)
 
 
@@ -185,6 +194,11 @@ async def add_key_confirm(request: Request, telegram_id: int):
         return key_issue_page(request, telegram_id,
                               error="Подтверждение устарело. Создайте новый предпросмотр.",
                               status=409)
+    if form.get("revise")=="yes":
+        owner,tariff,(days,traffic,ip)=plan
+        return key_issue_page(request,telegram_id,values={
+            "tariff_id":str(tariff[0]),"days":str(days),
+            "traffic_gb":str(traffic),"ip_limit":str(ip)})
     from services import vpn_service
     try:
         result = await issue(DB_PATH, plan, vpn_service)
@@ -204,11 +218,11 @@ async def add_key_confirm(request: Request, telegram_id: int):
 
 # ============ ИЗМЕНЕНИЕ ПАРАМЕТРОВ КЛЮЧА ============
 
-def key_edit_page(request, telegram_id, sub_id, *, snapshot=None, plan=None, token=None, error=None, status=200):
+def key_edit_page(request, telegram_id, sub_id, *, snapshot=None, plan=None, token=None, error=None, status=200, values=None):
     return templates.TemplateResponse("edit_key.html", {
         "request": request, "telegram_id": telegram_id, "sub_id": sub_id,
         "csrf": edit_previews.csrf(request.cookies["session_id"]),
-        "snapshot": snapshot, "plan": plan, "confirm_token": token, "error": error,
+        "snapshot": snapshot, "plan": plan, "confirm_token": token, "error": error, "values": values or {},
     }, status_code=status, headers={"Cache-Control": "no-store"})
 
 
@@ -236,15 +250,20 @@ async def edit_key_preview(request: Request, telegram_id: int, sub_id: int):
         return PlainTextResponse("Invalid CSRF token", status_code=403)
     from admin_key_edit import read, prepare
     from xui_client import XUIClient
+    snapshot=None
     try:
         snapshot = await asyncio.to_thread(read, DB_PATH, sub_id, telegram_id, XUIClient)
         if form.get("fingerprint") != snapshot["fingerprint"]:
             raise ValueError("Stale form")
+    except Exception as exc:
+        LOG.warning("Key edit snapshot rejected: %s",type(exc).__name__)
+        return key_edit_page(request,telegram_id,sub_id,error="Состояние ключа изменилось или не подтверждено. Откройте форму заново.",status=409)
+    try:
         plan = prepare(snapshot, str(form.get("days","")), str(form.get("traffic_gb","")), str(form.get("ip_limit","")))
         token = edit_previews.create(session, (telegram_id, sub_id, plan))
-    except Exception as exc:
-        LOG.warning("Key edit preview rejected: %s",type(exc).__name__)
-        return key_edit_page(request,telegram_id,sub_id,error="Проверьте параметры и состояние ключа. Откройте форму заново.",status=409)
+    except (ValueError,TypeError,OverflowError):
+        return key_edit_page(request,telegram_id,sub_id,snapshot=snapshot,
+            values=key_form_values(form),error="Проверьте введённые параметры.",status=400)
     return key_edit_page(request,telegram_id,sub_id,snapshot=snapshot,plan=plan,token=token)
 
 
@@ -262,6 +281,10 @@ async def edit_key_confirm(request: Request, telegram_id: int, sub_id: int):
         _, target_id, plan=edit_previews.take(session,form.get("confirm_token",""),telegram_id)
         if target_id!=sub_id:
             raise ValueError("Key changed")
+        if form.get("revise")=="yes":
+            return key_edit_page(request,telegram_id,sub_id,snapshot=plan["snapshot"],values={
+                "days":"/skip" if plan["issued_days"] is None else str(plan["issued_days"]),
+                "traffic_gb":str(plan["traffic_gb"]),"ip_limit":str(plan["ip_limit"])})
         result=await asyncio.to_thread(apply,DB_PATH,plan,XUIClient)
     except Exception as exc:
         LOG.warning("Key edit rejected: %s",type(exc).__name__)
