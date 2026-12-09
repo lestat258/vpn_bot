@@ -47,7 +47,7 @@ jobs:
             test_expired_key_archive test_expired_key_restore test_historical_attestation \
             test_admin_key_removal test_admin_key_edit test_subscription_traffic \
             test_key_inventory test_manual_key_terms test_orphan_key_removal \
-            test_batch_key_recovery test_sync_admin test_web_key_issue
+            test_batch_key_recovery test_sync_admin test_web_key_issue test_inbound_visibility
       - name: Run new isolated regression modules
         shell: bash
         run: |
