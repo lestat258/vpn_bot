@@ -308,7 +308,67 @@ def sync_historical_traffic(path,sid,owner,api_factory,expected_servers):
         return "MATCH_HISTORICAL"
 
 
-def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
+def _refresh_memberships(path,api_factory,selected,inventory,local,removed,servers,visible,complete):
+    """Reuse the lifecycle lock and guarded attach, without general repairs."""
+    server_id,inbound_id=selected
+    result=dict(status="OK",added=0,already=0,skipped=0,review=0)
+    if not complete:
+        result["status"]="UNVERIFIED"
+        return result
+    if inbound_id not in visible.get(server_id,set()):
+        result["status"]="NOT_VISIBLE"
+        return result
+    from historical_key_attestation import confirmed_target
+    from dynamic_memberships import reconcile_locked
+    from refund_access import access_refund_hold
+    for item in inventory:
+        sid=item["subscription_id"]
+        row=local[sid]
+        if row["server_id"]!=server_id:
+            continue
+        if sid in removed or row["is_active"]!=1 or item["status"]!="MATCH_MANAGED":
+            result["skipped"]+=1
+            continue
+        if inbound_id in item["inbounds"]:
+            result["already"]+=1
+            continue
+        with renewal_lock(path,sid):
+            with closing(sqlite3.connect(path,timeout=10)) as db:
+                db.row_factory=sqlite3.Row
+                try:
+                    if configured_servers(db)!=servers or setting(db,"lifecycle_sync_enabled")=="false":
+                        result["status"]="UNVERIFIED"
+                        return result
+                    key,_=confirmed_target(db,sid,row["telegram_id"],allow_traffic_only=True)
+                    expiry=reference(db,sid,key["end_date"])
+                    if (expiry is None or (expiry and expiry<=time.time_ns()//1000000)
+                            or membership_held(db,sid) or access_refund_hold(db,sid)):
+                        raise ValueError("Held or expired")
+                except ValueError:
+                    result["skipped"]+=1
+                    continue
+            api=api_factory(url=key["url"],api_token=key["api_token"])
+            try:
+                # The guarded attach rechecks live visibility, identity and terms.
+                ids=reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
+                                     time.time_ns()//1000000,only_inbound=inbound_id)
+                if inbound_id not in ids:
+                    raise ValueError("Membership unconfirmed")
+                result["added"]+=1
+            except Exception:
+                result["review"]+=1
+            finally:
+                api.session.close()
+    if result["review"]:
+        result["status"]="PARTIAL"
+    return result
+
+
+def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership_target=None):
+    if membership_target is not None and (manual or repair_cycle or
+            not isinstance(membership_target,tuple) or len(membership_target)!=2 or
+            any(type(i) is not int or i<=0 for i in membership_target)):
+        raise ValueError("Invalid targeted membership refresh")
     if api_factory is None:
         from xui_client import XUIClient
         api_factory=XUIClient
@@ -370,6 +430,10 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                                  and len(missing_rows)==len(unassigned_legacy))
         inventory,unlinked=classify(rows,snapshots)
         local={r["id"]:r for r in rows}
+        if membership_target is not None:
+            if not dynamic:
+                return {"status":"DISABLED"}
+            return _refresh_memberships(path,api_factory,membership_target,inventory,local,removed,servers,visible_by_server,membership_complete)
         details=[]
         recovered=0
         membership_synced=0

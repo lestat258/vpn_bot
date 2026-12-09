@@ -129,6 +129,32 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual({k:v for k,v in self.client.items() if k!="expiryTime"},
                          {k:v for k,v in before.items() if k!="expiryTime"})
 
+    def test_targeted_refresh_only_selected_route_and_no_other_repairs(self):
+        self.catalog[8]=(True,False)
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,membership_target=(2,5))
+            self.assertEqual(report,dict(status="OK",added=1,already=0,skipped=0,review=0))
+            again=run_cycle(self.path,self.f.factory,membership_target=(2,5))
+            self.assertEqual(again["already"],1)
+            self.assertEqual(again["added"],0)
+            self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,6))["status"],"NOT_VISIBLE")
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual(self.client,before)
+        self.assertEqual([x[1] for x in self.writes],[{"inboundIds":[5]}])
+
+    def test_targeted_refresh_disabled_or_busy_does_not_write(self):
+        import fcntl
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.path.with_name(".lifecycle-sync.lock").open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,5))["status"],"BUSY")
+            with sqlite3.connect(self.path) as db:
+                db.execute("INSERT INTO settings VALUES('lifecycle_sync_enabled','false')")
+            self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,5))["status"],"DISABLED")
+        self.assertFalse(self.writes)
+
     def test_scheduler_attaches_without_enabling_other_repairs(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE settings SET value='false' WHERE key='lifecycle_repair_enabled'")

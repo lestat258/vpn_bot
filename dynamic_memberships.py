@@ -134,7 +134,7 @@ def _restricted_preflight(api,key,tracked,actual,client,rows,add,limits,previous
     return members,options,flow
 
 
-def _plan(tracked,actual,rows,visible):
+def _plan(tracked,actual,rows,visible,only_inbound=None):
     existing={r["id"] for r in rows}
     tracked=set(tracked)
     actual=set(actual)
@@ -147,6 +147,13 @@ def _plan(tracked,actual,rows,visible):
     # is not evidence that the inbound itself was deleted.
     if (tracked & existing) - (actual | visible):
         raise MembershipReview("Existing non-public membership changed")
+    if only_inbound is not None:
+        if only_inbound not in visible:
+            raise MembershipReview("Selected inbound is no longer visible")
+        # A targeted refresh cannot repair missing memberships elsewhere.
+        if (tracked & existing) - (actual | {only_inbound}):
+            raise MembershipReview("Another recorded membership is missing")
+        visible={only_inbound}
     return tuple(sorted(visible-actual)),tuple(sorted(actual|visible))
 
 
@@ -169,7 +176,7 @@ def _other_panels(key,servers,api_factory):
             api.session.close()
 
 
-def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
+def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False,only_inbound=None):
     """Update memberships, never extend expiry or force enable.
 
     A single attach request is journaled before sending. Ambiguous writes
@@ -197,14 +204,14 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
         raise MembershipReview("Traffic decreased")
     if not visible and renewing:
         raise RenewalDeferred("No visible routes before renewal")
-    add,desired=_plan(tracked,actual,rows,visible)
+    add,desired=_plan(tracked,actual,rows,visible,only_inbound)
     if not add and actual==tracked:
         return actual
     restricted_evidence=_restricted_preflight(api,key,tracked,actual,before,rows,add,limits,previous,used) if restricted else None
     _other_panels(key,servers,api_factory)
     second,second_ids,second_used,second_rows,second_visible=_observe(api,key)
     if (_signature(second)!=_signature(before) or second_ids!=actual or second_used<used
-            or _plan(tracked,second_ids,second_rows,second_visible)!=(add,desired)):
+            or _plan(tracked,second_ids,second_rows,second_visible,only_inbound)!=(add,desired)):
         raise MembershipReview("Panel changed before synchronization")
     if restricted and _restricted_preflight(api,key,tracked,second_ids,second,second_rows,add,limits,previous,second_used)!=restricted_evidence:
         raise MembershipReview('Historical options changed before synchronization')
@@ -229,7 +236,8 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False):
                 raise MembershipReview("Node propagation pending")
         after,ids,new_used,final_rows,final_visible=_observe(api,key)
         if (_signature(after)!=_signature(before) or ids!=desired or new_used<second_used
-                or not final_visible <= set(ids)):
+                or (not final_visible <= set(ids) if only_inbound is None else
+                    only_inbound not in final_visible or only_inbound not in ids)):
             raise MembershipReview("Membership or client terms unconfirmed")
         if restricted:
             from expired_key_archive import legacy_options,read_snapshot
