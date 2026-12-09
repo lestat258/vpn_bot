@@ -105,6 +105,21 @@ def _member_records(rows,key,ids):
     return records
 
 
+def _legacy_options_match(item,global_options):
+    """3X-UI stores group on the shared record; old inbound JSON can omit it.
+
+    Only absent/empty local group is tolerated. An explicit different group,
+    or any auth/password mismatch, remains a conflict. The shared record and
+    original inbound records must still be unchanged after attachment.
+    """
+    from expired_key_archive import legacy_options
+    options=legacy_options(item)
+    expected=dict(global_options)
+    if "group" not in options:
+        expected.pop("group",None)
+    return options==expected
+
+
 def _restricted_preflight(api,key,tracked,actual,client,rows,add,limits,previous,used):
     """Narrow attach-only permission, never a restoration or full attestation."""
     from expired_key_archive import read_snapshot,legacy_options
@@ -120,13 +135,13 @@ def _restricted_preflight(api,key,tracked,actual,client,rows,add,limits,previous
     if not options or any(v!=v.strip() for v in options.values()):
         raise MembershipReview("Historical options not canonical")
     members=_member_records(rows,key,actual)
-    # Attach uses effective Flow and a shared client record. Only identical
-    # options on current routes and identical Flow capability are supported.
+    # Attach uses effective Flow and a shared client record. Old inbound JSON
+    # may omit the global group, but explicit conflicts remain prohibited.
     flow=client.get("flow")
     if flow not in ("",VISION_FLOW):
         raise MembershipReview("Historical Flow not supported")
     for iid,item in members.items():
-        if legacy_options(item)!=options or item.get("flow")!=flow:
+        if not _legacy_options_match(item,options) or item.get("flow")!=flow:
             raise MembershipReview("Historical per-inbound options differ")
     for row in rows:
         if row["id"] in add and vision_allowed(row)!=(flow==VISION_FLOW):
@@ -240,11 +255,11 @@ def reconcile_locked(path,sid,owner,api,api_factory,now,*,renewing=False,only_in
                     only_inbound not in final_visible or only_inbound not in ids)):
             raise MembershipReview("Membership or client terms unconfirmed")
         if restricted:
-            from expired_key_archive import legacy_options,read_snapshot
+            from expired_key_archive import read_snapshot
             members,options,flow=restricted_evidence
             final_members=_member_records(final_rows,key,ids)
             if any(final_members.get(i)!=record for i,record in members.items()) or any(
-                    legacy_options(final_members[i])!=options or final_members[i].get('flow')!=flow for i in add):
+                    not _legacy_options_match(final_members[i],options) or final_members[i].get('flow')!=flow for i in add):
                 raise MembershipReview('Historical inbound settings changed')
             saved=read_snapshot(api,key,ids,limits,new_used/1024**3,expiry,enabled=True,allow_legacy_traffic=True)
             if not saved.get('traffic_only'):

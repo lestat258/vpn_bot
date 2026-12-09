@@ -243,6 +243,73 @@ class DynamicTests(unittest.TestCase):
                 confirmed_target(db,1,10)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM historical_key_attestations").fetchone()[0],0)
 
+    def group_only_setup(self):
+        self.restricted_setup()
+        self.client.update(group="Historical",auth="",password="")
+        original=self.rows
+        def rows():
+            result=original()
+            for row in result:
+                if row["id"] in (3,4):
+                    for client in row["settings"]["clients"]:
+                        if client["email"]==self.client["email"]:
+                            client.pop("group",None)
+            return result
+        self.rows=rows
+
+    def test_global_group_only_attaches_without_rewriting_old_routes(self):
+        from historical_key_attestation import confirmed_target,traffic_only
+        self.group_only_setup()
+        before=dict(self.client)
+        old={r["id"]:r["settings"] for r in self.rows() if r["id"] in (3,4)}
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            self.assertEqual(self.sync(),(3,4,5))
+            self.assertEqual(self.sync(),(3,4,5))
+        self.assertEqual(self.client,before)
+        self.assertEqual({r["id"]:r["settings"] for r in self.rows() if r["id"] in (3,4)},old)
+        self.assertEqual(len(self.writes),1)
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            self.assertTrue(traffic_only(db,1))
+            self.assertEqual(confirmed_target(db,1,10,allow_traffic_only=True)[1],(3,4,5))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM historical_key_attestations").fetchone()[0],0)
+
+    def test_group_only_exception_does_not_allow_explicit_group_or_credential_conflicts(self):
+        self.group_only_setup()
+        original=self.rows
+        for field,value in (("group","Other"),("auth","different"),("password","different")):
+            with self.subTest(field=field):
+                def rows():
+                    result=original()
+                    for row in result:
+                        if row["id"]==3:
+                            row["settings"]["clients"][0][field]=value
+                    return result
+                self.rows=rows
+                with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+                    with self.assertRaises(MembershipReview):
+                        self.sync()
+                self.assertFalse(self.writes)
+
+    def test_group_only_exception_still_rejects_changes_to_old_records(self):
+        self.group_only_setup()
+        original=self.rows
+        def rows():
+            result=original()
+            if 5 in self.ids:
+                for row in result:
+                    if row["id"]==3:
+                        row["settings"]["clients"][0]["group"]="Historical"
+            return result
+        self.rows=rows
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(MembershipReview):
+                self.sync()
+        self.assertEqual(len(self.writes),1)
+        self.assertEqual(self.tracked(),[3,4])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM lifecycle_sync_edits WHERE operation='membership'").fetchone(),("review",))
+
     def test_restricted_attach_blocks_incompatible_flow_and_renewal(self):
         self.restricted_setup()
         original=self.rows
