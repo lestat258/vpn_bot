@@ -14,6 +14,7 @@ from payment_admin_view import load_journal
 from payment_admin_check import check_order, reconcile_order
 from payment_mode import mode
 from payment_receipt_resend import resend_order
+from payment_receipt_link import link_order
 from .auth import check_auth
 
 payments_router = APIRouter(tags=["payments"])
@@ -69,6 +70,7 @@ async def payments_page(request: Request):
 @payments_router.get("/payments/{order_id}/check", include_in_schema=False)
 @payments_router.get("/payments/{order_id}/resend", include_in_schema=False)
 @payments_router.get("/payments/{order_id}/reconcile", include_in_schema=False)
+@payments_router.get("/payments/{order_id}/link-receipt", include_in_schema=False)
 async def payment_action_bookmark(request: Request, order_id: int):
     # A bookmark or refresh must never execute a check or resend.
     response = RedirectResponse("/payments" if check_auth(request) else "/", status_code=303)
@@ -164,6 +166,24 @@ async def reconcile_payment(request: Request, order_id: int):
         except Exception as exc:
             logging.getLogger(__name__).warning("Renewal reconciliation refused order=%s error=%s",order_id,type(exc).__name__)
             result["summary"]="Завершение не подтверждено. Заказ требует ручной проверки."
+    return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
+        month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
+        start=form.get("start",""),end=form.get("end",""))
+
+@payments_router.post("/payments/{order_id}/link-receipt", response_class=HTMLResponse)
+async def link_payment_receipt(request: Request, order_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    submitted=form.get("csrf","")
+    if not isinstance(submitted,str) or not hmac.compare_digest(submitted.encode(),csrf_token(request).encode()):
+        raise HTTPException(status_code=403,detail="Invalid session confirmation")
+    if form.get("confirm")!="yes":
+        raise HTTPException(status_code=400,detail="Explicit confirmation required")
+    if _check_lock.locked():
+        raise HTTPException(status_code=429,detail="Another check is running")
+    async with _check_lock:
+        result=await link_order(DB,order_id,form.get("receipt_id"),form.get("description"))
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
         start=form.get("start",""),end=form.get("end",""))
