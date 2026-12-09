@@ -184,6 +184,51 @@ class RenewalTests(unittest.TestCase):
             snap.assert_not_called()
         self.assertFalse(self.panel.writes)
 
+    def test_restricted_lost_ack_and_stale_read_only_retries(self):
+        from unittest.mock import patch
+        self.setup_paid(NOW+DAY_MS,total=0,traffic=0,ip=10)
+        self.panel.client["group"]="GLOBAL_ONLY"
+        self.panel.fail=True
+        proof=({},(5,8),{"group":"GLOBAL_ONLY"},{},self.panel.used)
+        import subscription_renewal as renewal
+        original=renewal.verify_paid_update
+        calls=[]
+        def delayed(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==1:
+                raise ValueError("stale panel read")
+            return original(*args,**kwargs)
+        with patch("inbound_policy.dynamic_enabled",return_value=True), \
+             patch("historical_key_attestation.traffic_only",return_value=True), \
+             patch("subscription_renewal.restricted_paid_snapshot",return_value=proof), \
+             patch("subscription_renewal.verify_paid_update",side_effect=delayed), \
+             patch("subscription_renewal.time.sleep"):
+            self.assertEqual(int(self.paid_renew().timestamp()*1000),NOW+4*DAY_MS)
+            self.assertEqual(len(calls),2)
+        self.assertEqual(len(self.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("""SELECT original_expiry_ms,target_expiry_ms,state
+                FROM restricted_paid_renewal_ops""").fetchone(),(NOW+DAY_MS,NOW+4*DAY_MS,"local_done"))
+
+    def test_restricted_unconfirmed_write_is_durably_held(self):
+        from unittest.mock import patch
+        self.setup_paid(NOW+DAY_MS,total=0,traffic=0,ip=10)
+        proof=({},(5,8),{}, {},self.panel.used)
+        with patch("inbound_policy.dynamic_enabled",return_value=True), \
+             patch("historical_key_attestation.traffic_only",return_value=True), \
+             patch("subscription_renewal.restricted_paid_snapshot",return_value=proof), \
+             patch("subscription_renewal.verify_paid_update",side_effect=ValueError("no confirmed readback")) as read, \
+             patch("subscription_renewal.time.sleep"):
+            with self.assertRaises(ValueError):
+                self.paid_renew()
+            self.assertEqual(read.call_count,4)
+            self.assertEqual(self.end(),(self.original,3))
+            with self.assertRaisesRegex(ValueError,"awaits reconciliation"):
+                self.paid_renew()
+        self.assertEqual(len(self.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM restricted_paid_renewal_ops").fetchone(),("prepared",))
+
     def test_exact_day_and_boundary(self):
         self.assertEqual(renewal_days(NOW,NOW,3),3)
         self.assertEqual(renewal_days(NOW-DAY_MS,NOW,3),4)
