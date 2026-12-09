@@ -172,7 +172,7 @@ class VisibilityTests(unittest.TestCase):
         with patch.dict(os.environ, {"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}), \
                 patch("inbound_visibility.get_policy", side_effect=AssertionError("legacy policy read")):
             item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
-            self.assertIn("синхронизация может добавить", item["confirmation"])
+            self.assertIn("при очередной автоматической синхронизации, если она включена", item["confirmation"])
             self.toggle(3, False)
             item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
             self.assertIn("привязки не удаляются", item["confirmation"])
