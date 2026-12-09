@@ -270,7 +270,7 @@ def adoption_preview(path, subscription_ids, api_factory):
                 finally:
                     other.session.close()
             snapshot=read_snapshot(api,key,ids,limits,max(previous,used/1024**3),expiry,
-                                   enabled=True,allow_legacy_traffic=True)
+                                   enabled=True)
             after,after_used=verified_state(api,key,ids)
             if ({k:v for k,v in before.items() if k not in ("updatedAt","updated_at")}
                 !={k:v for k,v in after.items() if k not in ("updatedAt","updated_at")}
