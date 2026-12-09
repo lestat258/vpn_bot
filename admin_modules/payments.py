@@ -6,11 +6,12 @@ import hmac
 import secrets
 import logging
 import time
+import json
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from payment_admin_view import load_journal
-from payment_admin_check import check_order
+from payment_admin_check import check_order, reconcile_order
 from payment_mode import mode
 from payment_receipt_resend import resend_order
 from .auth import check_auth
@@ -67,6 +68,7 @@ async def payments_page(request: Request):
 
 @payments_router.get("/payments/{order_id}/check", include_in_schema=False)
 @payments_router.get("/payments/{order_id}/resend", include_in_schema=False)
+@payments_router.get("/payments/{order_id}/reconcile", include_in_schema=False)
 async def payment_action_bookmark(request: Request, order_id: int):
     # A bookmark or refresh must never execute a check or resend.
     response = RedirectResponse("/payments" if check_auth(request) else "/", status_code=303)
@@ -111,3 +113,57 @@ async def resend_payment(request: Request, order_id: int):
             _resend_until = time.monotonic() + 60
     return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
                                 month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""))
+
+
+def _reconciliation_signature(request,payload):
+    session=request.cookies.get("session_id","")
+    return hmac.new(_csrf_key,("renewal:"+session+":"+payload).encode(),hashlib.sha256).hexdigest()
+
+
+@payments_router.post("/payments/{order_id}/reconcile", response_class=HTMLResponse)
+async def reconcile_payment(request: Request, order_id: int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    submitted=form.get("csrf","")
+    if not isinstance(submitted,str) or not hmac.compare_digest(submitted,csrf_token(request)):
+        raise HTTPException(status_code=403,detail="Invalid session confirmation")
+    expected=None
+    if form.get("confirm")=="yes":
+        payload=form.get("preview","")
+        signature=form.get("signature","")
+        if (not isinstance(payload,str) or len(payload)>4096 or
+            not isinstance(signature,str) or not hmac.compare_digest(signature,_reconciliation_signature(request,payload))):
+            raise HTTPException(status_code=403,detail="Invalid reconciliation confirmation")
+        try:
+            token=json.loads(payload)
+            expected=token["receipt"]
+            if token["expires"]<time.time() or expected["order_id"]!=order_id:
+                raise ValueError("Expired confirmation")
+        except (ValueError,TypeError,KeyError):
+            raise HTTPException(status_code=400,detail="Повторите сверку заказа") from None
+    elif form.get("confirm") not in (None,""):
+        raise HTTPException(status_code=400,detail="Explicit confirmation required")
+    if _check_lock.locked():
+        raise HTTPException(status_code=429,detail="Another check is running")
+    async with _check_lock:
+        result={"kind":"reconcile","order_id":order_id,"ok":False,"lines":[]}
+        try:
+            receipt=await reconcile_order(DB,order_id,expected_preview=expected)
+            result["lines"]=[
+                {"label":"Ключ","value":str(receipt["subscription_id"])},
+                {"label":"Подтверждённый срок","value":receipt["target_end"]},
+                {"label":"Действие","value":"Только завершение заказа в базе; без записи в панель и без нового чека."}]
+            result["ok"]=True
+            if expected is None:
+                payload=json.dumps({"receipt":receipt,"expires":int(time.time())+300},sort_keys=True,separators=(",",":"))
+                result.update(summary="Продление подтверждено. Проверьте данные и завершите заказ.",
+                              preview=payload,signature=_reconciliation_signature(request,payload))
+            else:
+                result.update(summary="Заказ завершён. Повторного продления и нового чека не было.",applied=True)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Renewal reconciliation refused order=%s error=%s",order_id,type(exc).__name__)
+            result["summary"]="Завершение не подтверждено. Заказ требует ручной проверки."
+    return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
+        month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
+        start=form.get("start",""),end=form.get("end",""))
