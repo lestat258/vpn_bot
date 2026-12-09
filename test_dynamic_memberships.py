@@ -233,7 +233,7 @@ class DynamicTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.row_factory=sqlite3.Row
             self.assertEqual(target(db,1,10)[1],(3,4,5))
-            self.assertEqual(db.execute("SELECT issue_code FROM vpn4us_issue_journal").fetchone(),("adopted_yadrenovpn",))
+            self.assertEqual(tuple(db.execute("SELECT issue_code FROM vpn4us_issue_journal").fetchone()),("adopted_yadrenovpn",))
 
     def group_only_setup(self):
         self.shared_options_setup()
