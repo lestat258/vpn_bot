@@ -13,7 +13,7 @@ def ensure_schema(db):
     db.execute("CREATE INDEX IF NOT EXISTS idx_terms_tariff ON checkout_terms(tariff_id)")
 
 
-def capture(db, checkout_id, owner, tariff_id, price):
+def catalog_terms(db, owner, tariff_id, price):
     row = db.execute("""SELECT name,duration_days,traffic_gb,ip_limit,price_rub FROM tariffs
         WHERE id=? AND is_active=1 AND duration_days>0 AND lower(trim(name))!='admin tariff'""",
         (tariff_id,)).fetchone()
@@ -21,7 +21,13 @@ def capture(db, checkout_id, owner, tariff_id, price):
         raise PriceChanged("Тариф изменился. Откройте список тарифов заново.")
     from manual_key_terms import validate_terms
     days, traffic, ip_limit = validate_terms(row[1],row[2] or 0,row[3] if row[3] is not None else 3)
-    terms = (owner, tariff_id, row[0], days, traffic, ip_limit)
+    return (owner, tariff_id, row[0], days, traffic, ip_limit)
+
+
+def capture(db, checkout_id, owner, tariff_id, price, *, expected_terms=None):
+    terms = catalog_terms(db, owner, tariff_id, price)
+    if expected_terms is not None and terms != expected_terms:
+        raise PriceChanged("Условия тарифа изменились. Оформите новый заказ.")
     ensure_schema(db)
     db.execute("""INSERT INTO checkout_terms
         (checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
