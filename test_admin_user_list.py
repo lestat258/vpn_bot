@@ -57,6 +57,38 @@ class AdminUserListTests(unittest.TestCase):
         self.assertEqual(set(seen), set(range(1001, 1135)))
         self.assertEqual(load_users(self.db, page=400, page_size=12)["page"], 12)
 
+    def test_shared_card_and_block_compare_and_set(self):
+        from admin_user_list import user_card,set_user_block
+        with sqlite3.connect(self.db) as db:
+            db.execute("ALTER TABLE users ADD COLUMN balance REAL DEFAULT 0")
+        user,count=user_card(self.db,1001)
+        self.assertEqual((user[1],user[5],count),(1001,0,2))
+        self.assertTrue(set_user_block(self.db,1001,True,expected=False))
+        with self.assertRaises(ValueError):
+            set_user_block(self.db,1001,True,expected=False)
+        self.assertEqual(user_card(self.db,1001)[0][5],1)
+        self.assertFalse(set_user_block(self.db,1001,False,expected=True))
+        self.assertEqual(user_card(self.db,1001)[0][5],0)
+        self.assertIsNone(user_card(self.db,9999))
+        with self.assertRaises(ValueError):
+            set_user_block(self.db,9999,True,expected=False)
+        self.assertEqual(user_card(self.db,1003)[0][5],1)
+
+    def test_web_block_requires_csrf_and_expected_state(self):
+        import ast
+        root=Path(__file__).resolve().parent
+        source=(root/"admin_modules/users.py").read_text()
+        handler=next(n for n in ast.parse(source).body
+                     if isinstance(n,ast.AsyncFunctionDef) and n.name=="toggle_block_user")
+        code=ast.unparse(handler)
+        self.assertIn("check_auth(request)",code)
+        self.assertIn("removal_previews.check",code)
+        self.assertIn("set_user_block",code)
+        self.assertNotIn("UPDATE users",code)
+        template=(root/"templates/users.html").read_text()
+        self.assertIn('name="csrf" value="{{ block_csrf }}"',template)
+        self.assertIn('name="expected"',template)
+
     def test_pager_encodes_query(self):
         params = parse_qs(user_list_query("active", "2026-11", "Иван & Анна", 2))
         self.assertEqual(params, {"status": ["active"], "month": ["2026-11"],

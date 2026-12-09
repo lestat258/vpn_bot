@@ -17,6 +17,7 @@ from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser
 import admin_form_navigation as form
 import screen_navigation as nav
 from test_renewal_checkout import load_functions
+from catalog_admin import list_tariffs,tariff_snapshot,create_tariff,update_tariff
 
 
 class State:
@@ -101,6 +102,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
                  InlineKeyboardMarkup=form.types.InlineKeyboardMarkup,InlineKeyboardButton=form.types.InlineKeyboardButton),
                  FSMContext=object,ADMIN_ID=42,DB_PATH=self.db,AddTariff=AddTariff,EditTariff=EditTariff,
                  EditText=EditText,sqlite3=sqlite3,closing=closing,logging=logging,math=math,
+                 list_tariffs=list_tariffs,tariff_snapshot=tariff_snapshot,
+                 create_tariff=create_tariff,update_tariff=update_tariff,
                  form_begin=form.begin,form_step=form.step,form_retry=form.retry,form_finish=form.finish,
                  get_setting=lambda _: "<b>Old</b>",set_setting=self.settings,
                  ADMIN_TEXT_FIELDS={"text_faq":"FAQ"},extend_temp=self.legacy,

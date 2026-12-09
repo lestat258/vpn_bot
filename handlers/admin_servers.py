@@ -1,13 +1,10 @@
 from runtime_config import DB_PATH
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from screen_navigation import render_screen
-from contextlib import closing
 from html import escape
-from urllib.parse import urlsplit
 from encryption import encrypt
 from aiogram.exceptions import TelegramAPIError
 import logging
-import sqlite3
 import asyncio
 from aiogram import types, F
 from aiogram.fsm.context import FSMContext
@@ -133,7 +130,7 @@ async def server_delete_handler(callback: types.CallbackQuery):
 
         from catalog_admin import remove_server
         try:
-            remove_server(DB_PATH,server_id)
+            await asyncio.to_thread(remove_server,DB_PATH,server_id)
         except ValueError as exc:
             await callback.answer(str(exc),show_alert=True)
             return
@@ -144,13 +141,10 @@ async def server_delete_handler(callback: types.CallbackQuery):
     if data.startswith("server_delete_"):
         server_id = int(data.replace("server_delete_", ""))
 
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute('SELECT name FROM servers WHERE id = ?', (server_id,))
-        server = c.fetchone()
-        conn.close()
-
-        if not server:
+        from catalog_admin import server_identity,CatalogConflict
+        try:
+            server=await asyncio.to_thread(server_identity,DB_PATH,server_id)
+        except CatalogConflict:
             await callback.answer("❌ Сервер не найден", show_alert=True)
             await admin_servers_menu(callback)
             return
@@ -162,7 +156,7 @@ async def server_delete_handler(callback: types.CallbackQuery):
 
         await render_screen(callback.message,
             f"⚠️ <b>Удаление сервера</b>\n\n"
-            f"Сервер: <b>{escape(server[0])}</b>\n\n"
+            f"Сервер: <b>{escape(server['name'])}</b>\n\n"
             f"<b>ВНИМАНИЕ!</b> Это действие удалит сервер из базы данных.\n\n"
             f"Вы уверены?",
             reply_markup=kb,
@@ -318,7 +312,7 @@ async def inbound_visibility_action(callback: types.CallbackQuery):
                 raise VisibilityError("Видимость уже изменена")
             verb="Скрыть" if hidden else "Показать"
             description=escape((item["remark"] or item["tag"])[:90])+f" · ID {iid}"
-            note="Изменение применяется ко всем клиентам этого inbound. Ключи и привязки сохраняются."
+            note=escape(item["confirmation"])
             kb=types.InlineKeyboardMarkup(inline_keyboard=[
                 [types.InlineKeyboardButton(text=verb,callback_data=f"iv_apply_{sid}_{iid}_{target}_{revision}")],
                 [types.InlineKeyboardButton(text="Отмена",callback_data=f"iv_list_{sid}_0")]])

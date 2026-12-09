@@ -53,6 +53,15 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(len(self.f.panel.writes),1)
         self.assertEqual(self.f.balance(),49.75)
 
+    def test_changed_ip_evidence_blocks_resolution(self):
+        self.hold()
+        self.f.panel.client["limitIp"]=3
+        self.assertEqual(review.inspect(self.path,self.operation,self.f.factory)["status"],"unknown")
+        with self.assertRaises(ValueError):
+            self.decide("confirmed")
+        self.assertEqual(self.f.balance(),49.75)
+        self.assertEqual(self.f.state(),[("needs_review",)])
+
     def test_confirm_no_second_debit_or_panel_write(self):
         self.hold()
         with patch.dict(os.environ,{"VPN4US_SAFE_AUTORENEW":"0"}):

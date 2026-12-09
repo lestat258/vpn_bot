@@ -100,7 +100,7 @@ def inspect_vless_client(inbounds, inbound_ids, email, *, expected_uuid=None,
         if expected_terms is not None:
             for field in ("expiryTime", "totalGB", "limitIp"):
                 if type(c.get(field)) is not int or c[field] != expected_terms[field]:
-                    raise VerificationError("Manual issuance limits differ from confirmed terms")
+                    raise VerificationError("Issued limits differ from confirmed terms")
         if minimum_expiry_ms is not None:
             try:
                 expiry = int(c.get('expiryTime'))

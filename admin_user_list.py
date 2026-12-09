@@ -1,4 +1,4 @@
-"""Shared read-only user listing for the web and Telegram admin panels."""
+"""Shared user listing and administrative account operations."""
 
 import sqlite3
 from contextlib import closing
@@ -119,3 +119,38 @@ def load_users(path, status="all", page=1, *, month="", query="", page_size=25, 
             "inactive_users": inactive, "blocked_users": blocked, "count": count, "pages": pages,
             "page": page, "selected": status, "filters": USER_FILTERS, "month": month,
             "months": months, "q": query, "keys_by_user": keys_by_user,"export_details":export_details}
+
+
+def user_summary(db, telegram_id):
+    return db.execute("""SELECT id,telegram_id,username,first_name,created_at,
+        COALESCE(is_blocked,0),balance FROM users WHERE telegram_id=?""",
+        (telegram_id,)).fetchone()
+
+
+def user_card(path, telegram_id):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        user=user_summary(db,telegram_id)
+        if user is None:
+            return None
+        from admin_key_removal import visible_clause
+        count=db.execute(f"""SELECT COUNT(*) FROM subscriptions s
+            WHERE s.telegram_id=? AND s.is_active=1 AND {visible_clause(db)}""",
+            (telegram_id,)).fetchone()[0]
+        return user,count
+
+
+def set_user_block(path, telegram_id, blocked, *, expected):
+    """Atomic compare-and-set: stale or repeated actions cannot reverse a change."""
+    if type(telegram_id) is not int or telegram_id<=0 or type(blocked) is not bool or type(expected) is not bool:
+        raise ValueError("Некорректный статус пользователя")
+    from catalog_admin import catalog_transaction
+    with catalog_transaction(path) as db:
+        row=db.execute("SELECT COALESCE(is_blocked,0) FROM users WHERE telegram_id=?",
+                       (telegram_id,)).fetchone()
+        if row is None:
+            raise ValueError("Пользователь не найден")
+        if row[0]!=int(expected):
+            raise ValueError("Статус изменился. Откройте карточку заново.")
+        db.execute("UPDATE users SET is_blocked=? WHERE telegram_id=?",(int(blocked),telegram_id))
+        return blocked

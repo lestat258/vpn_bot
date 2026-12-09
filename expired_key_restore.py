@@ -161,8 +161,12 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
         raise ValueError("Invalid renewal request")
     now=(clock or (lambda:time.time_ns()//1000000))()
     with renewal_lock(path,sid):
+        from subscription_renewal import paid_limits,store_paid_limits
         with tx(path) as db:
             key,ids,archive,client,servers=load(db,sid,owner,payment_id,tariff_id,days,now)
+            paid=paid_limits(db,payment_id,owner,tariff_id,days)
+            if paid[2] and archive["used_bytes"]>=paid[2]:
+                raise ValueError("Purchased traffic cap depleted")
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             assert_supported(api)
@@ -202,10 +206,11 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             expiry_ms=now+days*DAY_MS
             from subscription_expiry_evidence import next_end,record
             end=next_end(key["end_date"],client["expiryTime"],expiry_ms)
-            client.update(expiryTime=expiry_ms,enable=True)
+            client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1])
             with tx(path) as db:
                 current=load(db,sid,owner,payment_id,tariff_id,days,now)
-                if current[:3]!=(key,ids,archive) or current[4]!=servers:
+                if (current[:3]!=(key,ids,archive) or current[4]!=servers
+                        or paid_limits(db,payment_id,owner,tariff_id,days)!=paid):
                     raise ValueError("Archive or server changed")
                 changed=db.execute("""UPDATE expired_key_archives SET state='restoring',payment_id=?,target_end=?,
                     updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='archived' AND payment_id IS NULL""",
@@ -232,7 +237,8 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                         or not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
                         or access_refund_hold(db,sid)):
                         raise ValueError("Entitlement changed during restore")
-                    paid_claim(db,payment_id,owner,tariff_id,days)
+                    if paid_limits(db,payment_id,owner,tariff_id,days)!=paid:
+                        raise ValueError("Paid terms changed during restore")
                     if db.execute("""UPDATE subscriptions SET end_date=?,tariff_id=?
                         WHERE id=? AND telegram_id=? AND end_date=? AND is_active=1""",
                         (end.isoformat(),tariff_id,sid,owner,key["end_date"])).rowcount!=1:
@@ -242,6 +248,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                                    (sid,key["server_id"]))
                         db.executemany("INSERT INTO subscription_inbound_memberships(subscription_id,server_id,inbound_id) VALUES(?,?,?)",
                                        [(sid,key["server_id"],i) for i in destination])
+                    store_paid_limits(db,sid,paid,days)
                     record(db,sid,end.isoformat(),expiry_ms,"restore")
                     if db.execute("""UPDATE expired_key_archives SET state='restored',updated_at=CURRENT_TIMESTAMP
                         WHERE subscription_id=? AND state='restoring' AND payment_id=?""",(sid,payment_id)).rowcount!=1:

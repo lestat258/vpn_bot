@@ -129,6 +129,8 @@
                             <div class="btn-group">
                                 <a href="/users/{{ user[1] }}?{{ list_query }}" class="btn btn-primary btn-sm"><i class="fas fa-eye"></i></a>
                                 <form method="POST" action="/users/toggle-block/{{ user[1] }}?{{ list_query }}" style="display:inline;">
+                                    <input type="hidden" name="csrf" value="{{ block_csrf }}">
+                                    <input type="hidden" name="expected" value="{{ 1 if user[6] else 0 }}">
                                     <button type="submit" class="btn btn-sm {% if user[6] %}btn-success{% else %}btn-danger{% endif %}" onclick="return confirm('Изменить статус блокировки?')">
                                         {% if user[6] %}<i class="fas fa-unlock"></i>{% else %}<i class="fas fa-lock"></i>{% endif %}
                                     </button>

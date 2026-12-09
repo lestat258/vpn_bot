@@ -67,6 +67,8 @@ def ensure_review_schema(db):
         original_ms INTEGER NOT NULL, email TEXT NOT NULL,
         server_hash TEXT NOT NULL, inbounds TEXT NOT NULL,
         total_gb INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))""")
+    if "limit_ip" not in {r[1] for r in db.execute("PRAGMA table_info(auto_renewal_evidence)")}:
+        db.execute("ALTER TABLE auto_renewal_evidence ADD COLUMN limit_ip INTEGER")
     db.execute("""CREATE TABLE IF NOT EXISTS auto_renewal_resolutions(
         operation_id TEXT PRIMARY KEY, outcome TEXT NOT NULL CHECK(outcome IN ('confirmed','refunded')),
         actor_id INTEGER NOT NULL, evidence TEXT NOT NULL,
@@ -172,6 +174,30 @@ def candidates(path, now):
         return result
 
 
+def confirm_limits(db, candidate, before):
+    """Never debit for a tariff whose limits do not match the current key.
+    Changes of limits require the explicit paid checkout path until automatic
+    conversion has its own durable before/after evidence and recovery flow.
+    """
+    from manual_key_terms import validate_terms
+    from vpn_creation_guard import gb_to_bytes
+    terms=db.execute("SELECT duration_days,traffic_gb,ip_limit FROM tariffs WHERE id=?",
+                     (candidate.tariff_id,)).fetchone()
+    if not terms:
+        raise ValueError("Automatic renewal tariff unavailable")
+    days,traffic,ip=validate_terms(*terms)
+    if (days!=candidate.days or type(before.get("limitIp")) is not int
+            or (before["totalGB"],before["limitIp"])!=(gb_to_bytes(traffic),ip)):
+        raise ValueError("Automatic renewal tariff limits differ; paid checkout required")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_subscription_terms'").fetchone():
+        stored=db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms WHERE subscription_id=?",
+                          (candidate.subscription_id,)).fetchone()
+        if stored is not None:
+            _,stored_traffic,stored_ip=validate_terms(days,*stored)
+            if (stored_traffic,stored_ip)!=(traffic,ip):
+                raise ValueError("Automatic renewal stored limits differ; reconciliation required")
+
+
 def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, url, token, inbounds, before):
     """Recheck all financial and eligibility facts in one write transaction.
 
@@ -201,15 +227,16 @@ def reserve(path, candidate, *, now, target_ms, server_id, uid, subid, email, ur
             WHERE subscription_id=? AND server_id=? ORDER BY inbound_id""",(c.subscription_id,server_id)))
         if actual != inbounds:
             raise ValueError("Automatic renewal membership changed")
+        confirm_limits(db,c,before)
         operation_id = "auto-renew:" + sha256(f"{c.subscription_id}:{c.end_date}".encode()).hexdigest()
         db.execute("""INSERT INTO auto_renewal_operations(operation_id,subscription_id,telegram_id,
             tariff_id,original_end,target_ms,amount_kopecks,duration_days,server_id,client_uid,client_subid,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'reserved')""",
             (operation_id,c.subscription_id,c.owner,c.tariff_id,c.end_date,target_ms,c.price,c.days,server_id,uid,subid))
         db.execute("""INSERT INTO auto_renewal_evidence(operation_id,original_ms,email,
-            server_hash,inbounds,total_gb,enabled) VALUES(?,?,?,?,?,?,?)""",
+            server_hash,inbounds,total_gb,enabled,limit_ip) VALUES(?,?,?,?,?,?,?,?)""",
             (operation_id,before["expiryTime"],email,sha256(url.encode()).hexdigest(),
-             json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"])))
+             json.dumps(list(inbounds),separators=(",",":")),before["totalGB"],int(before["enable"]),before["limitIp"]))
         from auto_renewal_cash import capture
         from referral_accrual import record_safely
         record_safely(db,operation_id,"cash_capture",capture,c.owner,c.price)

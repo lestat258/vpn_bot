@@ -70,10 +70,13 @@ def read_backup(path,api,key,ids,limits,previous,expiry,now):
         return None
     try:
         assert_supported(api)
-        saved=read_snapshot(api,key,ids,limits,previous,expiry,enabled=True)
-        if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
-            raise ValueError("Inbound policy changed")
-        return saved
+        def validate_catalog(rows):
+            if tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids:
+                raise ValueError("Inbound policy changed")
+        # Use the same fresh, validated inbound catalog for the backup's
+        # policy check. No remote write is authorized by this snapshot.
+        return read_snapshot(api,key,ids,limits,previous,expiry,enabled=True,
+                             validate_catalog=validate_catalog)
     except Exception:
         return None
 

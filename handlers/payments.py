@@ -19,61 +19,13 @@ from aiogram import Router, types, F, Bot
 from database import get_setting, set_setting
 from keyboards import get_tariffs_keyboard, get_main_keyboard
 from services import vpn_service
-from utils import (
-    has_used_trial,
-    get_active_subscriptions,
-    get_tariff_by_id,
-    get_promocode_discount,
-    get_user_balance,
-)
-from server_manager import server_manager
+from utils import has_used_trial, get_tariff_by_id
 from referral import referral_manager
 
 
 ADMIN_ID = int(get_setting('admin_id') or 0)
 
 router = Router()
-
-# ============================================================
-# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ ПРОМОКОДОВ
-# ============================================================
-
-def get_applied_promocode(user_id: int):
-    """Получает применённый промокод пользователя"""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        SELECT id, code, discount_percent, discount_amount
-        FROM user_promocodes
-        WHERE user_id = ? AND is_used = 0
-        ORDER BY id ASC
-        LIMIT 1
-    ''', (user_id,))
-    result = c.fetchone()
-    conn.close()
-
-    if result:
-        return {
-            'id': result[0],
-            'code': result[1],
-            'discount_percent': result[2],
-            'discount_amount': result[3]
-        }
-    return None
-
-def apply_discount(price: float, promocode: dict) -> tuple:
-    """Применяет скидку к цене"""
-    if not promocode:
-        return price, 0
-
-    discount = 0
-    if promocode.get('discount_percent', 0) > 0:
-        discount = price * promocode['discount_percent'] / 100
-    elif promocode.get('discount_amount', 0) > 0:
-        discount = min(promocode['discount_amount'], price)
-
-    final_price = max(0, price - discount)
-    return final_price, discount
 
 # ============================================================
 # ВОЗВРАТ К СПИСКУ КЛЮЧЕЙ
