@@ -442,7 +442,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False):
                                 db.row_factory=sqlite3.Row
                                 try:
                                     from historical_key_attestation import confirmed_target
-                                    native_key,tracked=confirmed_target(db,sid,row["telegram_id"])
+                                    native_key,tracked=confirmed_target(db,sid,row["telegram_id"],allow_traffic_only=True)
                                     expiry=reference(db,sid,native_key["end_date"])
                                 except ValueError:
                                     native_key=None

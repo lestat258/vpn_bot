@@ -160,7 +160,7 @@ class DynamicTests(unittest.TestCase):
             self.assertEqual(run_cycle(self.path,self.f.factory)["status"],"DISABLED")
         self.assertFalse(self.writes)
 
-    def test_traffic_only_historical_proof_does_not_authorize_attach(self):
+    def test_traffic_only_historical_proof_without_complete_memberships_does_not_attach(self):
         from historical_key_attestation import ensure_schema,candidate,identity_digest
         with sqlite3.connect(self.path) as db:
             db.row_factory=sqlite3.Row
@@ -174,6 +174,58 @@ class DynamicTests(unittest.TestCase):
             report=run_cycle(self.path,self.f.factory)
         self.assertTrue(report["membership_repair_enabled"])
         self.assertEqual(report["membership_synced"],0)
+        self.assertFalse(self.writes)
+
+    def restricted_setup(self):
+        from historical_key_attestation import ensure_schema,candidate,identity_digest
+        self.catalog[3]=(True,True)
+        self.ids=[3,4]
+        self.client.update(flow="xtls-rprx-vision",security="",tgId=0,comment="",group="",reset=0,limitHwid=0,
+                           auth="legacy-auth",password="legacy-password")
+        original=self.rows
+        def rows():
+            return [dict(row,disableFlow=False,streamSettings={"network":"tcp","security":"reality"}) for row in original()]
+        self.rows=rows
+        original_request=self.request
+        def request(method,endpoint,data=None,**kw):
+            result=original_request(method,endpoint,data,**kw)
+            if method=="GET" and "/clients/get/" in endpoint:
+                result["obj"].update(externalLinks=[],tunnelAllowedIPs={})
+            return result
+        self.f.api._request.side_effect=request
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("DELETE FROM vpn4us_issue_journal")
+            ensure_schema(db)
+            key,ids=candidate(db,1,10)
+            db.execute("INSERT INTO historical_traffic_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
+                       (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
+
+    def test_restricted_attach_preserves_options_and_restricted_scope(self):
+        from historical_key_attestation import confirmed_target,traffic_only
+        self.restricted_setup()
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            self.assertEqual(self.sync(),(3,4,5))
+        self.assertEqual(self.client,before)
+        self.assertEqual(len(self.writes),1)
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            self.assertTrue(traffic_only(db,1))
+            self.assertEqual(confirmed_target(db,1,10,allow_traffic_only=True)[1],(3,4,5))
+            with self.assertRaises(ValueError):
+                confirmed_target(db,1,10)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM historical_key_attestations").fetchone()[0],0)
+
+    def test_restricted_attach_blocks_incompatible_flow_and_renewal(self):
+        self.restricted_setup()
+        original=self.rows
+        self.rows=lambda:[dict(row,disableFlow=True) if row["id"]==5 else row for row in original()]
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(ValueError):
+                self.sync()
+            with self.assertRaises(ValueError):
+                self.sync(renewing=True)
         self.assertFalse(self.writes)
 
     def test_ambiguous_failed_attach_blocks_retries(self):
