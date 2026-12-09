@@ -71,6 +71,51 @@ class ReleaseSafety(unittest.TestCase):
             inspect_vless_client([inbound(92), inbound(100, uid='12345678-1234-4234-8234-123456789999')],
                                  [92, 100], EMAIL)
 
+    def test_flow_config_and_mixed_inbound_issuance(self):
+        from vpn_client_verify import issuance_flows,VISION_FLOW
+        a=inbound(92)
+        b=inbound(100)
+        a.update(disableFlow=False,streamSettings='{"network":"tcp","security":"reality"}')
+        b.update(disableFlow=True,streamSettings='{"network":"tcp","security":"reality"}')
+        flows=issuance_flows([a,b],[92,100])
+        self.assertEqual(flows,{92:VISION_FLOW,100:""})
+        data=json.loads(a["settings"])
+        data["clients"][0]["flow"]=VISION_FLOW
+        a["settings"]=json.dumps(data)
+        self.assertEqual(inspect_vless_client([a,b],[92,100],EMAIL,expected_flows=flows)["subid"],SID)
+        with self.assertRaises(VerificationError):
+            inspect_vless_client([a,b],[92,100],EMAIL,expected_flows={92:"",100:VISION_FLOW})
+        b["disableFlow"]=None
+        with self.assertRaises(VerificationError):
+            issuance_flows([a,b],[92,100])
+
+    def test_flow_gate_mirrors_panel(self):
+        from vpn_client_verify import vision_allowed
+        for network,security,enc,expected in [
+                ("tcp","reality","none",True),("tcp","tls","none",True),
+                ("tcp","none","none",False),("xhttp","reality","none",False),
+                ("xhttp","reality","configured",True),("xdrive","tls","configured",False)]:
+            with self.subTest(network=network,security=security,enc=enc):
+                self.assertEqual(vision_allowed({"protocol":"vless","disableFlow":False,
+                    "streamSettings":{"network":network,"security":security},
+                    "settings":{"encryption":enc}}),expected)
+
+    def test_issue_posts_vision_and_checks_both_reads(self):
+        from unittest.mock import Mock,patch
+        from services.vpn_service import _create_verified_client
+        row=inbound(92,present=False)
+        row.update(disableFlow=False,streamSettings={"network":"tcp","security":"reality"})
+        xui=Mock()
+        xui.get_inbounds.return_value=[row]
+        payload={"client":{"email":EMAIL,"expiryTime":1800000000000,"totalGB":0,"limitIp":10},"inboundIds":[92]}
+        with patch("admin_key_edit.assert_supported"),patch("inbound_policy.select_for_server",return_value=[92]),patch("vpn_issue_journal.start_issue",return_value=1),patch("vpn_client_verify.confirm_vless_client",return_value={"uuid":UID,"subid":SID}) as confirm:
+            self.assertEqual(_create_verified_client(xui,123,1,EMAIL,1,payload,False),(1,UID,SID))
+        self.assertEqual(payload["client"]["flow"],"xtls-rprx-vision")
+        xui._request.assert_called_once_with("POST","/panel/api/clients/add",payload,retries=1)
+        self.assertEqual(confirm.call_count,2)
+        for call in confirm.call_args_list:
+            self.assertEqual(call.kwargs["expected_flows"],{92:"xtls-rprx-vision"})
+
     def test_limits_and_duplicate_email(self):
         self.assertEqual(gb_to_bytes(1), 1073741824)
         with self.assertRaises(CreationPreflightError):

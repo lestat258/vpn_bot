@@ -65,12 +65,21 @@ def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, 
 def _create_verified_client(xui, owner, server_id, email, tariff_id, payload, allow_additional_key):
     from vpn_creation_guard import assert_absent_on_all_inbounds
     from vpn_issue_journal import start_issue
-    from vpn_client_verify import confirm_vless_client
+    from vpn_client_verify import confirm_vless_client, issuance_flows, VISION_FLOW
+    from inbound_policy import select_for_server
+    from admin_key_edit import assert_supported
 
     inbound_ids = payload["inboundIds"]
     client = payload["client"]
     verification = {"expected_terms": {key: client[key] for key in ("expiryTime", "totalGB", "limitIp")}}
-    assert_absent_on_all_inbounds(xui.get_inbounds(use_cache=False), email)
+    assert_supported(xui)
+    fresh=xui.get_inbounds(use_cache=False)
+    if set(select_for_server(DB_PATH,server_id,fresh))!=set(inbound_ids):
+        raise ValueError('Inbound selection changed before issuance')
+    flows=issuance_flows(fresh,inbound_ids)
+    client['flow']=VISION_FLOW if VISION_FLOW in flows.values() else ''
+    verification['expected_flows']=flows
+    assert_absent_on_all_inbounds(fresh, email)
     issue_id = start_issue(DB_PATH, owner, server_id, email, tariff_id, allow_additional_key=allow_additional_key)
     xui._request("POST", "/panel/api/clients/add", payload, retries=1)
     # A missing acknowledgement can still mean the panel committed the write.
