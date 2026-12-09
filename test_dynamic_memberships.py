@@ -120,6 +120,36 @@ class DynamicTests(unittest.TestCase):
         self.assertTrue(self.client["enable"])
         self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach","bulkAdjust"])
 
+    def test_dynamic_checkout_preflight_read_only_with_route_changes(self):
+        from subscription_renewal import checkout_preflight
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                ALTER TABLE tariffs ADD COLUMN duration_days INTEGER DEFAULT 30;
+                ALTER TABLE tariffs ADD COLUMN price_rub REAL DEFAULT 120;
+                ALTER TABLE tariffs ADD COLUMN is_active INTEGER DEFAULT 1;
+            """)
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            args=(self.path,1,10,1,120)
+            kwargs=dict(api_factory=self.f.factory,clock=lambda:fixtures.NOW)
+            self.assertEqual(checkout_preflight(*args,**kwargs),(10,1,"Paid",30,5.0,3))
+            self.assertEqual(self.tracked(),[3,4])
+            with self.assertRaises(ValueError):
+                checkout_preflight(self.path,1,11,1,120,**kwargs)
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE tariffs SET traffic_gb=1 WHERE id=1")
+            with self.assertRaises(ValueError):
+                checkout_preflight(*args,**kwargs)
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE tariffs SET traffic_gb=5 WHERE id=1")
+            self.catalog[4]=(True,True)
+            self.catalog[5]=(False,False)
+            with self.assertRaises(ValueError):
+                checkout_preflight(*args,**kwargs)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.client,before)
+        self.assertEqual(self.tracked(),[3,4])
+
     def test_paid_active_renewal_after_route_removal(self):
         before=dict(self.client)
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
