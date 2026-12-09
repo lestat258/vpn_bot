@@ -1,7 +1,7 @@
 """Telegram administration. Specific handlers register before the navigation fallback."""
 from runtime_config import DB_PATH
 from date_display import display_date
-from admin_user_list import load_users
+from admin_user_list import load_users, user_card, set_user_block
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN
@@ -58,21 +58,17 @@ async def admin_user_card(callback: types.CallbackQuery):
     telegram_id = int(identity)
     return_to = ":".join(["admin_users", *listing])
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT first_name, username, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1', (telegram_id,))
-    keys_count = c.fetchone()[0]
-    conn.close()
+    await render_user_card(callback,telegram_id,return_to=return_to)
 
-    if not user:
+
+async def render_user_card(callback,telegram_id,*,return_to="admin_users",answer=True):
+    result=await asyncio.to_thread(user_card,DB_PATH,telegram_id)
+    if result is None:
         await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
-
-    first_name, username, created_at, is_blocked, balance = user
-
-    text = (
+    user,keys_count=result
+    _,_,username,first_name,created_at,is_blocked,balance=user
+    text=(
         f"👤 <b>Карточка пользователя</b>\n\n"
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
@@ -82,53 +78,20 @@ async def admin_user_card(callback: types.CallbackQuery):
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
     )
+    await render_screen(callback.message,text,
+        reply_markup=get_user_action_keyboard(telegram_id,return_to=return_to,blocked=bool(is_blocked)),
+        parse_mode="HTML")
+    if answer:
+        await callback.answer()
 
-    await render_screen(callback.message,
-        text,
-        reply_markup=get_user_action_keyboard(telegram_id, return_to=return_to),
-        parse_mode="HTML"
-    )
-    await callback.answer()
 
 @router.callback_query(F.data.startswith("user_back_to_"))
 async def admin_back_to_user_card(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
+    await render_user_card(callback,int(callback.data.removeprefix("user_back_to_")))
 
-    telegram_id = int(callback.data.replace("user_back_to_", ""))
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT first_name, username, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1', (telegram_id,))
-    keys_count = c.fetchone()[0]
-    conn.close()
-
-    if not user:
-        await callback.answer("❌ Пользователь не найден",show_alert=True)
-        return
-
-    first_name, username, created_at, is_blocked, balance = user
-
-    text = (
-        f"👤 <b>Карточка пользователя</b>\n\n"
-        f"📛 Имя: {escape(first_name or 'Не указано')}\n"
-        f"🆔 ID: {telegram_id}\n"
-        f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
-        f"🔑 Ключей: {keys_count}\n"
-        f"💰 Баланс: {balance or 0:.2f} ₽\n"
-        f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
-    )
-
-    await render_screen(callback.message,
-        text,
-        reply_markup=get_user_action_keyboard(telegram_id),
-        parse_mode="HTML"
-    )
-    await callback.answer()
 
 @router.callback_query(F.data.startswith("user_list_keys_"))
 async def admin_list_keys_for_user(callback: types.CallbackQuery):
@@ -572,26 +535,20 @@ async def admin_block_user(callback: types.CallbackQuery):
         await callback.answer("⛔ Доступ запрещён")
         return
 
-    telegram_id = int(callback.data.replace("user_block_", ""))
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT is_blocked FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-
-    if not user:
-        await callback.answer("❌ Пользователь не найден")
+    identity,sep,state=callback.data.removeprefix("user_block_").partition(":")
+    if not identity.isdigit() or not sep or state not in ("0","1"):
+        await callback.answer("Откройте карточку заново",show_alert=True)
         return
+    telegram_id=int(identity)
+    expected=state=="1"
+    try:
+        blocked=await asyncio.to_thread(set_user_block,DB_PATH,telegram_id,not expected,expected=expected)
+    except ValueError as exc:
+        await callback.answer(str(exc),show_alert=True)
+        return
+    await callback.answer("✅ Пользователь "+("заблокирован" if blocked else "разблокирован"),show_alert=True)
+    await render_user_card(callback,telegram_id,answer=False)
 
-    new_status = 0 if user[0] else 1
-    c.execute('UPDATE users SET is_blocked = ? WHERE telegram_id = ?', (new_status, telegram_id))
-    conn.commit()
-    conn.close()
-
-    status_text = "заблокирован" if new_status else "разблокирован"
-    await callback.answer(f"✅ Пользователь {status_text}", show_alert=True)
-
-    await admin_back_to_user_card(callback)
 
 from . import admin_tariffs as _tariffs  # Register before the fallback handler.
 

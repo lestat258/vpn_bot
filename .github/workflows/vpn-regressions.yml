@@ -47,5 +47,5 @@ jobs:
               test_key_inventory test_server_telemetry test_dashboard_metrics test_system_monitor test_sync_admin test_v24_server_catalog test_v24_monitor_backup \
               test_broadcast_personalization test_referral_invitation test_broadcast_content \
               test_broadcast_queue test_broadcast_drafts test_broadcast_media \
-              test_broadcast_photo_preview test_broadcast_schedule test_admin_broadcast_flow \
+              test_broadcast_photo_preview test_broadcast_schedule test_admin_broadcast_flow test_admin_user_list test_callback_navigation test_admin_form_navigation \
               test_referral_settings_policy test_referral_accrual test_referral_redemption test_tariff_schedule

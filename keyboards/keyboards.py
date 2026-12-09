@@ -171,13 +171,13 @@ def get_user_list_keyboard(listing=None):
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def get_user_action_keyboard(telegram_id, *, return_to="admin_users"):
+def get_user_action_keyboard(telegram_id, *, return_to="admin_users", blocked=False):
     """Клавиатура карточки пользователя"""
     buttons = [
         [InlineKeyboardButton(text="🔑 Ключи", callback_data=f"user_list_keys_{telegram_id}")],
         [InlineKeyboardButton(text="💬 Написать", callback_data=f"user_send_message_{telegram_id}")],
         [InlineKeyboardButton(text="💰 Баланс", callback_data=f"user_balance_{telegram_id}")],
-        [InlineKeyboardButton(text="🚫 Заблокировать", callback_data=f"user_block_{telegram_id}")],
+        [InlineKeyboardButton(text="Разблокировать" if blocked else "Заблокировать", callback_data=f"user_block_{telegram_id}:{int(blocked)}")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data=return_to)]
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
