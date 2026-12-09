@@ -188,6 +188,7 @@ async def stage4_inbounds_page(request: Request, server_id: int):
         'visibility': visibility,
         'visibility_error': request.query_params.get('visibility_error','')[:250],
         'visibility_saved': request.query_params.get('visibility_saved') == '1',
+        'refresh_result': request.query_params.get('refresh_result','')[:250],
         'csrf': csrf, 'error': None,
     })
     resp.set_cookie('vpn_bot_inbound_csrf', csrf, httponly=True,
@@ -230,5 +231,51 @@ async def change_inbound_visibility(
     except Exception:
         params={'visibility_error':'Результат не подтверждён. Проверьте панель перед повтором.'}
     response=RedirectResponse(f'/servers/inbounds/{server_id}?'+urlencode(params),status_code=303)
+    response.delete_cookie('vpn_bot_inbound_csrf',path='/')
+    return response
+
+
+@servers_router.post('/servers/inbounds/{server_id}/refresh')
+async def refresh_selected_inbound(
+    request: Request, server_id: int, csrf: str=Form(...),
+    inbound_id: int=Form(...), revision: str=Form(...),
+):
+    """Same guarded membership cycle as the Telegram refresh button."""
+    import secrets
+    from fastapi import HTTPException
+    from inbound_visibility import inventory
+    from lifecycle_sync import run_cycle
+    if not check_auth(request):
+        return RedirectResponse('/login',status_code=303)
+    cookie=request.cookies.get('vpn_bot_inbound_csrf','')
+    if not cookie or not secrets.compare_digest(cookie.encode(),csrf.encode()):
+        raise HTTPException(status_code=403,detail='Invalid CSRF token')
+    if server_id<=0 or inbound_id<=0:
+        raise HTTPException(status_code=422,detail='Invalid inbound')
+    try:
+        view=await asyncio.to_thread(inventory,DB_PATH,server_id)
+        item=next((i for i in view["inbounds"] if i["id"]==inbound_id),None)
+        if view["revision"]!=revision:
+            notice="Данные изменились. Обновите список."
+        elif not view["dynamic"] or not item or not item["eligible"]:
+            notice="Подключение недоступно для синхронизации."
+        else:
+            report=await asyncio.to_thread(run_cycle,DB_PATH,membership_target=(server_id,inbound_id))
+            status=report["status"]
+            if status in ("OK","PARTIAL"):
+                notice=(f"Inbound {inbound_id}: добавлено {report['added']} · уже подключено {report['already']} · "
+                        f"пропущено {report['skipped']} · требуют проверки {report['review']}")
+            else:
+                notice={"BUSY":"Синхронизация уже выполняется.",
+                        "DISABLED":"Синхронизация выключена.",
+                        "NOT_VISIBLE":"Подключение скрыто или отключено.",
+                        "UNVERIFIED":"Состав панелей не подтверждён."}.get(status,"Синхронизация не подтверждена.")
+            try:
+                log_admin_action(None,"inbound_refresh",f"server_id={server_id}, inbound_id={inbound_id}, status={status}")
+            except Exception:
+                pass
+    except Exception:
+        notice="Синхронизация не подтверждена. Проверьте карточку и журнал."
+    response=RedirectResponse(f"/servers/inbounds/{server_id}?"+urlencode({"refresh_result":notice}),status_code=303)
     response.delete_cookie('vpn_bot_inbound_csrf',path='/')
     return response

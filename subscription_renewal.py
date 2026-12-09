@@ -3,6 +3,9 @@ Never force enable. Direct panel-only blocks after expiry cannot be
 distinguished from quota enforcement by this API version.
 """
 import fcntl
+import logging
+import hashlib
+import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -11,6 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 DAY_MS = 86400000
+LOG = logging.getLogger(__name__)
 
 
 def renewal_days(old_ms, now_ms, paid_days):
@@ -38,21 +42,47 @@ def client_state(api, email, uid, subid, *, allow_unattached=False):
 
 
 @contextmanager
+def operation_lock(lock_path):
+    """Lock a private, regular file owned by the service account.
+
+    Never follow symlinks, truncate a file, or silently change its owner.
+    The deployment must repair pre-existing root-owned locks offline.
+    """
+    import os
+    import stat
+    fd=os.open(lock_path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid():
+            raise PermissionError("Unexpected operation lock owner or file type")
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        current=os.lstat(lock_path)
+        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino) or current.st_nlink!=1:
+            raise PermissionError("Operation lock was replaced")
+        os.fchmod(fd,0o600)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def renewal_lock(path, subscription_id):
     if type(subscription_id) is not int or subscription_id<=0:
         raise ValueError("Invalid subscription")
-    lock_path=Path(path).with_name(f".renew-{subscription_id}.lock")
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+    with operation_lock(Path(path).with_name(f".renew-{subscription_id}.lock")):
         yield
 
 
 def paid_limits(db, payment_id, owner, tariff_id, days):
     """The frozen terms of the verified order, not the current tariff catalog."""
     from expired_key_restore import paid_claim
+    paid_claim(db,payment_id,owner,tariff_id,days)
+    return frozen_limits(db,payment_id,owner,tariff_id,days)
+
+
+def frozen_limits(db,payment_id,owner,tariff_id,days):
     from manual_key_terms import validate_terms, require_schema
     from vpn_creation_guard import gb_to_bytes
-    paid_claim(db,payment_id,owner,tariff_id,days)
     require_schema(db)
     row=db.execute("""SELECT traffic_gb,ip_limit FROM checkout_terms
         WHERE payment_id=? AND telegram_id=? AND tariff_id=? AND duration_days=?""",
@@ -86,6 +116,163 @@ def verify_paid_update(api,key,ids,before,used,changes,*,reenable=False):
     return after,after_used
 
 
+# Keep the existing physical table name for Hotfix V2 rollback compatibility.
+# Every paid renewal, irrespective of how a key was issued, uses this journal.
+def paid_renewal_held(db, sid, payment_id=None):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restricted_paid_renewal_ops'").fetchone():
+        return False
+    return bool(db.execute("""SELECT 1 FROM restricted_paid_renewal_ops r
+        LEFT JOIN payment_processing p ON p.payment_id=r.payment_id
+        WHERE r.payment_id=? OR (r.subscription_id=? AND
+             (r.state<>'local_done' OR COALESCE(p.vpn_state,'')<>'done')) LIMIT 1""",
+        (payment_id,sid)).fetchone())
+
+
+def renewal_fingerprint(api,key,ids,client):
+    """Fingerprint immutable settings, without retaining credentials in the journal."""
+    from admin_key_removal import verify_memberships
+    from dynamic_memberships import _member_records
+    rows=api.get_inbounds(use_cache=False)
+    verify_memberships(rows,key,ids)
+    members=_member_records(rows,key,ids)
+    ignored={"expiryTime","totalGB","limitIp","enable","updatedAt","updated_at"}
+    def stable(item):
+        return {k:v for k,v in item.items() if k not in ignored}
+    value=[list(ids),stable(client),{i:stable(item) for i,item in members.items()}]
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def reserve_paid_renewal(db,payment_id,sid,owner,old_ms,target_ms,tariff_id,days,paid,*,evidence):
+    """Commit one durable intent before any paid term write."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS restricted_paid_renewal_ops(
+            payment_id TEXT PRIMARY KEY, subscription_id INTEGER NOT NULL,
+            telegram_id INTEGER NOT NULL, original_expiry_ms INTEGER NOT NULL,
+            target_expiry_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('prepared','local_done')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        if "evidence_json" not in {r[1] for r in db.execute("PRAGMA table_info(restricted_paid_renewal_ops)")}:
+            db.execute("ALTER TABLE restricted_paid_renewal_ops ADD COLUMN evidence_json TEXT")
+        if paid_renewal_held(db,sid,payment_id):
+            raise ValueError("Paid renewal awaits reconciliation")
+        if paid_limits(db,payment_id,owner,tariff_id,days)!=paid:
+            raise ValueError("Paid terms changed before renewal")
+        db.execute("""INSERT INTO restricted_paid_renewal_ops
+            (payment_id,subscription_id,telegram_id,original_expiry_ms,target_expiry_ms,state,evidence_json)
+            VALUES(?,?,?,?,?,'prepared',?)""",(payment_id,sid,owner,old_ms,target_ms,
+                    json.dumps(evidence,sort_keys=True)))
+
+
+def paid_write(api,endpoint,payload,readback,*,stage,delays=(0,0.3,1,2)):
+    """Send exactly one POST; retry only independent read-after-write verification."""
+    try:
+        reply=api._request("POST",endpoint,payload,retries=1)
+        if not isinstance(reply,dict) or reply.get("success") is not True:
+            LOG.warning("Paid renewal acknowledgment uncertain stage=%s",stage)
+    except Exception as exc:
+        LOG.warning("Paid renewal acknowledgment error stage=%s error=%s",stage,type(exc).__name__)
+    last=None
+    for attempt,delay in enumerate(delays,1):
+        if delay:
+            time.sleep(delay)
+        try:
+            return readback()
+        except Exception as exc:
+            last=exc
+            LOG.warning("Paid renewal readback stage=%s attempt=%s error=%s",stage,attempt,type(exc).__name__)
+    raise ValueError("Paid renewal outcome requires reconciliation") from last
+
+
+def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=None):
+    """Read-only check before a provider invoice, under the caller's key lock.
+
+    A successful check is not a guarantee of later fulfillment: all paid
+    operations must revalidate their own facts. No panel write is attempted.
+    """
+    from admin_key_removal import target, configured_servers, absent_on_panel
+    from admin_key_edit import assert_supported, verified_state
+    from auto_renewal import pending, manual_attempt_pending
+    from refund_access import blocks_renewal
+    from expired_key_restore import state, archive_facts
+    from inbound_policy import dynamic_enabled, select_for_restore, select_for_server
+    from dynamic_memberships import _observe,_plan,_attach_evidence,_other_panels
+    from subscription_expiry_evidence import matches
+    from order_terms import catalog_terms
+    from balance_ledger import kopecks
+    from vpn_creation_guard import gb_to_bytes
+    if api_factory is None:
+        from xui_client import XUIClient
+        api_factory=XUIClient
+    now=(clock or (lambda:time.time_ns()//1000000))()
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        key,ids=target(db,sid,owner)
+        if (key["is_active"]!=1 or not key["end_date"] or
+            not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone()
+            or pending(db,sid) or manual_attempt_pending(db,sid)
+            or blocks_renewal(db,sid) or paid_renewal_held(db,sid)):
+            raise ValueError("Renewal unavailable")
+        if db.execute("""SELECT 1 FROM subscriptions WHERE id<>? AND
+            (lower(xui_email)=lower(?) OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
+            (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
+            raise ValueError("Duplicate local identity")
+        terms=catalog_terms(db,owner,tariff_id,kopecks(price,positive=True))
+        cap=gb_to_bytes(terms[4])
+        servers=configured_servers(db)
+        archived=state(db,sid)=="archived"
+        if archived:
+            _,_,archive,_,_=archive_facts(db,sid,owner,now)
+    api=api_factory(url=key["url"],api_token=key["api_token"])
+    try:
+        assert_supported(api)
+        if archived:
+            rows=api.get_inbounds(use_cache=False)
+            destination=tuple(sorted(select_for_server(path,key["server_id"],rows))) if dynamic_enabled() else ids
+            if not destination or (not dynamic_enabled() and tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids):
+                raise ValueError("Archived destination unavailable")
+            for server_id,url,token,_ in servers:
+                if not url or not token:
+                    raise ValueError("Panel unavailable")
+                if server_id==key["server_id"]:
+                    absent_on_panel(api,key,destination)
+                else:
+                    other=api_factory(url=url,api_token=token)
+                    try:
+                        absent_on_panel(other,key,())
+                    finally:
+                        other.session.close()
+            used=archive["used_bytes"]
+        else:
+            if dynamic_enabled():
+                client,actual,used,rows,visible=_observe(api,key)
+                add,_=_plan(ids,actual,rows,visible)
+                if add or actual!=ids:
+                    _attach_evidence(key,actual,client,rows,add)
+                if client["totalGB"] and used>=client["totalGB"]:
+                    raise ValueError("Current quota exhausted")
+                with closing(sqlite3.connect(path)) as db:
+                    previous=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=?",(sid,)).fetchone()[0]
+                if previous is not None and (not isinstance(previous,(int,float)) or previous<0 or used+1<round(previous*1024**3)):
+                    raise ValueError("Traffic decreased")
+            else:
+                client,used=verified_state(api,key,ids,allow_disabled=True)
+            _other_panels(key,servers,api_factory)
+            expiry=client["expiryTime"]
+            with closing(sqlite3.connect(path)) as db:
+                if expiry<=0 or not matches(db,sid,key["end_date"],expiry,allow_legacy=True):
+                    raise ValueError("Expiry unconfirmed")
+            if not client["enable"] and (expiry>now or
+                (client["totalGB"] and used>=client["totalGB"])):
+                raise ValueError("Client unavailable")
+        if cap and used>=cap:
+            raise ValueError("Purchased traffic cap depleted")
+        return terms
+    finally:
+        api.session.close()
+
+
 def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory, *, clock=None, auto=None, bonus=None, payment_id=None):
     if type(subscription_id) is not int or subscription_id<=0 or type(paid_days) is not int or paid_days<=0:
         raise ValueError("Invalid subscription or duration")
@@ -104,6 +291,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Subscription is blocked for renewal by a refund")
         if pending(db,subscription_id):
             raise ValueError("Automatic renewal awaits reconciliation")
+        if paid_renewal_held(db,subscription_id,payment_id):
+            raise ValueError("Paid renewal awaits reconciliation")
         from expired_key_restore import state as archive_state
         if archive_state(db,subscription_id)=="archived":
             raise ValueError("Archived key requires explicit verified paid restoration")
@@ -156,6 +345,12 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         target_ms=old_ms+adjustment*DAY_MS
         if paid is not None:
             from admin_key_edit import assert_supported, verified_state
+            from admin_key_removal import configured_servers
+            from dynamic_memberships import _other_panels
+            servers=configured_servers(db)
+            if any(server[0]!=server_id for server in servers):
+                _other_panels({"server_id":server_id,"xui_email":email,
+                               "xui_client_uid":uid,"xui_subid":subid},servers,api_factory)
             assert_supported(api)
             key={"xui_email":email,"xui_client_uid":uid,"xui_subid":subid}
             fresh,used=verified_state(api,key,inbounds,allow_disabled=True)
@@ -174,33 +369,30 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             operation_id=bonus_reserve(path,bonus,now=now,target_ms=target_ms,server_id=server_id,
                 uid=uid,subid=subid,email=email,url=url,token=token,inbounds=inbounds,before=before)
         try:
-            if paid is not None and before["enable"] and (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
-                # Active tariff transition: one absolute write; never add days twice.
-                changes={"expiryTime":target_ms,"totalGB":paid[2],"limitIp":paid[1]}
+            if paid is not None:
+                old_tariff=db.execute("SELECT tariff_id FROM subscriptions WHERE id=?",(subscription_id,)).fetchone()[0]
+                evidence={"version":1,"server_id":server_id,"original_end":end,
+                          "original_tariff":old_tariff,"tariff_id":tariff_id,"days":paid_days,
+                          "inbounds":list(inbounds),"used_bytes":used,
+                          "traffic_bytes":paid[2],"ip_limit":paid[1],
+                          "fingerprint":renewal_fingerprint(api,key,inbounds,before)}
+                reserve_paid_renewal(db,payment_id,subscription_id,owner,old_ms,target_ms,tariff_id,paid_days,paid,evidence=evidence)
+                LOG.info("Paid renewal intent recorded sid=%s",subscription_id)
                 endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
-                reply=api._request("POST",endpoint,changes,retries=1)
-                if not isinstance(reply,dict) or reply.get("success") is not True:
-                    raise ValueError("Paid renewal outcome unconfirmed")
-                verify_paid_update(api,key,inbounds,before,used,changes)
-            else:
-                reply=api._request("POST","/panel/api/clients/bulkAdjust",
-                                   {"emails":[email],"addDays":adjustment},retries=1)
-                if (not reply or reply.get("success") is not True
-                        or (reply.get("obj") or {}).get("adjusted")!=1):
-                    raise ValueError("Renewal not confirmed; manual reconciliation required")
-                if paid is None:
-                    after,after_ids,after_used=client_state(api,email,uid,subid)
-                    if (after["expiryTime"]!=target_ms or after["enable"] is not True
-                            or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
-                        raise ValueError("Renewal not confirmed; manual reconciliation required")
-                    if auto is not None and (type(after.get("limitIp")) is not int
-                            or after["limitIp"]!=before["limitIp"] or type(after_used) is not int
-                            or after_used<used):
-                        raise ValueError("Automatic renewal IP limit or usage changed")
+                if before["enable"]:
+                    # Same absolute update for every active key, with or without a tariff transition.
+                    changes={"expiryTime":target_ms}
+                    if (before["totalGB"],before["limitIp"])!=(paid[2],paid[1]):
+                        changes.update(totalGB=paid[2],limitIp=paid[1])
+                    paid_write(api,endpoint,changes,
+                        lambda:verify_paid_update(api,key,inbounds,before,used,changes),
+                        stage="terms")
                 else:
-                    # Keep the existing expiry reactivation rules. Never force enable.
-                    after,after_used=verify_paid_update(api,key,inbounds,before,used,
-                        {"expiryTime":target_ms},reenable=not before["enable"])
+                    # Preserve expiry reactivation semantics; never force enable.
+                    after,after_used=paid_write(api,"/panel/api/clients/bulkAdjust",
+                        {"emails":[email],"addDays":adjustment},
+                        lambda:verify_paid_update(api,key,inbounds,before,used,
+                            {"expiryTime":target_ms},reenable=True),stage="reactivation")
                     changes={field:value for field,value in
                              {"totalGB":paid[2],"limitIp":paid[1]}.items()
                              if after[field]!=value}
@@ -209,11 +401,24 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                             raise ValueError("Purchased traffic cap depleted")
                         if paid_limits(db,payment_id,owner,tariff_id,paid_days)!=paid:
                             raise ValueError("Paid terms changed after expiry update")
-                        endpoint="/panel/api/clients/update/"+quote(email,safe="")+"?inboundIds="+",".join(map(str,inbounds))
-                        reply=api._request("POST",endpoint,changes,retries=1)
-                        if not isinstance(reply,dict) or reply.get("success") is not True:
-                            raise ValueError("Paid limit update outcome unconfirmed")
-                        verify_paid_update(api,key,inbounds,after,after_used,changes)
+                        paid_write(api,endpoint,changes,
+                            lambda:verify_paid_update(api,key,inbounds,after,after_used,changes),
+                            stage="limits")
+                LOG.info("Paid renewal panel confirmed sid=%s",subscription_id)
+            else:
+                reply=api._request("POST","/panel/api/clients/bulkAdjust",
+                                   {"emails":[email],"addDays":adjustment},retries=1)
+                if (not reply or reply.get("success") is not True
+                        or (reply.get("obj") or {}).get("adjusted")!=1):
+                    raise ValueError("Renewal not confirmed; manual reconciliation required")
+                after,after_ids,after_used=client_state(api,email,uid,subid)
+                if (after["expiryTime"]!=target_ms or after["enable"] is not True
+                        or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
+                    raise ValueError("Renewal not confirmed; manual reconciliation required")
+                if auto is not None and (type(after.get("limitIp")) is not int
+                        or after["limitIp"]!=before["limitIp"] or type(after_used) is not int
+                        or after_used<used):
+                    raise ValueError("Automatic renewal IP limit or usage changed")
             new_end=next_end(end,old_ms,target_ms)
             with db:
                 if paid is not None and paid_limits(db,payment_id,owner,tariff_id,paid_days)!=paid:
@@ -231,9 +436,18 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                 record(db,subscription_id,new_end.isoformat(),target_ms,"renewal")
                 if paid is not None:
                     store_paid_limits(db,subscription_id,paid,paid_days)
+                    finished=db.execute("""UPDATE restricted_paid_renewal_ops
+                        SET state='local_done',updated_at=CURRENT_TIMESTAMP
+                        WHERE payment_id=? AND subscription_id=? AND state='prepared'
+                          AND original_expiry_ms=? AND target_expiry_ms=?""",
+                        (payment_id,subscription_id,old_ms,target_ms))
+                    if finished.rowcount!=1:
+                        raise ValueError("Paid renewal journal changed")
                 if operation_id is not None:
                     (bonus_complete if bonus is not None else complete)(db,operation_id,subscription_id,server_id,inbounds)
-        except Exception:
+        except Exception as exc:
+            if paid is not None:
+                LOG.error("Paid renewal requires review sid=%s error=%s",subscription_id,type(exc).__name__)
             if operation_id is not None:
                 try:
                     (bonus_review if bonus is not None else review)(path,operation_id)

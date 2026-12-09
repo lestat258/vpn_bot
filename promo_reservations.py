@@ -168,7 +168,7 @@ def preview_price(db,owner,tariff_id,price):
     return original-candidate[0]
 
 
-def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscription_id=None,full_price_token=None):
+def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscription_id=None,full_price_token=None,expected_terms=None):
     """Return (row, newly_reserved). No discount -> (None, False).
 
     Replayed checkout IDs are returned but MUST NOT trigger another provider
@@ -196,11 +196,11 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
             if open_restricted(db,owner):
                 raise ReservationBusy("First-purchase checkout must be reconciled before another payment")
             claim_full_price(db,full_price_token,owner,tariff_id,original,action,subscription_id)
-            capture(db,checkout_id,owner,tariff_id,original)
+            capture(db,checkout_id,owner,tariff_id,original,expected_terms=expected_terms)
             return None,False
         if has_open(db,owner):
             raise ReservationBusy("Previous discounted checkout is unresolved")
-        capture(db,checkout_id,owner,tariff_id,original)
+        capture(db,checkout_id,owner,tariff_id,original,expected_terms=expected_terms)
         expire_manual_grant(db,owner)
         candidate=_select(db,owner,original,tariff_id)
         if candidate is None:

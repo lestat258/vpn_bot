@@ -17,6 +17,21 @@
 </form>
 {% endif %}
 {%- endmacro %}
+{% macro reconcile_form(p) -%}
+{% if p.is_new and csrf and p.status == 'pending' and p.payment_state == 'verified' and p.vpn_state == 'needs_review' and p.refund_state == 'none' %}
+<form method="post" action="/payments/{{ p.id }}/reconcile" class="payment-check-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="filter" value="{{ selected }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <input type="hidden" name="period" value="{{ period }}">
+    <input type="hidden" name="start" value="{{ start }}">
+    <input type="hidden" name="end" value="{{ end }}">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <button class="btn btn-secondary btn-sm" type="submit">Проверить исполнение продления</button>
+</form>
+{% endif %}
+{%- endmacro %}
 {% macro resend_form(p) -%}
 {% if p.is_new and csrf and p.status == 'paid' and p.payment_state == 'verified' and p.tax_state == 'done' and p.refund_state == 'none' and p.receipt_link %}
 <form method="post" action="/payments/{{ p.id }}/resend" class="payment-check-form" onsubmit="return confirm('Повторно отправить существующий чек покупателю в Telegram?');">
@@ -101,14 +116,30 @@
 </p></details>
 <div data-filter-region="payment-action-result">{% if check_result %}
 <section class="card payment-result" role="status">
-    <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
+    <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% elif check_result.kind == 'reconcile' %}Завершение продления{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
     {% if check_result.summary %}<p><strong class="badge badge-{{ 'success' if check_result.ok else 'warning' }}">{{ check_result.summary }}</strong></p>{% endif %}
-    <p>Результат на момент запроса. Данные не изменялись.</p>
+    {% if check_result.applied %}<p>Локальный заказ завершён.</p>{% elif check_result.kind != "reconcile" or check_result.preview %}<p>Результат на момент запроса. Данные не изменялись.</p>{% endif %}
     <dl>
     {% for item in check_result.lines %}
         <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
     {% endfor %}
     </dl>
+    {% if check_result.preview %}
+    <form method="post" action="/payments/{{ check_result.order_id }}/reconcile" class="payment-check-form" onsubmit="return confirm('Завершить подтверждённое продление без повторной записи в панель?');">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="confirm" value="yes">
+        <input type="hidden" name="preview" value="{{ check_result.preview }}">
+        <input type="hidden" name="signature" value="{{ check_result.signature }}">
+        <input type="hidden" name="filter" value="{{ selected }}">
+        <input type="hidden" name="month" value="{{ month }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        <input type="hidden" name="start" value="{{ start }}">
+        <input type="hidden" name="end" value="{{ end }}">
+        <input type="hidden" name="q" value="{{ q }}">
+        <input type="hidden" name="page" value="{{ page }}">
+        <button class="btn btn-primary btn-sm" type="submit">Завершить заказ</button>
+    </form>
+    {% endif %}
 </section>
 {% endif %}</div>
 <div class="card">
@@ -159,7 +190,7 @@
                     <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
                     <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
-                    <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}</td>
+                    <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}</td>
                 </tr>
                 {% else %}
                 <tr><td colspan="8" style="text-align:center;padding:32px">Платежей не найдено</td></tr>
@@ -180,7 +211,7 @@
                     <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
                 </dl>
                 <small>{{ p.display_date }}</small>
-                {{ check_form(p) }}{{ resend_form(p) }}
+                {{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}
             </article>
         {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
         </div>

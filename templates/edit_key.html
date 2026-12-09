@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "key_term_field.html" import term_field %}
 {% block content %}
 <div class="page-header">
     <h2>Параметры ключа{% if snapshot %} {{ (snapshot.email or 'Имя не указано').removeprefix('user_') }}{% endif %}</h2>
@@ -21,15 +22,16 @@
     <form method="POST" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/edit/confirm">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm_token" value="{{ confirm_token }}">
         <button class="btn btn-success w-100" type="submit">Подтвердить</button>
+        <button type="submit" name="revise" value="yes" class="btn btn-secondary mt-2 w-100">Изменить параметры</button>
     </form>
 </div></div>
 {% elif snapshot %}
 <div class="card"><div class="card-header">Новые индивидуальные параметры</div><div class="card-body">
     <form method="POST" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/edit" class="row g-3">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fingerprint" value="{{ snapshot.fingerprint }}">
-        <div class="col-md-4"><label class="form-label">Срок с текущего дня</label><input class="form-control" name="days" value="/skip" required maxlength="20"><small>0 — бессрочно; /skip — сохранить дату</small></div>
-        <div class="col-md-4"><label class="form-label">Трафик, ГБ</label><input class="form-control" name="traffic_gb" value="/skip" required maxlength="30"><small>0 — безлимит; /skip — сохранить лимит</small></div>
-        <div class="col-md-4"><label class="form-label">Лимит IP</label><input class="form-control" name="ip_limit" value="/skip" required maxlength="20"><small>0 — без ограничений; /skip — сохранить лимит</small></div>
+        {{ term_field("days","Срок с текущего дня","0 — бессрочно; Пропустить — сохранить точную дату",20,values|default({})) }}
+        {{ term_field("traffic_gb","Трафик, ГБ","0 — безлимит; Пропустить — сохранить лимит",30,values|default({})) }}
+        {{ term_field("ip_limit","Лимит IP","0 — без ограничений; Пропустить — сохранить лимит",20,values|default({})) }}
         <div class="col-12"><button class="btn btn-primary w-100" type="submit">Проверить изменения</button></div>
     </form>
 </div></div>

@@ -84,12 +84,8 @@ def tx(path):
         yield db
 
 
-def eligible(db,sid,owner,*,historical=False,allow_traffic_only=False):
-    if historical:
-        from historical_key_attestation import confirmed_target
-        key,ids=confirmed_target(db,sid,owner,allow_traffic_only=allow_traffic_only)
-    else:
-        key,ids=target(db,sid,owner)
+def eligible(db,sid,owner):
+    key,ids=target(db,sid,owner)
     return eligible_terms(db,key,ids,owner)
 
 
@@ -147,14 +143,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
     with renewal_lock(path,sid):
         with closing(sqlite3.connect(path,timeout=10)) as db:
             db.row_factory=sqlite3.Row
-            from historical_key_attestation import traffic_only
-            key,ids,limits,previous=eligible(db,sid,owner,historical=True,allow_traffic_only=True)
-            restricted=traffic_only(db,sid)
-            try:
-                target(db,sid,owner)
-                native=True
-            except ValueError:
-                native=False
+            key,ids,limits,previous=eligible(db,sid,owner)
             servers=configured_servers(db)
             desired=reference(db,sid,key["end_date"])
             individual=table_exists(db,"manual_subscription_terms") and db.execute(
@@ -168,7 +157,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             changes={}
             # A confirmed DB expiry and recorded per-key limits are authoritative.
             # Do not infer historic paid limits from a subsequently edited tariff.
-            if native and not restricted and desired is not None and (desired==0 or desired>now) and before["expiryTime"]>=0:
+            if desired is not None and (desired==0 or desired>now) and before["expiryTime"]>=0:
                 if status=="EXPIRY_DIFFERS":
                     changes={"expiryTime":desired}
                 elif status in ("UNLIMITED_CONFLICT","EXPIRED_CONFLICT","LIMITS_DIFFER"):
@@ -185,27 +174,23 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                 from missing_key_restore import read_backup,store_backup,invalidate
                 with closing(sqlite3.connect(path)) as db:
                     backup_installed=table_exists(db,"active_key_snapshots")
-                saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if not restricted and backup_installed and status in ("MATCH","UNLIMITED_OK") else None
+                saved=read_backup(path,api,key,ids,limits,used/1024**3,desired,now) if backup_installed and status in ("MATCH","UNLIMITED_OK") else None
                 with tx(path) as db:
-                    if (eligible(db,sid,owner,historical=True,allow_traffic_only=True)!=(key,ids,limits,previous)
-                        or traffic_only(db,sid)!=restricted or reference(db,sid,key["end_date"])!=desired):
+                    if (eligible(db,sid,owner)!=(key,ids,limits,previous)
+                        or reference(db,sid,key["end_date"])!=desired):
                         raise ValueError("Subscription changed")
                     if not save_traffic(db,sid,used,previous):
                         invalidate(db,sid)
                         return "TRAFFIC_COUNTER_DECREASED"
-                    if not restricted and status in ("MATCH","UNLIMITED_OK"):
+                    if status in ("MATCH","UNLIMITED_OK"):
                         store_backup(db,key,ids,limits,desired,now,saved)
                     else:
                         invalidate(db,sid)
-                return "MATCH_HISTORICAL_TRAFFIC_ONLY" if restricted else status
+                return status
             if not preview and expected_preview is None:
                 from missing_key_restore import invalidate
                 with tx(path) as db:
                     invalidate(db,sid)
-            if status=="EXPIRY_DIFFERS" and not native:
-                if preview or expected_preview is not None:
-                    raise ValueError("Historical expiry adjustment requires separate review")
-                return "HISTORICAL_EXPIRY_REVIEW"
             if not changes or not (allow_repair or preview):
                 return status
             # A narrow partial update; never changes identity or enables a disabled client.
@@ -238,7 +223,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             if status=="TERMS_DIFFER":
                 receipt["changes"]={field:[before[field],value] for field,value in changes.items()}
             with tx(path) as db:
-                if (eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers
+                if (eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers
                     or reference(db,sid,key["end_date"])!=desired):
                     raise ValueError("Local state changed")
                 if preview:
@@ -247,7 +232,7 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
                     raise ValueError("Preview changed")
                 if not (repairs_enabled(db) or (expected_preview is not None and os.environ.get("VPN4US_LIFECYCLE_REPAIR_ACTIVATED")=="1")):
                     return status
-                if eligible(db,sid,owner,historical=True)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
+                if eligible(db,sid,owner)!=(key,ids,limits,previous) or configured_servers(db)!=servers:
                     raise ValueError("Local state changed")
                 op=db.execute("""INSERT INTO lifecycle_sync_edits(subscription_id,server_id,before_ms,desired_ms,state)
                     VALUES(?,?,?,?,'applying')""",(sid,key["server_id"],before["expiryTime"],desired)).lastrowid
@@ -280,34 +265,6 @@ def reconcile_one(path,sid,owner,api_factory,*,allow_repair=False,clock=None,exp
             api.session.close()
 
 
-def sync_historical_traffic(path,sid,owner,api_factory,expected_servers):
-    """Imported DB keys may contribute verified counters, never panel writes."""
-    from subscription_traffic import identity_row, verified_usage
-    with renewal_lock(path,sid):
-        with closing(sqlite3.connect(path,timeout=10)) as db:
-            row=identity_row(db,sid,owner)
-            if row is None or configured_servers(db)!=expected_servers:
-                return "TRAFFIC_UNAVAILABLE"
-        email,uid,subid,url,token=row
-        api=api_factory(url=url,api_token=token)
-        try:
-            reply=api._request("GET","/panel/api/clients/get/"+quote(email,safe=""),retries=1)
-            used=verified_usage(reply,email,uid,subid)
-        finally:
-            api.session.close()
-        if used is None:
-            return "TRAFFIC_UNAVAILABLE"
-        with tx(path) as db:
-            if identity_row(db,sid,owner)!=row or configured_servers(db)!=expected_servers:
-                return "TRAFFIC_UNAVAILABLE"
-            current=db.execute("SELECT traffic_used_gb FROM subscriptions WHERE id=? AND telegram_id=?",(sid,owner)).fetchone()
-            if current is None:
-                return "TRAFFIC_UNAVAILABLE"
-            if not save_traffic(db,sid,used,current[0]):
-                return "TRAFFIC_COUNTER_DECREASED"
-        return "MATCH_HISTORICAL"
-
-
 def _refresh_memberships(path,api_factory,selected,inventory,local,removed,servers,visible,complete):
     """Reuse the lifecycle lock and guarded attach, without general repairs."""
     server_id,inbound_id=selected
@@ -318,7 +275,6 @@ def _refresh_memberships(path,api_factory,selected,inventory,local,removed,serve
     if inbound_id not in visible.get(server_id,set()):
         result["status"]="NOT_VISIBLE"
         return result
-    from historical_key_attestation import confirmed_target
     from dynamic_memberships import reconcile_locked
     from refund_access import access_refund_hold
     for item in inventory:
@@ -339,7 +295,7 @@ def _refresh_memberships(path,api_factory,selected,inventory,local,removed,serve
                     if configured_servers(db)!=servers or setting(db,"lifecycle_sync_enabled")=="false":
                         result["status"]="UNVERIFIED"
                         return result
-                    key,_=confirmed_target(db,sid,row["telegram_id"],allow_traffic_only=True)
+                    key,_=target(db,sid,row["telegram_id"])
                     expiry=reference(db,sid,key["end_date"])
                     if (expiry is None or (expiry and expiry<=time.time_ns()//1000000)
                             or membership_held(db,sid) or access_refund_hold(db,sid)):
@@ -417,17 +373,12 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
         # configuration. Do not mark the overall report complete or authorize
         # scheduled repair simply because all *configured* servers answered.
         configured_ids={server_id for server_id,_,_,_ in servers}
-        missing_rows=[r for r in rows if r["id"] not in removed and r["server_id"] not in configured_ids]
+        missing_rows=[r for r in rows if r["id"] not in removed and r["managed_by_vpn4us"]==1 and r["server_id"] not in configured_ids]
         missing_ids=sorted({r["server_id"] for r in missing_rows},key=lambda x:(x is None,str(x)))
         complete=bool(snapshots and not unavailable and not missing_ids)
-        # Unassigned, explicitly unmanaged historical rows are still included in
-        # inventory/duplicate checks and keep the report PARTIAL. They cannot
-        # authorize a write, but do not prevent attaching a verified managed key
-        # when every configured panel has been checked. Keep terms repair and
-        # missing-client creation on the original, stricter completeness gate.
-        unassigned_legacy=[r for r in missing_rows if r["server_id"] is None and r["managed_by_vpn4us"]==0]
-        membership_complete=bool(dynamic and snapshots and not unavailable
-                                 and len(missing_rows)==len(unassigned_legacy))
+        # Unmanaged rows never participate in scheduling, but remain in the
+        # full inventory to detect identifier collisions with managed clients.
+        membership_complete=bool(dynamic and complete)
         inventory,unlinked=classify(rows,snapshots)
         local={r["id"]:r for r in rows}
         if membership_target is not None:
@@ -442,6 +393,8 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
             if sid in removed:
                 continue
             row=local[sid]
+            if row["managed_by_vpn4us"]!=1:
+                continue
             status=item["status"]
             from expired_key_restore import state_for
             from refund_access import access_refund_hold
@@ -463,17 +416,16 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
                     with closing(sqlite3.connect(path,timeout=10)) as db:
                         db.row_factory=sqlite3.Row
                         try:
-                            from historical_key_attestation import confirmed_target
-                            native_key,_=confirmed_target(db,sid,row["telegram_id"])
-                            expiry=reference(db,sid,native_key["end_date"])
+                            managed_key,_=target(db,sid,row["telegram_id"])
+                            expiry=reference(db,sid,managed_key["end_date"])
                         except ValueError:
-                            native_key=None
-                    if native_key and expiry is not None and (expiry==0 or expiry>time.time_ns()//1000000):
-                        api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
+                            managed_key=None
+                    if managed_key and expiry is not None and (expiry==0 or expiry>time.time_ns()//1000000):
+                        api=api_factory(url=managed_key["url"],api_token=managed_key["api_token"])
                         try:
                             try:
-                                _,actual,_=client_state(api,native_key["xui_email"],native_key["xui_client_uid"],
-                                                       native_key["xui_subid"],allow_unattached=True)
+                                _,actual,_=client_state(api,managed_key["xui_email"],managed_key["xui_client_uid"],
+                                                       managed_key["xui_subid"],allow_unattached=True)
                             except Exception:
                                 # Existing verified-missing recovery performs
                                 # its independent absence checks before add.
@@ -492,11 +444,6 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
                                         status="MEMBERSHIP_REVIEW"
                         finally:
                             api.session.close()
-            if status=="MATCH_HISTORICAL" and row["is_active"]==1:
-                try:
-                    status=sync_historical_traffic(path,sid,row["telegram_id"],api_factory,servers)
-                except Exception:
-                    status="TRAFFIC_UNAVAILABLE"
             if status=="MATCH_MANAGED" and row["is_active"]==1:
                 try:
                     if membership_complete:
@@ -505,17 +452,16 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
                             with closing(sqlite3.connect(path,timeout=10)) as db:
                                 db.row_factory=sqlite3.Row
                                 try:
-                                    from historical_key_attestation import confirmed_target
-                                    native_key,tracked=confirmed_target(db,sid,row["telegram_id"],allow_traffic_only=True)
-                                    expiry=reference(db,sid,native_key["end_date"])
+                                    managed_key,tracked=target(db,sid,row["telegram_id"])
+                                    expiry=reference(db,sid,managed_key["end_date"])
                                 except ValueError:
-                                    native_key=None
+                                    managed_key=None
                             actual=set(item["inbounds"])
-                            needs_sync=(native_key is not None and expiry is not None
+                            needs_sync=(managed_key is not None and expiry is not None
                                         and (expiry==0 or expiry>time.time_ns()//1000000)
-                                        and (set(tracked)!=actual or not visible_by_server[native_key["server_id"]] <= actual))
+                                        and (set(tracked)!=actual or not visible_by_server[managed_key["server_id"]] <= actual))
                             if needs_sync:
-                                api=api_factory(url=native_key["url"],api_token=native_key["api_token"])
+                                api=api_factory(url=managed_key["url"],api_token=managed_key["api_token"])
                                 try:
                                     # Existing lifecycle cycle and per-key lock own attachment.
                                     ids=reconcile_locked(path,sid,row["telegram_id"],api,api_factory,
@@ -562,7 +508,6 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
                 "repair_enabled":bool(enabled and complete),
                 "membership_repair_enabled":membership_complete,
                 "membership_synced":membership_synced,
-                "unassigned_legacy_count":len(unassigned_legacy),
                 "checked_servers":sorted(snapshots),"unverified_servers":unavailable,
                 "unconfigured_server_ids":missing_ids,
                 "counts":dict(Counter(r["status"] for r in details)),

@@ -382,8 +382,7 @@ def init_db():
             ensure_orphan_removal(conn)
             from missing_key_restore import ensure_schema as ensure_missing_restore
             ensure_missing_restore(conn)
-            from historical_key_attestation import ensure_schema as ensure_historical_attestation
-            ensure_historical_attestation(conn)
+            # Legacy attestation tables, if present, are migration evidence only.
             from v23_defaults import apply as apply_v23_defaults
             apply_v23_defaults(conn)
             import order_terms
