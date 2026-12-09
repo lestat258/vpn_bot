@@ -43,7 +43,7 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest -q test_dynamic_memberships test_lifecycle_sync test_missing_key_restore test_expired_key_archive \
-              test_panel_transport test_subscription_renewal test_subscription_traffic \
+              test_panel_transport test_subscription_renewal test_subscription_traffic test_payment_fulfillment test_auto_renewal \
               test_key_inventory test_server_telemetry test_dashboard_metrics test_system_monitor test_sync_admin test_v24_server_catalog test_v24_monitor_backup \
               test_broadcast_personalization test_referral_invitation test_broadcast_content \
               test_broadcast_queue test_broadcast_drafts test_broadcast_media \
