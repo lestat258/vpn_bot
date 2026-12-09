@@ -96,10 +96,9 @@ class EditTests(unittest.TestCase):
         self.assertEqual(apply(self.path,plan,self.factory),"unchanged")
         self.assertFalse(self.posts())
 
-    def test_imported_disabled_key_can_be_edited_without_enabling(self):
+    def test_registered_disabled_key_can_be_edited_without_enabling(self):
         with sqlite3.connect(self.path) as db:
-            db.execute("DELETE FROM vpn4us_issue_journal")
-            db.execute("UPDATE subscriptions SET is_active=0,managed_by_vpn4us=0")
+            db.execute("UPDATE subscriptions SET is_active=0")
         self.client["enable"]=False
         self.assertEqual(apply(self.path,self.plan(),self.factory),"done")
         self.assertFalse(self.client["enable"])

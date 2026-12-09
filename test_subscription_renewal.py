@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -19,20 +20,38 @@ class FakePanel:
         self.writes=[]
         self.fail=False
         self.reenable=True
+        self.no_effect=False
+        self.lost_ack=False
+        self.delay_reads=0
+        self.stale=None
+        self.on_write=None
 
     def _request(self,method,path,data=None,retries=None):
         if path.endswith("/server/status"):
             return {"success":True,"obj":{"panelVersion":"3.12.0"}}
         if method=="GET":
-            return {"success":True,"obj":{"client":dict(self.client),"inboundIds":list(self.ids),"usedTraffic":self.used}}
+            snapshot=self.client
+            if self.stale is not None and self.delay_reads>0:
+                snapshot=self.stale
+                self.delay_reads-=1
+            return {"success":True,"obj":{"client":dict(snapshot),"inboundIds":list(self.ids),"usedTraffic":self.used}}
         self.writes.append((path,data,retries))
+        if self.on_write:
+            self.on_write()
+        self.stale=dict(self.client)
+        if self.no_effect:
+            return None
         if "/clients/update/" in path:
             self.client.update(data)
-            return None if self.fail else {"success":True}
-        self.client["expiryTime"]+=data["addDays"]*DAY_MS
-        if self.reenable:
-            self.client["enable"]=True
-        return None if self.fail else {"success":True,"obj":{"adjusted":1}}
+            reply={"success":True}
+        else:
+            self.client["expiryTime"]+=data["addDays"]*DAY_MS
+            if self.reenable:
+                self.client["enable"]=True
+            reply={"success":True,"obj":{"adjusted":1}}
+        if self.lost_ack:
+            raise TimeoutError("simulated lost response")
+        return None if self.fail else reply
 
 
     def get_inbounds(self,**kwargs):
@@ -128,11 +147,67 @@ class RenewalTests(unittest.TestCase):
 
     def test_paid_ambiguous_write_does_not_commit_or_extend_again(self):
         self.setup_paid(NOW+DAY_MS)
-        self.panel.fail=True
-        with self.assertRaises(ValueError): self.paid_renew()
+        self.panel.no_effect=True
+        with patch("subscription_renewal.time.sleep"):
+            with self.assertRaises(ValueError): self.paid_renew()
         self.assertEqual(self.end(),(self.original,3))
         with self.assertRaises(ValueError): self.paid_renew()
         self.assertEqual(len(self.panel.writes),1)
+        self.assertEqual(self.journal(),("prepared",NOW+DAY_MS,NOW+4*DAY_MS))
+
+    def journal(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute("""SELECT state,original_expiry_ms,target_expiry_ms
+                FROM restricted_paid_renewal_ops WHERE payment_id='pay'""").fetchone()
+
+    def test_paid_same_terms_absolute_and_journal_before_post(self):
+        self.setup_paid(NOW+DAY_MS,traffic=5,ip=10)
+        self.panel.client.update(auth="test-auth",password="test-password",group="example")
+        self.panel.on_write=lambda:self.assertEqual(self.journal(),("prepared",NOW+DAY_MS,NOW+4*DAY_MS))
+        self.paid_renew()
+        self.assertEqual(self.panel.writes,[("/panel/api/clients/update/test%40example.invalid?inboundIds=5,8",
+            {"expiryTime":NOW+4*DAY_MS},1)])
+        self.assertEqual(self.journal(),("local_done",NOW+DAY_MS,NOW+4*DAY_MS))
+        self.assertEqual(self.panel.client["auth"],"test-auth")
+        self.assertEqual(self.panel.client["password"],"test-password")
+        self.assertEqual(self.panel.client["group"],"example")
+
+    def test_paid_negative_ack_with_confirmed_effect(self):
+        self.setup_paid(NOW+DAY_MS)
+        self.panel.fail=True
+        self.paid_renew()
+        self.assertEqual(self.journal()[0],"local_done")
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_paid_lost_ack_and_delayed_readback(self):
+        self.setup_paid(NOW+DAY_MS)
+        self.panel.lost_ack=True
+        self.panel.delay_reads=2
+        with patch("subscription_renewal.time.sleep"):
+            self.paid_renew()
+        self.assertEqual(self.journal()[0],"local_done")
+        self.assertEqual(len(self.panel.writes),1)
+
+    def test_paid_completed_locally_but_ledger_pending_blocks_other_renewal(self):
+        self.setup_paid(NOW+DAY_MS)
+        self.paid_renew()
+        with self.assertRaises(ValueError): self.renew()
+        with self.assertRaises(ValueError): self.paid_renew()
+        self.assertEqual(len(self.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='done'")
+        self.renew()
+        self.assertEqual(len(self.panel.writes),2)
+
+    def test_paid_reactivation_partial_effect_does_not_repeat(self):
+        self.setup_paid(NOW-DAY_MS,enabled=False)
+        self.panel.on_write=lambda:setattr(self.panel,"no_effect",len(self.panel.writes)>1)
+        with patch("subscription_renewal.time.sleep"):
+            with self.assertRaises(ValueError): self.paid_renew()
+        self.assertEqual(self.journal()[0],"prepared")
+        self.assertEqual(self.end(),(self.original,3))
+        with self.assertRaises(ValueError): self.paid_renew()
+        self.assertEqual(len(self.panel.writes),2)
 
     def test_paid_cap_cannot_be_below_retained_usage(self):
         self.setup_paid(NOW+DAY_MS,traffic=1)

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from promo_checkout import create_checkout
 from promo_reservations import (
     archive_info,set_archived,prepare_full_price,full_price_details,
@@ -129,11 +129,21 @@ class PromoArchiveTests(unittest.TestCase):
     def test_changed_target_or_price_rejected(self):
         self.archive()
         token=self.prepare(action="renew",subscription_id=2)
-        with self.assertRaises(ReservationConflict):
-            self.checkout("wrong",full_price_token=token,action="renew",subscription_id=3)
-        with self.assertRaises(ReservationConflict):
-            create_checkout(self.path,self.provider,"wrong-price",42,1,"Test",151,"bot",
-                action="renew",subscription_id=2,full_price_token=token)
+        # Isolate the remote eligibility check, not the real token binding or
+        # price/terms validation. This fixture has no panel or subscriptions.
+        from order_terms import catalog_terms
+        from balance_ledger import kopecks
+        from tariff_schedule import PriceChanged
+        def preflight(path,sid,owner,tariff_id,price):
+            with closing(sqlite3.connect(path)) as db:
+                return catalog_terms(db,owner,tariff_id,kopecks(price,positive=True))
+        with patch("subscription_renewal.checkout_preflight",side_effect=preflight):
+            with self.assertRaises(ReservationConflict):
+                self.checkout("wrong",full_price_token=token,action="renew",subscription_id=3)
+            with self.assertRaises(PriceChanged):
+                create_checkout(self.path,self.provider,"wrong-price",42,1,"Test",151,"bot",
+                    action="renew",subscription_id=2,full_price_token=token)
+        self.assertIsNotNone(full_price_details(self.path,token,42))
         self.assertIsNone(full_price_details(self.path,token,43))
         self.provider.create.assert_called_once()
 

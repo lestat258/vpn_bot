@@ -113,3 +113,214 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d["display_date"],"26.11.2026 15:33:00 МСК")
         self.assertIn("из базы",display_date("2026-11-25 12:00:00",False))
 
+
+
+class RenewalReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        import test_subscription_renewal as fixtures
+        from unittest.mock import Mock
+        self.f=fixtures.RenewalTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setup_paid(fixtures.NOW+fixtures.DAY_MS)
+        self.path=self.f.path
+        self.f.panel.session=Mock()
+        self.f.panel.client["uuid"]="12345678-1234-4234-8234-123456789abc"
+        self.factory=Mock(return_value=self.f.panel)
+        self.data={"id":"pay","status":"succeeded","paid":True,
+            "amount":{"currency":"RUB","value":"120.00"},
+            "metadata":{"telegram_id":"42","tariff_id":"4","action":"renew","subscription_id":"1"},
+            "refunded_amount":{"currency":"RUB","value":"0.00"}}
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER DEFAULT 0;
+                ALTER TABLE subscriptions ADD COLUMN sub_url TEXT;
+                UPDATE subscriptions SET sub_url='https://sub.invalid/original';
+                CREATE TABLE vpn4us_issue_journal(subscription_id INTEGER,state TEXT,telegram_id INTEGER,
+                    server_id INTEGER,email TEXT,client_uuid TEXT,subid TEXT);
+                UPDATE subscriptions SET xui_client_uid='12345678-1234-4234-8234-123456789abc' WHERE id=1;
+                INSERT INTO vpn4us_issue_journal VALUES(1,'verified',42,2,'test@example.invalid','12345678-1234-4234-8234-123456789abc','sid');
+                ALTER TABLE payments ADD COLUMN id INTEGER;
+                UPDATE payments SET id=209;
+                ALTER TABLE payment_processing ADD COLUMN last_error TEXT;
+                ALTER TABLE payment_processing ADD COLUMN updated_at TEXT;
+                ALTER TABLE payment_processing ADD COLUMN tax_state TEXT DEFAULT 'done';
+                ALTER TABLE payment_processing ADD COLUMN receipt_uuid TEXT DEFAULT 'receipt1';
+                CREATE TABLE tax_receipts(payment_id TEXT,receipt_uuid TEXT,amount REAL,user_id INTEGER);
+                INSERT INTO tax_receipts VALUES('pay','receipt1',120,42);
+            """)
+
+    def simulate(self,*,local_done=False):
+        if not local_done:
+            with sqlite3.connect(self.path) as db:
+                db.execute("""CREATE TRIGGER fail_local BEFORE UPDATE OF end_date ON subscriptions
+                    BEGIN SELECT RAISE(ABORT,'simulated crash'); END""")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.f.paid_renew()
+            with sqlite3.connect(self.path) as db:
+                db.execute("DROP TRIGGER fail_local")
+        else:
+            self.f.paid_renew()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='needs_review',last_error='test'")
+
+    def reconcile(self,preview=None):
+        from payment_admin_check import reconcile_paid_renewal
+        return reconcile_paid_renewal(self.path,209,self.data,
+            api_factory=self.factory,expected_preview=preview)
+
+    def states(self):
+        with sqlite3.connect(self.path) as db:
+            return (db.execute("SELECT status FROM payments").fetchone()[0],
+                db.execute("SELECT vpn_state,tax_state,receipt_uuid FROM payment_processing").fetchone(),
+                db.execute("SELECT state FROM restricted_paid_renewal_ops").fetchone()[0],
+                db.execute("SELECT COUNT(*) FROM tax_receipts").fetchone()[0])
+
+    def test_complete_confirmed_effect_without_panel_write_or_new_receipt(self):
+        self.simulate()
+        before=self.states()
+        preview=self.reconcile()
+        self.assertEqual(self.states(),before)
+        self.assertEqual(self.f.end(),(self.f.original,3))
+        self.reconcile(preview)
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(self.f.end(),(preview["target_end"],4))
+        self.assertEqual(len(self.f.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT action,customer_card FROM purchase_admin_outbox").fetchone(),("renew","unconfirmed"))
+        with self.assertRaises(ValueError):
+            self.reconcile(preview)
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_local_done_can_close_ledger_only(self):
+        self.simulate(local_done=True)
+        end=self.f.end()
+        self.reconcile(self.reconcile())
+        self.assertEqual(self.f.end(),end)
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_changed_panel_or_refunded_order_is_not_completed(self):
+        self.simulate()
+        preview=self.reconcile()
+        self.f.panel.client["auth"]="changed"
+        with self.assertRaises(ValueError):
+            self.reconcile(preview)
+        self.f.panel.client.pop("auth")
+        self.data["refunded_amount"]["value"]="1.00"
+        with self.assertRaises(ValueError):
+            self.reconcile(preview)
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_stale_preview_and_missing_prewrite_evidence_rejected(self):
+        self.simulate()
+        preview=self.reconcile()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET last_error='changed'")
+        with self.assertRaises(ValueError):
+            self.reconcile(preview)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE restricted_paid_renewal_ops SET evidence_json=NULL")
+        with self.assertRaises(ValueError):
+            self.reconcile()
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_completes_only_confirmed_effect(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(len(self.f.panel.writes),1)
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        provider.assert_awaited_once_with(self.path,"pay")
+        self.assertEqual(len(self.f.panel.writes),1)
+        notifier.assert_awaited_once()
+        self.assertEqual(notifier.await_args.args[0],42)
+        self.assertIn("https://sub.invalid/original",notifier.await_args.args[1])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_card FROM purchase_admin_outbox").fetchone(),("sent",))
+
+    def test_automatic_worker_throttles_and_leaves_partial_effect_held(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        target=self.f.panel.client["expiryTime"]
+        self.f.panel.client["expiryTime"]-=1000
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
+        for _ in range(2):
+            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        provider.assert_awaited_once()
+        self.assertEqual(self.states(),("pending",("needs_review","done","receipt1"),"prepared",1))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE paid_reconciliation_checks SET checked_at=datetime('now','-6 minutes')")
+        self.f.panel.client["expiryTime"]=target
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        self.assertEqual(provider.await_count,2)
+        self.assertEqual(self.states()[0],"paid")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_never_claims_processing_or_missing_evidence(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='processing'")
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET vpn_state='needs_review'")
+            db.execute("UPDATE restricted_paid_renewal_ops SET evidence_json=NULL")
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        provider.assert_not_awaited()
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_automatic_worker_refunded_order_is_not_completed(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        self.data["refunded_amount"]["value"]="1.00"
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock()
+        asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        provider.assert_awaited_once()
+        self.assertEqual(self.states()[0],"pending")
+        self.assertEqual(len(self.f.panel.writes),1)
+
+    def test_reconciled_card_delivery_failure_does_not_repeat_or_reopen_order(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from payment_admin_check import drain_paid_reconciliations
+        self.simulate()
+        provider=AsyncMock(return_value=self.data)
+        notifier=AsyncMock(side_effect=TimeoutError)
+        for _ in range(2):
+            asyncio.run(drain_paid_reconciliations(self.path,provider=provider,api_factory=self.factory,notifier=notifier))
+        notifier.assert_awaited_once()
+        self.assertEqual(self.states(),("paid",("done","done","receipt1"),"local_done",1))
+        self.assertEqual(len(self.f.panel.writes),1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT customer_card FROM purchase_admin_outbox").fetchone(),("unconfirmed",))
+
+    def test_failed_ledger_completion_rolls_back_all_local_changes(self):
+        self.simulate()
+        preview=self.reconcile()
+        with sqlite3.connect(self.path) as db:
+            db.execute("""CREATE TRIGGER fail_payment BEFORE UPDATE OF status ON payments
+                BEGIN SELECT RAISE(ABORT,'test'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.reconcile(preview)
+        self.assertEqual(self.f.end(),(self.f.original,3))
+        self.assertEqual(self.states(),("pending",("needs_review","done","receipt1"),"prepared",1))
+        self.assertEqual(len(self.f.panel.writes),1)

@@ -44,6 +44,9 @@ class RestoreTests(unittest.TestCase):
             db.execute("INSERT INTO vpn4us_issue_journal VALUES(1,'verified',10,2,?,?,?)",(EMAIL,UID,SUB))
             from order_terms import ensure_schema as ensure_order_terms
             ensure_order_terms(db)
+            from manual_key_terms import ensure_schema as ensure_manual_terms
+            ensure_manual_terms(db)
+            db.execute("INSERT INTO manual_subscription_terms VALUES(1,?,0,30)",(1000000/1024**3,))
             db.execute("INSERT INTO checkout_terms VALUES('checkout','pay',10,2,'Paid',30,0,3)")
             ensure_schema(db)
             db.execute("""INSERT INTO expired_key_archives(subscription_id,telegram_id,server_id,original_end,
@@ -51,7 +54,7 @@ class RestoreTests(unittest.TestCase):
                 (self.end,json.dumps(self.saved),json.dumps([3,4])))
         self.client=None
         self.used=123
-        self.fail=False
+        self.fail_response=False
         self.version="3.12.0"
         self.api=Mock()
         self.api._request.side_effect=self.request
@@ -75,7 +78,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(state_for(self.path,1),"restoring")
         self.assertEqual(data["inboundIds"],[3,4])
         self.client=dict(data["client"])
-        return {"success":not self.fail}
+        return {"success":not self.fail_response}
 
     def run_restore(self):
         return restore(self.path,1,10,"pay",2,30,self.factory,clock=lambda:NOW)
@@ -88,10 +91,11 @@ class RestoreTests(unittest.TestCase):
             db.execute("UPDATE tariffs SET duration_days=7 WHERE id=2")
         end=self.run_restore()
         self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
-        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,0,1000000))
+        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,3,0))
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT id,sub_url,tariff_id FROM subscriptions").fetchone(),(1,"https://sub.invalid/old-sub",2))
             self.assertFalse(blocks_membership_sync(db,1))
+            self.assertEqual(db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms WHERE subscription_id=1").fetchone(),(0,3))
         self.assertEqual(state_for(self.path,1),"restored")
         with self.assertRaises(ValueError):self.run_restore()
         self.assertEqual(len(self.posts()),1)
@@ -123,7 +127,7 @@ class RestoreTests(unittest.TestCase):
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
             end=self.run_restore()
         self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
-        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,0,1000000))
+        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,3,0))
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT id,sub_url FROM subscriptions").fetchone(),(1,"https://sub.invalid/old-sub"))
             self.assertEqual([r[0] for r in db.execute("SELECT inbound_id FROM subscription_inbound_memberships ORDER BY inbound_id")],[4,5])
@@ -157,7 +161,7 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(self.posts())
 
     def test_ambiguous_write_held(self):
-        self.fail=True
+        self.fail_response=True
         with self.assertRaises(ValueError):self.run_restore()
         self.assertEqual(state_for(self.path,1),"review")
         with self.assertRaises(ValueError):self.run_restore()

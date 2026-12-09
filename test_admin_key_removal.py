@@ -115,19 +115,18 @@ class KeyRemoval(unittest.TestCase):
         self.assertIsNone(status(self.path,1))
 
 
-    def test_imported_key_without_native_journal_or_memberships(self):
+    def test_unmanaged_key_cannot_be_removed(self):
         with sqlite3.connect(self.path) as db:
             db.execute("DELETE FROM vpn4us_issue_journal")
             db.execute("DELETE FROM subscription_inbound_memberships")
             db.execute("UPDATE subscriptions SET managed_by_vpn4us=0")
-        expected=preview(self.path,1,10)
-        self.assertEqual(remove(self.path,1,10,expected,self.factory),"done")
-        self.api.session.close.assert_called_once()
+        with self.assertRaises(ValueError):
+            preview(self.path,1,10)
+        self.assertFalse(any(c.args[0]=="POST" for c in self.api._request.call_args_list))
 
-    def test_imported_absent_key_without_memberships(self):
+    def test_registered_absent_key_without_memberships(self):
         self.absent_inventory()
         with sqlite3.connect(self.path) as db:
-            db.execute("DELETE FROM vpn4us_issue_journal")
             db.execute("DELETE FROM subscription_inbound_memberships")
         self.assertEqual(remove(self.path,1,10,preview(self.path,1,10),self.factory),"absent")
         self.assertFalse(any(c.args[0]=="POST" for c in self.api._request.call_args_list))
