@@ -230,8 +230,10 @@ class AutoRenewalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             renew_subscription(self.path,1,3,3,self.factory,clock=lambda:NOW)
         provider=Mock()
-        with self.assertRaises(ReservationBusy):
+        from promo_checkout import RenewalUnavailable
+        with self.assertRaises(RenewalUnavailable),patch("subscription_renewal.checkout_preflight") as preflight:
             create_checkout(self.path,provider,"manual",42,3,"Test",150.25,"bot",action="renew",subscription_id=1)
+        preflight.assert_not_called()
         provider.create.assert_not_called()
         self.assertEqual(len(self.panel.writes),1)
         self.assertEqual(self.sql("SELECT end_date FROM subscriptions"),[(self.end,)])
