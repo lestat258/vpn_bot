@@ -20,7 +20,7 @@ from urllib.parse import quote
 from admin_key_removal import configured_servers, absent_on_panel, verify_memberships
 from admin_key_edit import assert_supported
 from subscription_expiry_evidence import reference,require_reference,candidates as possible_epochs
-from expired_key_restore import FIELDS, snapshot_payload, state
+from expired_key_restore import FIELDS, OPTIONAL_FIELDS, client_options, options_match, snapshot_payload, state
 from inbound_policy import select_for_restore, dynamic_enabled
 from lifecycle_sync import eligible, setting, tx, table_exists
 from subscription_renewal import renewal_lock, DAY_MS
@@ -110,16 +110,15 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
         raise ValueError("Unrecognized client settings")
     if allow_legacy_traffic and not enabled:
         raise ValueError("Traffic-only inspection requires an enabled client")
-    allowed=LEGACY_TRAFFIC_FIELDS if allow_legacy_traffic else set()
-    custom=legacy_options(raw) if allow_legacy_traffic else {}
+    allowed=LEGACY_TRAFFIC_FIELDS
+    custom=client_options(raw)
     per_inbound={}
     if any(not empty(raw.get(field)) for field in EMPTY_FIELDS-allowed):
         raise ValueError("Custom client options require review")
     if raw.get("trafficReset") not in ("never","",None) or raw.get("trafficResetDay") not in (0,1,None):
         raise ValueError("Traffic reset policy requires review")
-    if (("group" not in allowed and raw.get("group") not in ("",None))
-        or raw.get("reset")!=0 or raw.get("limitHwid")!=0):
-        raise ValueError("Custom group, renewal or HWID settings")
+    if raw.get("reset")!=0 or raw.get("limitHwid")!=0:
+        raise ValueError("Custom renewal or HWID settings")
     if not all(field in raw for field in FIELDS if field!="id"):
         raise ValueError("Missing client settings")
     identity=raw.get("uuid") or raw.get("id")
@@ -143,10 +142,12 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
         raise ValueError("Invalid Telegram binding")
     saved={field:raw[field] for field in FIELDS if field!="id"}
     saved["id"]=identity
+    if not allow_legacy_traffic:
+        saved.update({field:custom[field] for field in OPTIONAL_FIELDS if field in custom})
     archive={"client_json":json.dumps(saved,sort_keys=True),"inbound_ids_json":json.dumps(list(ids)),
              "used_bytes":used}
     validation=dict(archive)
-    if "group" in custom:
+    if allow_legacy_traffic and "group" in custom:
         validation["client_json"]=json.dumps(dict(saved,group=""),sort_keys=True)
     snapshot_payload(key,validation,ids,expiry,enabled=enabled)
     rows=api.get_inbounds(use_cache=False)
@@ -171,15 +172,15 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,allow_legac
             options=legacy_options(item)
             if options:
                 per_inbound[row["id"]]=options
-        elif item.get("group") not in ("",None):
-            raise ValueError("Custom inbound group")
+        elif not options_match(item,raw,inbound=True):
+            raise ValueError("Inconsistent inbound client options")
         if any(not empty(item.get(field)) for field in EMPTY_FIELDS-allowed):
             raise ValueError("Custom inbound client options")
         if set(item)-set(FIELDS)-EMPTY_FIELDS-META_FIELDS:
             raise ValueError("Unknown inbound client options")
         if item.get("trafficReset") not in ("never","",None) or item.get("trafficResetDay") not in (0,1,None):
             raise ValueError("Custom inbound traffic reset")
-    if custom or per_inbound:
+    if allow_legacy_traffic and (custom or per_inbound):
         # Never return a restorable payload or persist custom credentials.
         option_digest=hashlib.sha256(json.dumps(
             [saved,custom,per_inbound],sort_keys=True).encode()).hexdigest()
