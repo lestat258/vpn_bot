@@ -33,28 +33,6 @@
 </form>
 {% endif %}
 {%- endmacro %}
-{% macro link_form(p) -%}
-{% if payment_mode == 'live' and p.is_new and csrf and p.status == 'paid' and p.payment_state == 'verified' and p.vpn_state == 'done' and p.tax_state == 'needs_review' and p.refund_state == 'none' and not p.receipt_link %}
-<details class="payment-check-form">
-<summary>Привязать существующий чек</summary>
-<form method="post" action="/payments/{{ p.id }}/link-receipt" class="payment-check-form">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="filter" value="{{ selected }}">
-    <input type="hidden" name="month" value="{{ month }}">
-    <input type="hidden" name="period" value="{{ period }}">
-    <input type="hidden" name="start" value="{{ start }}">
-    <input type="hidden" name="end" value="{{ end }}">
-    <input type="hidden" name="q" value="{{ q }}">
-    <input type="hidden" name="page" value="{{ page }}">
-    <label>Номер чека ФНС <input name="receipt_id" required maxlength="128" pattern="[A-Za-z0-9_-]+" autocomplete="off"></label>
-    <label>Наименование услуги из чека <input name="description" required maxlength="255"></label>
-    <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю, что чек относится именно к этому заказу: сверены дата, сумма и услуга.</label>
-    <p>Новый чек не создаётся. Отправка покупателю — отдельным действием.</p>
-    <button class="btn btn-secondary btn-sm" type="submit">Проверить и привязать</button>
-</form>
-</details>
-{% endif %}
-{%- endmacro %}
 {% block content %}
 <style>
 .payment-mobile { display:none; }
@@ -123,9 +101,9 @@
 </p></details>
 <div data-filter-region="payment-action-result">{% if check_result %}
 <section class="card payment-result" role="status">
-    <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% elif check_result.kind == 'link' %}Привязка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
+    <h2>{% if check_result.kind == 'resend' %}Отправка чека заказа{% else %}Сверка заказа{% endif %} #{{ check_result.order_id }}</h2>
     {% if check_result.summary %}<p><strong class="badge badge-{{ 'success' if check_result.ok else 'warning' }}">{{ check_result.summary }}</strong></p>{% endif %}
-    <p>Результат на момент запроса. {% if check_result.kind == 'link' and check_result.ok %}Связь с существующим чеком сохранена.{% else %}Данные не изменялись.{% endif %}</p>
+    <p>Результат на момент запроса. Данные не изменялись.</p>
     <dl>
     {% for item in check_result.lines %}
         <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
@@ -181,7 +159,7 @@
                     <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
                     <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
-                    <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}{{ link_form(p) }}</td>
+                    <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}</td>
                 </tr>
                 {% else %}
                 <tr><td colspan="8" style="text-align:center;padding:32px">Платежей не найдено</td></tr>
@@ -202,7 +180,7 @@
                     <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
                 </dl>
                 <small>{{ p.display_date }}</small>
-                {{ check_form(p) }}{{ resend_form(p) }}{{ link_form(p) }}
+                {{ check_form(p) }}{{ resend_form(p) }}
             </article>
         {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
         </div>

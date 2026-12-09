@@ -106,6 +106,39 @@ class TaxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state("old"), "not_started")
         self.assertEqual(self.calls, 0)
 
+    async def test_auth_failure_returns_to_queue_and_waits(self):
+        from tax_fulfillment import BeforeIncomeUnavailable,queued_ids
+        self.queue()
+        with patch("tax_fulfillment.issue",new_callable=AsyncMock) as issue:
+            issue.side_effect=BeforeIncomeUnavailable("auth timeout")
+            self.assertFalse(await process_tax_receipt("new",db_path=self.path,notifier=self.notifier,operation_time=await self.verify("new")))
+            self.assertEqual(self.state(),"queued")
+            self.assertEqual(queued_ids(self.path),[])
+            self.assertIsNone(claim(self.path,"new"))
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute("SELECT attempts FROM fiscal_auth_retry").fetchone(),(1,))
+                db.execute("UPDATE fiscal_auth_retry SET next_at='2000-01-01 00:00:00'")
+            self.assertEqual(queued_ids(self.path),["new"])
+            issue.side_effect=None
+            issue.return_value=("receipt","https://example.invalid/receipt")
+            self.assertTrue(await process_tax_receipt("new",db_path=self.path,notifier=self.notifier,operation_time=await self.verify("new")))
+            self.assertEqual(self.state(),"done")
+            self.assertEqual(issue.await_count,2)
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM fiscal_auth_retry").fetchone(),(0,))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM tax_receipts").fetchone(),(1,))
+
+    async def test_auth_retry_refund_race_is_held(self):
+        from tax_fulfillment import BeforeIncomeUnavailable
+        self.queue()
+        async def fail(*args):
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE payment_processing SET refund_state='full_queued' WHERE payment_id='new'")
+            raise BeforeIncomeUnavailable("auth")
+        with patch("tax_fulfillment.issue",side_effect=fail):
+            self.assertFalse(await process_tax_receipt("new",db_path=self.path,notifier=self.notifier))
+        self.assertEqual(self.state(),"needs_review")
+
     async def test_uncertain_result_never_retried(self):
         self.queue()
         async def fail(*args):
@@ -338,6 +371,18 @@ class FiscalAdapterTests(unittest.IsolatedAsyncioTestCase):
             await authenticate_for_income(client,"inn","password")
         self.assertEqual(client.create_new_access_token.await_count,2)
         client.authenticate.assert_awaited_once_with("token")
+        client.income.assert_not_called()
+
+    async def test_exhausted_auth_is_explicitly_unsent(self):
+        import httpx
+        from unittest.mock import Mock
+        from tax_fulfillment import authenticate_for_income,BeforeIncomeUnavailable
+        client=Mock()
+        client.create_new_access_token=AsyncMock(side_effect=httpx.ReadTimeout("timeout"))
+        with patch("tax_fulfillment.asyncio.sleep",new_callable=AsyncMock):
+            with self.assertRaises(BeforeIncomeUnavailable):
+                await authenticate_for_income(client,"inn","password")
+        self.assertEqual(client.create_new_access_token.await_count,2)
         client.income.assert_not_called()
 
     async def test_income_timeout_is_never_replayed(self):
