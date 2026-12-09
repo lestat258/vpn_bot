@@ -229,6 +229,11 @@ class RenewalTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT state FROM restricted_paid_renewal_ops").fetchone(),("prepared",))
 
+    def test_paid_snapshot_never_accepts_checkout_preview(self):
+        from subscription_renewal import restricted_paid_snapshot
+        with self.assertRaisesRegex(ValueError,"Explicit paid renewal binding"):
+            restricted_paid_snapshot(self.path,1,42,None,(0,10,0),"2099-01-01",NOW,None,None)
+
     def test_exact_day_and_boundary(self):
         self.assertEqual(renewal_days(NOW,NOW,3),3)
         self.assertEqual(renewal_days(NOW-DAY_MS,NOW,3),4)
