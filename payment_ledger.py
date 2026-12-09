@@ -38,6 +38,26 @@ def deferred_renewal_pending(db,owner,sid):
         (owner,WAITING_ROUTES+str(sid),sid) if has_outbox else (owner,WAITING_ROUTES+str(sid))).fetchone())
 
 
+def unresolved_paid_renewal(db,owner,sid):
+    """Exact bound order; do not treat unrelated payments as this key's renewal."""
+    if type(owner) is not int or type(sid) is not int or min(owner,sid)<=0:
+        return False
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"manual_renewal_attempts","checkout_terms","payments","payment_processing"}<=tables:
+        return False
+    if not {"payment_state","vpn_state","refund_state","is_legacy"}<={r[1] for r in db.execute("PRAGMA table_info(payment_processing)")}:
+        return False
+    return bool(db.execute("""SELECT 1 FROM manual_renewal_attempts m
+        JOIN checkout_terms c ON c.checkout_id=m.checkout_id
+        JOIN payments p ON p.payment_id=c.payment_id
+        JOIN payment_processing j ON j.payment_id=p.payment_id
+        WHERE m.subscription_id=? AND m.telegram_id=? AND c.telegram_id=?
+          AND p.telegram_id=? AND p.status='pending' AND p.tariff_id>0
+          AND p.amount_rub>0 AND j.payment_state='verified'
+          AND j.vpn_state IN ('not_started','processing','needs_review')
+          AND j.refund_state='none' AND j.is_legacy=0 LIMIT 1""",(sid,owner,owner,owner)).fetchone())
+
+
 def waiting_renewal(path,owner,sid):
     from contextlib import closing
     from pathlib import Path
