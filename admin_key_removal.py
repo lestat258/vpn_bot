@@ -55,15 +55,18 @@ def pending(db,key):
         raise ValueError("Pending payment or entitlement")
 
 def removal_target(db,sid,owner):
-    """Explicit removal uses DB identity, not proof of native issuance.
+    """Explicit removal of a registered managed key.
 
-    Keep target() strict for automatic operations. Panel-only clients have
-    no subscription row and cannot enter this path.
+    Missing local membership metadata is allowed only on this operator path;
+    remove() independently verifies the live identity and all memberships.
     """
     row=db.execute("""SELECT s.id,s.telegram_id,s.server_id,s.xui_email,s.xui_client_uid,s.xui_subid,
             s.end_date,s.tariff_id,s.is_active,s.auto_renew,v.url,v.api_token
         FROM subscriptions s JOIN servers v ON v.id=s.server_id
-        WHERE s.id=? AND s.telegram_id=?""",(sid,owner)).fetchone()
+        JOIN vpn4us_issue_journal j ON j.subscription_id=s.id AND j.state='verified'
+            AND j.telegram_id=s.telegram_id AND j.server_id=s.server_id AND j.email=s.xui_email
+            AND j.client_uuid=s.xui_client_uid AND j.subid=s.xui_subid
+        WHERE s.id=? AND s.telegram_id=? AND s.managed_by_vpn4us=1""",(sid,owner)).fetchone()
     if not row or not all(row[k] for k in ("xui_email","xui_client_uid","xui_subid","url","api_token")):
         raise ValueError("Incomplete key identity or server configuration")
     key=dict(row)
@@ -246,8 +249,8 @@ def remove(path,sid,owner,expected,api_factory):
             except ValueError as exc:
                 if str(exc)!="Cannot read client":raise
                 return close_absent(path,sid,owner,expected,api,api_factory)
-            # Fresh full inventory proves membership even for imported keys without
-            # a native issuance journal or recorded inbound memberships.
+            # Fresh full inventory proves membership even when local membership
+            # metadata is incomplete.
             verify_memberships(api.get_inbounds(use_cache=False),key,actual)
             with tx(path) as db:
                 if removal_target(db,sid,owner)!=(key,ids):raise ValueError("Key changed before removal")
