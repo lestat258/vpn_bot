@@ -17,6 +17,7 @@ from states import AddTariff, EditTariff, EditText, AddServer, SendMessageToUser
 import admin_form_navigation as form
 import screen_navigation as nav
 from test_renewal_checkout import load_functions
+from catalog_admin import list_tariffs,tariff_snapshot,create_tariff,update_tariff
 
 
 class State:
@@ -92,15 +93,17 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
             "admin_add_tariff_start","tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip",
             "tariff_number","admin_edit_tariff_select","admin_edit_tariff_start","edit_tariff_field",
             "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_skip",
-            "edit_text_start","edit_text_save","admin_add_server_start","server_name","panel_url","server_url","server_token",
+            "edit_text_start","edit_text_save","edit_text_skip","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
-            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip",
+            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip","admin_key_skip",
             "admin_edit_key_terms_start","admin_edit_key_terms_days","admin_edit_key_terms_traffic","admin_edit_key_terms_ip",
             "admin_renew_target","admin_extend_key_start","admin_extend_key_process","admin_apply_key_operation"},
             dict(types=SimpleNamespace(CallbackQuery=object,Message=object,
                  InlineKeyboardMarkup=form.types.InlineKeyboardMarkup,InlineKeyboardButton=form.types.InlineKeyboardButton),
                  FSMContext=object,ADMIN_ID=42,DB_PATH=self.db,AddTariff=AddTariff,EditTariff=EditTariff,
                  EditText=EditText,sqlite3=sqlite3,closing=closing,logging=logging,math=math,
+                 list_tariffs=list_tariffs,tariff_snapshot=tariff_snapshot,
+                 create_tariff=create_tariff,update_tariff=update_tariff,
                  form_begin=form.begin,form_step=form.step,form_retry=form.retry,form_finish=form.finish,
                  get_setting=lambda _: "<b>Old</b>",set_setting=self.settings,
                  ADMIN_TEXT_FIELDS={"text_faq":"FAQ"},extend_temp=self.legacy,
@@ -303,7 +306,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_save_preserves_html_and_finishes(self):
         self.callback.data="edittext_text_faq"
         await self.call(self.callback,lambda event,data:self.env["edit_text_start"](event,self.state))
-        self.assertIn("<b>Old</b>",form.render_screen.await_args.args[1])
+        self.assertIn("&lt;b&gt;Old&lt;/b&gt;",form.render_screen.await_args.args[1])
         await self.enter("<b>New</b>","edit_text_save")
         self.settings.assert_called_once_with("text_faq","<b>New</b>")
         self.assertIsNone(self.state.current)
@@ -679,6 +682,61 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.enter("abc","admin_add_key_days")
         self.assertEqual(self.state.current,AdminAddKey.days.state)
         self.vpn.create_subscription.assert_not_awaited()
+
+    async def test_key_card_and_skip_buttons_preserve_tariff_values(self):
+        await self.choose_issue()
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Шаг 1 из 3",card)
+        self.assertIn("Срок: —",card)
+        self.assertIn("Значение тарифа: 30 дн.",card)
+        old=self.state.data[form.SKIP_TOKEN]
+        await self.key_callback(old,"admin_key_skip")
+        card=form.render_screen.await_args.args[1]
+        self.assertIn("Срок: 30 дн.",card)
+        self.assertIn("Трафик: —",card)
+        await self.key_callback(old,"admin_key_skip")
+        self.assertEqual(self.state.current,AdminAddKey.traffic.state)
+        await self.enter("20","admin_add_key_traffic")
+        self.assertIn("Трафик: 20 ГБ",form.render_command.await_args.args[1])
+        await self.press_previous()
+        self.assertIn("Ранее введено: 20 ГБ",form.render_screen.await_args.args[1])
+        await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
+        self.assertEqual(self.state.data["traffic_gb"],0)
+        await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
+        self.assertEqual(self.state.current,AdminAddKey.confirm.state)
+        self.assertNotIn("/skip",form.render_screen.await_args.args[1])
+        self.vpn.create_subscription.assert_not_awaited()
+
+    async def test_edit_key_skip_keeps_exact_date_and_limits(self):
+        end="2099-01-01T12:00:00+00:00"
+        snap=dict(subscription_id=9,owner=43,email="user_demo",fingerprint="hash",end=end,
+                  expiry_ms=int(datetime.fromisoformat(end).timestamp()*1000),
+                  traffic_gb=30.0,ip_limit=3,used_bytes=0)
+        with patch("admin_key_edit.read",return_value=snap),patch("admin_key_edit.apply") as apply:
+            await self.key_callback("admin_edit_key_terms_9|43","admin_edit_key_terms_start",start=True)
+            for _ in range(3):
+                await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
+            plan=self.state.data["plan"]
+            self.assertEqual((plan["expiry_ms"],plan["traffic_gb"],plan["ip_limit"]),(snap["expiry_ms"],30,3))
+            self.assertEqual(self.state.current,AdminEditKeyTerms.confirm.state)
+            apply.assert_not_called()
+
+    async def test_server_card_accumulates_without_exposing_token(self):
+        await self.key_callback("admin_add_server","admin_add_server_start",start=True)
+        self.assertIn("Шаг 1 из 3",form.render_screen.await_args.args[1])
+        await self.enter("Server <test>","server_name")
+        self.assertIn("Название: Server &lt;test&gt;",form.render_command.await_args.args[1])
+        await self.enter("https://example.invalid/panel/","server_url")
+        card=form.render_command.await_args.args[1]
+        self.assertIn("Адрес панели: https://example.invalid/panel",card)
+        self.assertIn("API Token: —",card)
+        self.assertNotIn(form.SKIP_TOKEN,self.state.data)
+
+    async def test_text_skip_never_writes(self):
+        await self.key_callback("edittext_text_faq","edit_text_start",start=True)
+        await self.key_callback(self.state.data[form.SKIP_TOKEN],"edit_text_skip")
+        self.settings.assert_not_called()
+        self.assertIsNone(self.state.current)
 
     async def test_issue_skip_requires_confirmation_and_calls_once(self):
         await self.issue_confirmation()

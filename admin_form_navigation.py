@@ -46,6 +46,11 @@ HISTORY = "admin_form_history"
 BACK_TOKEN = "admin_form_back"
 SKIP_TOKEN = "admin_form_skip_token"
 TARIFF_SKIP_STATES = {s.state for s in EditTariff.__all_states__ if s.state != SELECT}
+KEY_ISSUE_STATES = {AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state}
+KEY_EDIT_STATES = {AdminEditKeyTerms.days.state,AdminEditKeyTerms.traffic.state,AdminEditKeyTerms.ip_limit.state}
+KEY_SKIP_STATES = KEY_ISSUE_STATES | KEY_EDIT_STATES
+SERVER_INPUT_STATES = {s.state for s in AddServer.__all_states__}
+SKIP_STATES = TARIFF_SKIP_STATES | KEY_SKIP_STATES | {EditText.waiting.state}
 SELECT_KEYBOARD = "admin_form_select_keyboard"
 CONFIRM_TOKEN = "admin_form_confirm_token"
 STATES = {s.state:s for group in (AddTariff,EditTariff,EditText,AddServer,SendMessageToUser,AdminAddKey,AdminExtendKey,AdminEditKeyTerms,AdminDeposit,AdminWithdraw)
@@ -89,7 +94,71 @@ def tariff_field_display(field,value):
     raise ValueError("Unknown tariff field")
 
 
+KEY_FIELDS=(("days","Срок"),("traffic_gb","Трафик"),("ip_limit","Лимит IP"))
+
+
+def key_field_display(field,value,*,editing=False,original_date=None):
+    if field=="days":
+        if value=="/skip":
+            return original_date
+        return "Бессрочно" if value==0 else f"{value} дн."+(" с текущего дня" if editing else "")
+    if field=="traffic_gb":
+        return f"{value:g} ГБ" if value else "Без ограничений"
+    return str(value) if value else "Без ограничений"
+
+
+def key_form_text(current,fields,prompt,error=None):
+    from date_display import display_date
+    editing=current in KEY_EDIT_STATES
+    active=INPUT_FIELDS[current]
+    index=next(i for i,(key,_) in enumerate(KEY_FIELDS) if key==active)
+    if editing:
+        snap=fields["snapshot"]
+        date="Бессрочно" if not snap["end"] else display_date(snap["end"],with_time=True)
+        defaults=("/skip",snap["traffic_gb"],snap["ip_limit"])
+        lines=["<b>Редактирование ключа</b>",f"Шаг {index+1} из 3","",
+               "Ключ: "+escape(snap["email"].removeprefix("user_"))]
+    else:
+        date=None
+        tariff=fields["tariff"]
+        defaults=tariff[3:6]
+        lines=["<b>Выдача нового ключа</b>",f"Шаг {index+1} из 3","",
+               f"Пользователь: {fields['user_id']}","Тариф: "+escape(str(tariff[1]))]
+    def shown(key,value):
+        return key_field_display(key,value,editing=editing,original_date=date)
+    for i,(key,label) in enumerate(KEY_FIELDS):
+        lines.append(f"{label}: "+(shown(key,fields[key]) if i<index and key in fields else "—"))
+    lines.append("")
+    if error:
+        lines.extend((error,""))
+    if active in fields:
+        lines.append("Ранее введено: "+shown(active,fields[active]))
+    lines.append(("Текущее значение: " if editing else "Значение тарифа: ")+shown(active,defaults[index]))
+    lines.extend((prompt,"Пропустить — "+("оставить текущее значение." if editing else "использовать значение тарифа.")))
+    return "\n".join(lines)
+
+
+def server_form_text(current,fields,prompt,error=None):
+    index=(AddServer.name.state,AddServer.url.state,AddServer.token.state).index(current)
+    lines=["<b>Добавление сервера</b>",f"Шаг {index+1} из 3",""]
+    for i,(field,label) in enumerate((("name","Название"),("url","Адрес панели"),("token","API Token"))):
+        value=escape(str(fields[field])[:300]) if i<index and field!="token" and field in fields else "—"
+        lines.append(label+": "+value)
+    lines.append("")
+    if error:
+        lines.extend((error,""))
+    field=INPUT_FIELDS.get(current)
+    if field and field in fields:
+        lines.append("Ранее введено: "+escape(str(fields[field])[:300]))
+    lines.append(prompt)
+    return "\n".join(lines)
+
+
 def form_text(current,fields,prompt,*,error=None):
+    if current in KEY_SKIP_STATES:
+        return key_form_text(current,fields,prompt,error)
+    if current in SERVER_INPUT_STATES:
+        return server_form_text(current,fields,prompt,error)
     if current not in TARIFF_INPUT_STATES:
         return (error+"\n\n" if error else "")+prompt
     editing=current in TARIFF_SKIP_STATES
@@ -117,7 +186,7 @@ def active_keyboard(current,fields):
     buttons=[]
     if fields.get(HISTORY):
         buttons.append([types.InlineKeyboardButton(text="⬅️ Назад",callback_data=fields[BACK_TOKEN])])
-    if current in TARIFF_SKIP_STATES:
+    if current in SKIP_STATES:
         buttons.insert(0,[types.InlineKeyboardButton(text="Пропустить",callback_data=fields[SKIP_TOKEN])])
     if current in CONFIRM_STATES:
         buttons.insert(0,[types.InlineKeyboardButton(text="✅ Подтвердить",callback_data=fields[CONFIRM_TOKEN])])
@@ -131,8 +200,9 @@ def active_keyboard(current,fields):
 
 
 def new_back_token(fields,current):
-    if current in TARIFF_SKIP_STATES:
-        fields[SKIP_TOKEN]="admin_form_skip_"+secrets.token_hex(12)
+    if current in SKIP_STATES:
+        prefix="admin_key_skip_" if current in KEY_SKIP_STATES else ("admin_text_skip_" if current==EditText.waiting.state else "admin_form_skip_")
+        fields[SKIP_TOKEN]=prefix+secrets.token_hex(12)
     else:
         fields.pop(SKIP_TOKEN,None)
     if fields.get(HISTORY):
@@ -159,7 +229,7 @@ async def go_back(callback,state,current,fields):
     prompt=restored[PROMPT]
     if previous not in SELECT_STATES and field and field in fields:
         restored[field]=fields[field]
-        if previous not in TARIFF_INPUT_STATES:
+        if previous not in TARIFF_INPUT_STATES | KEY_SKIP_STATES | SERVER_INPUT_STATES:
             value=str(fields[field])[:500]
             prompt+=f"\n\nРанее введено: {value}\nВведите значение заново."
     new_back_token(restored,previous)
@@ -240,13 +310,17 @@ async def step(message, state, target, text, *, callback=None, **fields):
     await state.set_state(target)
 
 
-async def retry(message, state, error):
+async def retry(message, state, error, *, callback=None):
     current=await state.get_state()
     data=await state.get_data()
     text=form_text(current,data,data[PROMPT],error=error)
     new_back_token(data,current)
-    await render_command(message,text,reply_markup=active_keyboard(current,data))
-    data[FORM_SCREEN]=tracked_id(message,command=True)
+    if callback is not None:
+        await render_screen(callback.message,text,reply_markup=active_keyboard(current,data))
+        data[FORM_SCREEN]=tracked_id(callback.message,command=False)
+    else:
+        await render_command(message,text,reply_markup=active_keyboard(current,data))
+        data[FORM_SCREEN]=tracked_id(message,command=True)
     await state.set_data(data)
 
 
@@ -282,7 +356,7 @@ class AdminFormNavigation(BaseMiddleware):
             select = value.startswith(("admin_edit_tariff_select_","admin_tariff_select_"))
             start = value in STARTS or value.startswith(("edittext_", "user_send_message_","user_add_key_","admin_extend_key_","admin_edit_key_terms_","user_deposit_","user_withdraw_"))
             if current not in PARENTS:
-                if value.startswith(("admin_form_back_","admin_form_skip_","admin_key_apply_","admin_balance_apply_","admin_balance_cancel_")):
+                if value.startswith(("admin_form_back_","admin_form_skip_","admin_key_skip_","admin_text_skip_","admin_key_apply_","admin_balance_apply_","admin_balance_cancel_")):
                     await event.answer("Форма уже закрыта. Откройте её заново.",show_alert=True)
                     return
                 if start or select:
@@ -304,8 +378,8 @@ class AdminFormNavigation(BaseMiddleware):
                     return
                 await go_back(event,state,current,fields)
                 return
-            if value.startswith("admin_form_skip_"):
-                if current in TARIFF_SKIP_STATES and value==fields.get(SKIP_TOKEN):
+            if value.startswith(("admin_form_skip_","admin_key_skip_","admin_text_skip_")):
+                if current in SKIP_STATES and value==fields.get(SKIP_TOKEN):
                     return await handler(event,data)
                 await event.answer("Кнопка устарела.",show_alert=True)
                 return

@@ -82,7 +82,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
     period,month,start,end=date_range(period,month,start,end)
     cte = """WITH journal AS (
         SELECT p.id,p.amount_rub,p.status,p.created_at,p.payment_id,p.telegram_id,
-          p.tariff_id,u.first_name AS customer,__CUSTOMER_USERNAME__ AS customer_username,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE t.name END AS tariff,
+          p.tariff_id,u.first_name AS customer,__CUSTOMER_USERNAME__ AS customer_username,CASE WHEN p.tariff_id=0 THEN 'Пополнение баланса' ELSE __TARIFF_NAME__ END AS tariff,
           j.payment_state,j.vpn_state,j.tax_state,j.refund_state,
           j.subscription_id,j.receipt_uuid,j.receipt_url,
           __ACCESS_STATE__ AS access_state,
@@ -97,6 +97,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
           LEFT JOIN tariffs t ON t.id=p.tariff_id
           LEFT JOIN payment_processing j ON j.payment_id=p.payment_id
           __ACCESS_JOIN__
+          __TERMS_JOIN__
           __ACTION_JOIN__
           __KEY_JOIN__
     ), dated AS (
@@ -135,6 +136,11 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
         cte=cte.replace("__ACCESS_REVIEW__", "a.state IN ('review','unconfirmed')" if has_access else "0")
         # Use the durable purchase outbox, never infer an action from a repeated key ID.
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        has_terms="checkout_terms" in tables and {"payment_id","telegram_id","tariff_id","name"}.issubset(
+            {r[1] for r in db.execute("PRAGMA table_info(checkout_terms)")})
+        cte=cte.replace("__TERMS_JOIN__", """LEFT JOIN checkout_terms ct ON ct.payment_id=p.payment_id
+            AND ct.telegram_id=p.telegram_id AND ct.tariff_id=p.tariff_id""" if has_terms else "")
+        cte=cte.replace("__TARIFF_NAME__","COALESCE(ct.name,t.name)" if has_terms else "t.name")
         has_action="purchase_admin_outbox" in tables
         cte=cte.replace("__ACTION_JOIN__", """LEFT JOIN purchase_admin_outbox n
             ON n.payment_id=p.payment_id AND n.owner=p.telegram_id AND n.tariff_id=p.tariff_id
@@ -159,7 +165,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
             "SELECT DISTINCT month FROM dated WHERE month IS NOT NULL ORDER BY month DESC")]
         if month and month not in months:
             months = sorted([*months, month], reverse=True)
-        count=db.execute(cte+"SELECT COUNT(*) FROM dated WHERE "+predicate,args).fetchone()[0]
+        count=stats["total"]  # Already counted in the same filtered snapshot.
         pages=max(1,(count+PAGE_SIZE-1)//PAGE_SIZE)
         page=min(page,pages)
         if all_rows and count>20000:

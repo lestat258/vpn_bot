@@ -17,6 +17,7 @@ class FakeVpn:
 
     async def create_subscription(self, **kwargs):
         self.create_count += 1
+        self.create_args=kwargs
         self.allow_additional_key = kwargs.get("allow_additional_key", False)
         if self.raise_error:
             raise TimeoutError('Unknown remote result')
@@ -106,6 +107,14 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.run_payment('new1', self.payload('new1'), vpn))
         self.assertEqual(self.row('new1')[1], 'needs_review')
         self.assertEqual(vpn.create_count, 0)
+
+    async def test_new_order_preserves_unlimited_ip_from_checkout(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE checkout_terms SET ip_limit=0,traffic_gb=20 WHERE payment_id='new1'")
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,'2026-12-24','panel-key-8')")
+        vpn=FakeVpn(existing_id=8)
+        self.assertTrue(await self.run_payment('new1',self.payload('new1'),vpn))
+        self.assertEqual((vpn.create_args["traffic_gb"],vpn.create_args["ip_limit"]),(20,0))
 
     async def test_new_and_duplicate_webhook(self):
         with sqlite3.connect(self.path) as db:

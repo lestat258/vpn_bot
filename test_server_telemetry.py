@@ -55,6 +55,25 @@ class TelemetryTests(unittest.TestCase):
             db.execute("UPDATE servers SET api_token='new-secret'")
         self.assertFalse(snapshot(self.path,now=1010)[0]["fresh"])
 
+    def test_dashboard_uses_only_fresh_active_monitor_snapshot(self):
+        from server_telemetry import dashboard_snapshot
+        self.assertEqual(dashboard_snapshot(self.path,now=1000)["panels"][0]["state"],"Нет данных")
+        self.assertTrue(save(self.path,self.row,self.cards(),1000))
+        result=dashboard_snapshot(self.path,now=1010)
+        self.assertEqual(result["panels"][0]["state"],"API доступен")
+        self.assertEqual(result["panels"][0]["metrics"]["cpu"],2)
+        self.assertTrue(result["panels"][0]["fresh"])
+        self.assertNotIn("secret",str(result))
+        result=dashboard_snapshot(self.path,now=1200)
+        self.assertEqual(result["panels"][0]["state"],"Устаревшие данные")
+        self.assertIsNone(result["panels"][0]["metrics"]["cpu"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET api_token='new-secret'")
+        self.assertEqual(dashboard_snapshot(self.path,now=1010)["panels"][0]["state"],"Нет данных")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET is_active=0")
+        self.assertEqual(dashboard_snapshot(self.path,now=1010)["panels"],[])
+
     def test_union_only_for_confirmed_standalone(self):
         for nodes,expected in ((None,None),([],2)):
             result=make_cards(self.row,[],{},nodes,None,["a","b"],1000)
@@ -131,5 +150,31 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failed["reason"],"HTTP 404")
             self.assertIsNone(failed["online"])
             self.assertNotIn("abc",str(failed))
+            self.assertEqual(calls.count("clients/onlines"),1)
         self.assertEqual(meter(None),"—")
         self.assertTrue(meter(0).endswith("0%"))
+
+
+    async def test_global_online_requested_only_when_needed(self):
+        import httpx
+        from server_telemetry import collect
+        row={"id":1,"name":"central","url":"https://panel.example","api_token":"abc"}
+        for nodes,by_node,expected_calls,online in (
+            ([{"id":7}],{"7":["a"]},4,None),
+            ([],{"0":[]},4,0),
+            ([],None,5,1),
+            (None,None,4,None),
+        ):
+            calls=[]
+            responses={"inbounds/list":[],"server/status":{},"nodes/list":nodes,
+                       "clients/onlinesByNode":by_node,"clients/onlines":["a"]}
+            async def handler(request):
+                endpoint=request.url.path.split("/panel/api/")[1]
+                calls.append(endpoint)
+                return httpx.Response(200,json={"success":True,"obj":responses[endpoint]})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                         trust_env=False,follow_redirects=False) as client:
+                result=await collect(client,row,None)
+            self.assertEqual(len(calls),expected_calls)
+            self.assertEqual(result["cards"][0]["online"],online)
+            self.assertEqual(calls.count("clients/onlines"),expected_calls-4)

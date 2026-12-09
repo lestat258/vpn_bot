@@ -16,6 +16,13 @@ class NotesTests(unittest.IsolatedAsyncioTestCase):
                       raw(changes=["x"*181]),b"x"*(MAX_BYTES+1),b"bad"):
             with self.assertRaises(ValueError):
                 validate(value,BASE)
+    def test_candidate_notes_match_schema(self):
+        from pathlib import Path
+        from release_notes import parse
+        raw=(Path(__file__).resolve().parent/"release_notes_data.py").read_bytes()
+        base=json.loads(raw)["base"]
+        self.assertEqual(parse(raw,base)["base"],base)
+
     async def test_exact_revision_and_no_redirects(self):
         async def chunks(size):
             yield raw()

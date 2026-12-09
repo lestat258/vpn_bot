@@ -1,10 +1,10 @@
 """Telegram administration. Specific handlers register before the navigation fallback."""
 from runtime_config import DB_PATH
 from date_display import display_date
-from admin_user_list import load_users
+from admin_user_list import load_users, user_card, set_user_block
 from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
-from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN
+from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN, SKIP_TOKEN
 from screen_navigation import render_screen
 from contextlib import closing
 from html import escape
@@ -58,21 +58,17 @@ async def admin_user_card(callback: types.CallbackQuery):
     telegram_id = int(identity)
     return_to = ":".join(["admin_users", *listing])
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT first_name, username, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1', (telegram_id,))
-    keys_count = c.fetchone()[0]
-    conn.close()
+    await render_user_card(callback,telegram_id,return_to=return_to)
 
-    if not user:
+
+async def render_user_card(callback,telegram_id,*,return_to="admin_users",answer=True):
+    result=await asyncio.to_thread(user_card,DB_PATH,telegram_id)
+    if result is None:
         await callback.answer("❌ Пользователь не найден",show_alert=True)
         return
-
-    first_name, username, created_at, is_blocked, balance = user
-
-    text = (
+    user,keys_count=result
+    _,_,username,first_name,created_at,is_blocked,balance=user
+    text=(
         f"👤 <b>Карточка пользователя</b>\n\n"
         f"📛 Имя: {escape(first_name or 'Не указано')}\n"
         f"🆔 ID: {telegram_id}\n"
@@ -82,53 +78,20 @@ async def admin_user_card(callback: types.CallbackQuery):
         f"💰 Баланс: {balance or 0:.2f} ₽\n"
         f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
     )
+    await render_screen(callback.message,text,
+        reply_markup=get_user_action_keyboard(telegram_id,return_to=return_to,blocked=bool(is_blocked)),
+        parse_mode="HTML")
+    if answer:
+        await callback.answer()
 
-    await render_screen(callback.message,
-        text,
-        reply_markup=get_user_action_keyboard(telegram_id, return_to=return_to),
-        parse_mode="HTML"
-    )
-    await callback.answer()
 
 @router.callback_query(F.data.startswith("user_back_to_"))
 async def admin_back_to_user_card(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
+    await render_user_card(callback,int(callback.data.removeprefix("user_back_to_")))
 
-    telegram_id = int(callback.data.replace("user_back_to_", ""))
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT first_name, username, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE telegram_id = ? AND is_active = 1', (telegram_id,))
-    keys_count = c.fetchone()[0]
-    conn.close()
-
-    if not user:
-        await callback.answer("❌ Пользователь не найден",show_alert=True)
-        return
-
-    first_name, username, created_at, is_blocked, balance = user
-
-    text = (
-        f"👤 <b>Карточка пользователя</b>\n\n"
-        f"📛 Имя: {escape(first_name or 'Не указано')}\n"
-        f"🆔 ID: {telegram_id}\n"
-        f"📝 Username: @{escape(username or 'Нет')}\n"
-        f"📅 Регистрация: {display_date(created_at, 'Неизвестно')}\n"
-        f"🔑 Ключей: {keys_count}\n"
-        f"💰 Баланс: {balance or 0:.2f} ₽\n"
-        f"🚫 Статус: {'🔴 Заблокирован' if is_blocked else '🟢 Активен'}"
-    )
-
-    await render_screen(callback.message,
-        text,
-        reply_markup=get_user_action_keyboard(telegram_id),
-        parse_mode="HTML"
-    )
-    await callback.answer()
 
 @router.callback_query(F.data.startswith("user_list_keys_"))
 async def admin_list_keys_for_user(callback: types.CallbackQuery):
@@ -284,69 +247,69 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
         await callback.answer("Тариф недоступен",show_alert=True)
         return
     await form_begin(callback,state,AdminAddKey.days,
-        f"📦 Тариф: {tariff[1]}\n📅 Дней: {tariff[3]}\n\nВведите срок в днях (0 — бессрочно) или /skip для стандартного:",
+        "Введите срок в днях (0 — бессрочно):",
         fields={"user_id":user_id,"tariff_id":tariff_id,"tariff":tariff})
 
 
 @router.message(AdminAddKey.days)
-async def admin_add_key_days(message: types.Message, state: FSMContext):
+async def admin_add_key_days(message: types.Message, state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
         tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
     except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
     try:
-        days=parse_term(message.text,tariff[3],"days")
+        days=parse_term(('/skip' if callback is not None else message.text),tariff[3],"days")
     except (ValueError,TypeError):
-        await form_retry(message,state,"❌ Введите целое число от 0 до 36500 или /skip.")
+        await form_retry(message,state,"❌ Введите целое число от 0 до 36500.",callback=callback)
         return
     await form_step(message,state,AdminAddKey.traffic,
-        f"Введите лимит трафика в ГБ.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[4]} ГБ).",days=days)
+        "Введите лимит трафика в ГБ.\n0 — без ограничений.",callback=callback,days=days)
 
 
 @router.message(AdminAddKey.traffic)
-async def admin_add_key_traffic(message: types.Message, state: FSMContext):
+async def admin_add_key_traffic(message: types.Message, state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
         tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
     except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
     try:
-        traffic_gb=parse_term(message.text,tariff[4],"traffic")
+        traffic_gb=parse_term(('/skip' if callback is not None else message.text),tariff[4],"traffic")
     except (ValueError,TypeError):
-        await form_retry(message,state,"❌ Введите число от 0 до 1000000 или /skip.")
+        await form_retry(message,state,"❌ Введите число от 0 до 1000000.",callback=callback)
         return
     await form_step(message,state,AdminAddKey.ip_limit,
-        f"Введите лимит IP.\n0 — без ограничений.\n/skip — значение тарифа ({tariff[5]}).",traffic_gb=traffic_gb)
+        "Введите лимит IP.\n0 — без ограничений.",callback=callback,traffic_gb=traffic_gb)
 
 
 @router.message(AdminAddKey.ip_limit)
-async def admin_add_key_ip(message: types.Message, state: FSMContext):
+async def admin_add_key_ip(message: types.Message, state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term, validate_terms, limit_label
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
         tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
     except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.")
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
     try:
-        ip_limit=parse_term(message.text,tariff[5],"ip")
+        ip_limit=parse_term(('/skip' if callback is not None else message.text),tariff[5],"ip")
         days, traffic_gb, ip_limit=validate_terms(data["days"],data["traffic_gb"],ip_limit)
     except (ValueError,TypeError):
-        await form_retry(message,state,"❌ Введите целое число от 0 до 100000 или /skip.")
+        await form_retry(message,state,"❌ Введите целое число от 0 до 100000.",callback=callback)
         return
     duration="Бессрочно" if days==0 else f"{days} дн."
     await form_step(message,state,AdminAddKey.confirm,
         f"Подтвердите выдачу нового ключа\n\nПользователь: {data['user_id']}\n"
-        f"Тариф: {tariff[1]}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
-        f"Лимит IP: {limit_label(ip_limit)}\n\nОплата не списывается.",ip_limit=ip_limit)
+        f"Тариф: {escape(str(tariff[1]))}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
+        f"Лимит IP: {limit_label(ip_limit)}\n\nОплата не списывается.",callback=callback,ip_limit=ip_limit)
 
 
 @router.callback_query(F.data.startswith("user_send_message_"))
@@ -368,8 +331,8 @@ async def send_message_from_user_card(callback: types.CallbackQuery, state: FSMC
     user_name=user[2] or user[3] or str(telegram_id)
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,SendMessageToUser.message_text,
-        f"💬 Отправка сообщения пользователю\n\n👤 Пользователь: {user_name}\n"
-        f"🆔 ID: {telegram_id}\n\nВведите текст сообщения (поддерживается HTML). "
+        f"💬 <b>Отправка сообщения пользователю</b>\nШаг 1 из 1\n\n👤 Пользователь: {escape(str(user_name))}\n"
+        f"🆔 ID: {telegram_id}\nТекст: —\n\nВведите текст сообщения (поддерживается HTML). "
         "После ввода сообщение будет отправлено сразу.",
         fields={"user_id":telegram_id,"user_name":user_name})
 
@@ -468,7 +431,7 @@ async def admin_balance_start(callback,state,*,withdraw):
     label="Списание" if withdraw else "Пополнение"
     group=AdminWithdraw if withdraw else AdminDeposit
     await form_begin(callback,state,group.amount,
-        f"{label} баланса\n\nПользователь: {owner}\nТекущий баланс: {rubles(balance):.2f} ₽\n\n"
+        f"<b>{label} баланса</b>\nШаг 1 из 1\n\nПользователь: {owner}\nТекущий баланс: {rubles(balance):.2f} ₽\nСумма: —\n\n"
         "Введите сумму в рублях:",fields={"user_id":owner})
 
 
@@ -572,26 +535,20 @@ async def admin_block_user(callback: types.CallbackQuery):
         await callback.answer("⛔ Доступ запрещён")
         return
 
-    telegram_id = int(callback.data.replace("user_block_", ""))
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT is_blocked FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-
-    if not user:
-        await callback.answer("❌ Пользователь не найден")
+    identity,sep,state=callback.data.removeprefix("user_block_").partition(":")
+    if not identity.isdigit() or not sep or state not in ("0","1"):
+        await callback.answer("Откройте карточку заново",show_alert=True)
         return
+    telegram_id=int(identity)
+    expected=state=="1"
+    try:
+        blocked=await asyncio.to_thread(set_user_block,DB_PATH,telegram_id,not expected,expected=expected)
+    except ValueError as exc:
+        await callback.answer(str(exc),show_alert=True)
+        return
+    await callback.answer("✅ Пользователь "+("заблокирован" if blocked else "разблокирован"),show_alert=True)
+    await render_user_card(callback,telegram_id,answer=False)
 
-    new_status = 0 if user[0] else 1
-    c.execute('UPDATE users SET is_blocked = ? WHERE telegram_id = ?', (new_status, telegram_id))
-    conn.commit()
-    conn.close()
-
-    status_text = "заблокирован" if new_status else "разблокирован"
-    await callback.answer(f"✅ Пользователь {status_text}", show_alert=True)
-
-    await admin_back_to_user_card(callback)
 
 from . import admin_tariffs as _tariffs  # Register before the fallback handler.
 
@@ -625,7 +582,7 @@ async def admin_extend_key_start(callback: types.CallbackQuery, state: FSMContex
         return
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,AdminExtendKey.days,
-        f"📅 Продление ключа {escape(target[-1] or 'без имени')}\nПользователь: {target[1]}\nСрок до: {display_date(target[3])}\n\n"
+        f"<b>Продление ключа</b>\nШаг 1 из 1\n\nКлюч: {escape(target[-1] or 'без имени')}\nПользователь: {target[1]}\nСрок до: {display_date(target[3])}\nДобавить дней: —\n\n"
         "Введите количество дней (или 0 для отмены):",
         fields={"subscription_id":sub_id,"target":target})
 
@@ -667,58 +624,76 @@ async def admin_edit_key_terms_start(callback: types.CallbackQuery, state: FSMCo
         logging.warning("Key edit unavailable: %s",type(exc).__name__)
         await callback.answer("Редактирование недоступно. Проверьте принадлежность ключа и версию панели.",show_alert=True)
         return
-    current="Бессрочно" if snapshot["end"]=="" else display_date(snapshot["end"],with_time=True)
     await form_begin(callback,state,AdminEditKeyTerms.days,
-        f"✏️ Ключ {escape(snapshot['email'].removeprefix('user_'))}\nТекущий срок: {current}\n\nВведите срок в днях с текущего дня.\n"
-        "0 — бессрочно; /skip — сохранить прежнюю дату.",
+        "Введите срок в днях с текущего дня.\n0 — бессрочно.",
         fields={"subscription_id":sid,"snapshot":snapshot})
 
 
 @router.message(AdminEditKeyTerms.days)
-async def admin_edit_key_terms_days(message: types.Message,state: FSMContext):
+async def admin_edit_key_terms_days(message: types.Message,state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term,limit_label
     data=await state.get_data()
     try:
-        days="/skip" if message.text=="/skip" else parse_term(message.text,None,"days")
+        days="/skip" if ('/skip' if callback is not None else message.text)=="/skip" else parse_term(('/skip' if callback is not None else message.text),None,"days")
     except (ValueError,TypeError):
-        await form_retry(message,state,"Введите целое число от 0 до 36500 или /skip.")
+        await form_retry(message,state,"Введите целое число от 0 до 36500.",callback=callback)
         return
     await form_step(message,state,AdminEditKeyTerms.traffic,
-        f"Текущий лимит: {limit_label(data['snapshot']['traffic_gb'],' ГБ')}\n"
-        "Введите трафик в ГБ.\n0 — безлимит; /skip — сохранить.",days=days)
+        "Введите трафик в ГБ.\n0 — безлимит.",callback=callback,days=days)
 
 
 @router.message(AdminEditKeyTerms.traffic)
-async def admin_edit_key_terms_traffic(message: types.Message,state: FSMContext):
+async def admin_edit_key_terms_traffic(message: types.Message,state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term,limit_label
     data=await state.get_data()
     try:
-        traffic=parse_term(message.text,data["snapshot"]["traffic_gb"],"traffic")
+        traffic=parse_term(('/skip' if callback is not None else message.text),data["snapshot"]["traffic_gb"],"traffic")
     except (ValueError,TypeError):
-        await form_retry(message,state,"Введите число от 0 до 1000000 или /skip.")
+        await form_retry(message,state,"Введите число от 0 до 1000000.",callback=callback)
         return
     await form_step(message,state,AdminEditKeyTerms.ip_limit,
-        f"Текущий лимит IP: {limit_label(data['snapshot']['ip_limit'])}\n"
-        "Введите лимит IP.\n0 — без ограничений; /skip — сохранить.",traffic_gb=traffic)
+        "Введите лимит IP.\n0 — без ограничений.",callback=callback,traffic_gb=traffic)
 
 
 @router.message(AdminEditKeyTerms.ip_limit)
-async def admin_edit_key_terms_ip(message: types.Message,state: FSMContext):
+async def admin_edit_key_terms_ip(message: types.Message,state: FSMContext, *, callback=None):
     from admin_key_edit import prepare
     from manual_key_terms import parse_term,limit_label
     data=await state.get_data()
     try:
-        ip=parse_term(message.text,data["snapshot"]["ip_limit"],"ip")
+        ip=parse_term(('/skip' if callback is not None else message.text),data["snapshot"]["ip_limit"],"ip")
         plan=prepare(data["snapshot"],data["days"],data["traffic_gb"],ip)
     except (ValueError,TypeError):
-        await form_retry(message,state,"Проверьте значения. Лимит трафика должен превышать уже использованный. Можно вернуться назад.")
+        await form_retry(message,state,"Проверьте значения. Лимит трафика должен превышать уже использованный. Можно вернуться назад.",callback=callback)
         return
     expiry="Бессрочно" if plan["end"]=="" else display_date(plan["end"],with_time=True)
     await form_step(message,state,AdminEditKeyTerms.confirm,
         f"Подтвердите параметры ключа {escape(data['snapshot']['email'].removeprefix('user_'))}\n"
         f"Срок: {expiry}\nТрафик: {limit_label(plan['traffic_gb'],' ГБ')}\n"
         f"IP: {limit_label(plan['ip_limit'])}\n\nСсылка и идентификаторы сохраняются. Оплата не списывается.",
-        ip_limit=ip,plan=plan)
+        callback=callback,ip_limit=ip,plan=plan)
+
+
+@router.callback_query(F.data.startswith("admin_key_skip_"))
+async def admin_key_skip(callback: types.CallbackQuery,state: FSMContext):
+    fields=await state.get_data()
+    current=await state.get_state()
+    handler={
+        AdminAddKey.days.state:admin_add_key_days,
+        AdminAddKey.traffic.state:admin_add_key_traffic,
+        AdminAddKey.ip_limit.state:admin_add_key_ip,
+        AdminEditKeyTerms.days.state:admin_edit_key_terms_days,
+        AdminEditKeyTerms.traffic.state:admin_edit_key_terms_traffic,
+        AdminEditKeyTerms.ip_limit.state:admin_edit_key_terms_ip,
+    }.get(current)
+    if (handler is None or not private_admin(callback,ADMIN_ID)
+            or not callback_is_current(callback)
+            or fields.get(FORM_SCREEN)!=getattr(callback.message,"message_id",None)
+            or callback.data!=fields.get(SKIP_TOKEN)):
+        await callback.answer("Кнопка устарела.",show_alert=True)
+        return
+    await handler(callback.message,state,callback=callback)
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("admin_key_apply_"))

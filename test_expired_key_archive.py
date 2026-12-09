@@ -39,7 +39,7 @@ class ArchiveTests(unittest.TestCase):
             INSERT INTO tariffs VALUES(1,'Paid',30,120,0,3,1);
             CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
             INSERT INTO settings VALUES('expired_archive_enabled','true');
-            CREATE TABLE manual_subscription_terms(subscription_id INTEGER,traffic_gb REAL,ip_limit INTEGER,issued_days INTEGER);
+            CREATE TABLE manual_subscription_terms(subscription_id INTEGER PRIMARY KEY,traffic_gb REAL,ip_limit INTEGER,issued_days INTEGER);
             INSERT INTO manual_subscription_terms VALUES(1,0,0,30);
             """)
             db.execute("INSERT INTO subscriptions VALUES(1,10,2,?,?,?,?,1,1,0,1,'https://sub.invalid/old-sub',0)",(EMAIL,UID,SUB,self.end))
@@ -120,6 +120,9 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(self.posts())
 
     def test_archive_and_paid_restore_roundtrip(self):
+        self.client["totalGB"]=20*1024**3
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE manual_subscription_terms SET traffic_gb=20")
         self.assertEqual(self.one(),"ARCHIVED")
         self.assertEqual(state_for(self.path,1),"archived")
         self.assertIsNone(self.client)
@@ -135,7 +138,9 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(int(end.timestamp()*1000),NOW+30*DAY_MS)
         self.assertEqual(self.client["id"],UID)
         self.assertEqual(self.client["subId"],SUB)
-        self.assertEqual(self.client["limitIp"],0)
+        self.assertEqual((self.client["totalGB"],self.client["limitIp"]),(0,3))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms").fetchone(),(0,3))
         self.assertEqual(state_for(self.path,1),"restored")
         self.assertEqual(len(self.posts()),2)
         self.assertEqual(self.used,123)

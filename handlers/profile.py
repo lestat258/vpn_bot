@@ -32,16 +32,10 @@ from keyboards import (
 )
 from states import EnterPromocode, AdminAddKey, UserExtendKey, CustomDeposit
 from utils import (
-    get_active_subscriptions,
     get_user_balance,
-    find_subid_by_email,
-    get_server_link,
-    extend_subscription,
     get_subscription_details,
     get_tariff_by_id
 )
-from server_manager import server_manager
-from services.vpn_service import vpn_service
 from xui_client import XUIClient
 
 router = Router()
@@ -418,7 +412,7 @@ async def deposit_menu(callback: types.CallbackQuery):
 
 
 DEPOSIT_PROMPT = (
-    "✏️ <b>Введите сумму пополнения</b>\n\n"
+    "<b>Пополнение баланса</b>\nШаг 1 из 1\n\nСумма: —\n\n"
     "Минимальная сумма: <b>10 ₽</b>\n"
     "Максимальная сумма: <b>100000 ₽</b>\n\n"
     "Введите число (например: 150, 250.50):"
@@ -803,7 +797,7 @@ async def retired_achievements(callback: types.CallbackQuery):
 
 
 PROMO_PROMPT = (
-    "🏷️ <b>Ввести промокод</b>\n\n"
+    "<b>Ввод промокода</b>\nШаг 1 из 1\n\nПромокод: —\n\n"
     "Введите промокод, чтобы получить скидку на подписку.\n"
     "Промокоды действуют ограниченное время.\n\n"
     "✏️ Отправьте код промокода в этом чате."

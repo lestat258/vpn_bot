@@ -58,6 +58,20 @@ class RecoveryTests(unittest.TestCase):
     def apply(self,receipt):
         return recover(self.path,1,10,self.f.factory,expected_preview=receipt,clock=lambda:NOW)
 
+    def test_backup_uses_one_fresh_inbound_catalog(self):
+        from missing_key_restore import read_backup
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            key,ids,limits,previous=eligible(db,1,10,historical=True)
+        self.f.api.get_inbounds.reset_mock()
+        with patch("missing_key_restore.select_for_restore",return_value=[3,4]) as policy:
+            result=read_backup(self.path,self.f.api,key,ids,limits,previous,self.expiry,NOW)
+        self.assertIsNotNone(result)
+        self.f.api.get_inbounds.assert_called_once_with(use_cache=False)
+        self.assertEqual(policy.call_args.args[2],self.f.inventory())
+        with patch("missing_key_restore.select_for_restore",return_value=[3]):
+            self.assertIsNone(read_backup(self.path,self.f.api,key,ids,limits,previous,self.expiry,NOW))
+
     def test_roundtrip(self):
         self.save()
         p=self.preview()

@@ -165,6 +165,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                 raise ValueError("Paid terms changed before renewal")
         operation_id=None
         if auto is not None:
+            if type(used) is not int or used<0:
+                raise ValueError("Automatic renewal usage unconfirmed")
             operation_id=reserve(path,auto,now=now,target_ms=target_ms,
                                  server_id=server_id,uid=uid,subid=subid,email=email,
                                  url=url,token=token,inbounds=inbounds,before=before)
@@ -187,10 +189,14 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                         or (reply.get("obj") or {}).get("adjusted")!=1):
                     raise ValueError("Renewal not confirmed; manual reconciliation required")
                 if paid is None:
-                    after,after_ids,_=client_state(api,email,uid,subid)
+                    after,after_ids,after_used=client_state(api,email,uid,subid)
                     if (after["expiryTime"]!=target_ms or after["enable"] is not True
                             or after_ids!=inbounds or after["totalGB"]!=before["totalGB"]):
                         raise ValueError("Renewal not confirmed; manual reconciliation required")
+                    if auto is not None and (type(after.get("limitIp")) is not int
+                            or after["limitIp"]!=before["limitIp"] or type(after_used) is not int
+                            or after_used<used):
+                        raise ValueError("Automatic renewal IP limit or usage changed")
                 else:
                     # Keep the existing expiry reactivation rules. Never force enable.
                     after,after_used=verify_paid_update(api,key,inbounds,before,used,

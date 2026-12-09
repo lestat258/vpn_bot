@@ -1,13 +1,12 @@
-from runtime_config import DB_PATH, TEMPLATE_DIR
-from fastapi.responses import RedirectResponse
 """Модуль управления тарифами"""
+from runtime_config import DB_PATH, TEMPLATE_DIR
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
 import json
 import asyncio
-from contextlib import closing
+from catalog_admin import tariff_overview,tariff_snapshot
 from fastapi.responses import JSONResponse, PlainTextResponse
 from urllib.parse import urlencode
 from admin_broadcast import Previews
@@ -27,12 +26,7 @@ async def tariffs_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs')
-    tariffs = c.fetchall()
-    monthly,selected,scheduled=prices.overview(conn)
-    conn.close()
+    tariffs,monthly,selected,scheduled=await asyncio.to_thread(tariff_overview,DB_PATH)
 
     return templates.TemplateResponse("tariffs.html", {"request": request, "tariffs": tariffs,
         "monthly":monthly,"website_tariff":selected,"price_jobs":scheduled,
@@ -72,11 +66,7 @@ async def edit_tariff_page(request: Request, tariff_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit, is_active FROM tariffs WHERE id = ?', (tariff_id,))
-    tariff = c.fetchone()
-    conn.close()
+    tariff=await asyncio.to_thread(tariff_snapshot,DB_PATH,tariff_id)
 
     if not tariff:
         return RedirectResponse("/tariffs")

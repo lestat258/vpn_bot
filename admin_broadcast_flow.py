@@ -52,9 +52,21 @@ def cancel_keyboard():
     return keyboard([[("Отмена",CANCEL)]])
 
 
-def audiences_keyboard():
-    return keyboard([[(label,PREFIX+"aud_"+kind)] for kind,label in AUDIENCES.items()]
-                    +[[("Отмена",CANCEL)]])
+def audiences_keyboard(fields=None):
+    rows=[[(label,PREFIX+"aud_"+kind)] for kind,label in AUDIENCES.items()]
+    if fields and fields.get("kind") in AUDIENCES:
+        rows.append([("Пропустить",PREFIX+"keep_audience")])
+    return keyboard(rows+[[("Назад",PREFIX+"back_button")],[("Отмена",CANCEL)]])
+
+
+def individual_keyboard(fields):
+    rows=[[("Пропустить",PREFIX+"keep_individual")]] if fields.get("kind")=="individual" and fields.get("ids") else []
+    return keyboard(rows+[[("Назад",PREFIX+"back_audience")],[("Отмена",CANCEL)]])
+
+
+def content_keyboard(fields):
+    rows=[[("Пропустить",PREFIX+"keep_content")]] if fields.get("message") or fields.get("photo") is not None else []
+    return keyboard(rows+[[("Отмена",CANCEL)]])
 
 
 def confirmation_keyboard(due=None):
@@ -117,7 +129,26 @@ class BroadcastNavigation(BaseMiddleware):
         return await handler(event,data)
 
 
+def draft_card(fields):
+    raw=fields.get("message")
+    plain=validate_message(raw,photo=fields.get("photo") is not None) if raw is not None else None
+    content="—" if plain is None else (escape(plain[:450])+("…" if len(plain)>450 else "") if plain else "без подписи")
+    button=fields.get("button")
+    label=escape(button[0][:100]) if button else ("Без кнопки" if "button" in fields else "—")
+    audience=escape(AUDIENCES.get(fields.get("kind"),"—"))
+    if fields.get("targets"):
+        audience+=f" · {len(fields['targets'])}"
+    return "\n".join(("<b>Рассылка</b>","",f"Текст: {content}",
+        "Фото: "+("прикреплено" if fields.get("photo") is not None else ("нет" if "photo" in fields else "—")),
+        "Кнопка: "+label,"Получатели: "+audience,
+        "Отправка: "+schedule_label(fields.get("due_at"))))
+
+
 async def show(event,state,target,text,markup,fields):
+    if target!=AdminBroadcast.confirm:
+        steps={AdminBroadcast.content.state:1,AdminBroadcast.button.state:2,AdminBroadcast.audience.state:3,
+               AdminBroadcast.individual.state:3,AdminBroadcast.schedule.state:4}
+        text=draft_card(fields)+f"\n\nШаг {steps[target.state]} из 4\n"+text
     callback=hasattr(event,"data") and hasattr(event,"message")
     message=event.message if callback else event
     if callback:
@@ -180,6 +211,8 @@ def summary(data):
            "Текст: "+(escape(plain) if plain else "без подписи")]
     if button:
         lines.append("Кнопка: "+escape(button[0])+"\n"+escape(button[1][:256])+("…" if len(button[1])>256 else ""))
+    else:
+        lines.append("Кнопка: Без кнопки")
     lines.append("Персональные теги показаны на условном примере. Отправьте тест, чтобы увидеть точное сообщение в Telegram. Тест не запускает рассылку.")
     return "\n\n".join(lines)
 
@@ -193,7 +226,7 @@ async def select(event,state,kind,ids=""):
     except Exception as exc:
         detail=escape(str(exc)) if isinstance(exc,ValueError) else "Не удалось получить аудиторию"
         await show(event,state,AdminBroadcast.audience,detail+"\nВыберите аудиторию:",
-                   audiences_keyboard(),fields)
+                   audiences_keyboard(fields),fields)
         return
     fields.update(kind=kind,ids=ids,targets=targets)
     await show(event,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(fields.get("due_at")),fields)
@@ -202,8 +235,11 @@ async def select(event,state,kind,ids=""):
 def button_keyboard(fields):
     rows=[[("Поделиться с другом",PREFIX+"share")]]
     if fields.get("button"):
-        rows.append([("Оставить прежнюю кнопку",PREFIX+"keep_button")])
-    return keyboard(rows+[[("Без кнопки",PREFIX+"skip")],[("Отмена",CANCEL)]])
+        rows.append([("Пропустить",PREFIX+"keep_button")])
+        rows.append([("Без кнопки",PREFIX+"skip")])
+    else:
+        rows.append([("Пропустить",PREFIX+"skip")])
+    return keyboard(rows+[[("Назад",PREFIX+"back_content")],[("Отмена",CANCEL)]])
 
 
 async def open_broadcast(callback,state,admin_id,value,current):
@@ -245,7 +281,7 @@ async def open_broadcast(callback,state,admin_id,value,current):
         fields={k:saved[k] for k in ("message","photo","button","kind","ids")}
         fields.update(started=time.monotonic(),due_at=None)
         notice=("Скопирован старый текст. Изображение и кнопка старой версии не сохранены.\n" if saved["legacy"] else "Рассылка скопирована без отправки.\n")
-        await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей новой рассылки:",audiences_keyboard(),fields)
+        await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей новой рассылки:",audiences_keyboard(fields),fields)
         return
     if value==PREFIX+"open":
         if current is not None:
@@ -263,7 +299,7 @@ async def open_broadcast(callback,state,admin_id,value,current):
         notice=("Срок сохранённого расписания истёк. Выберите время заново или подтвердите немедленную отправку.\n"
                 if fields.pop("expired_schedule") else "")
         await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей сохранённого черновика:",
-                   audiences_keyboard(),fields)
+                   audiences_keyboard(fields),fields)
         return
     if value==PREFIX+"start":
         if current is not None:
@@ -294,7 +330,7 @@ async def choose_audience(callback,state,fields,value):
         return
     await callback.answer()
     if kind=="individual":
-        await show(callback,state,AdminBroadcast.individual,"Введите Telegram ID через пробел или запятую (до 100).",cancel_keyboard(),fields)
+        await show(callback,state,AdminBroadcast.individual,"Введите Telegram ID через пробел или запятую (до 100).",individual_keyboard(fields),fields)
     else:
         await select(callback,state,kind)
     return
@@ -306,7 +342,7 @@ async def confirm_broadcast(callback,state,admin_id,fields,value):
         if value==PREFIX+"edit_content":
             await show(callback,state,AdminBroadcast.content,
                 "Отправьте новый текст или фото с подписью. При отправке только текста прежнее фото сохранится.",
-                cancel_keyboard(),fields)
+                content_keyboard(fields),fields)
         elif value==PREFIX+"edit_button":
             await show(callback,state,AdminBroadcast.button,
                 "Введите название и HTTPS-ссылку или тег {referral_link} / {referral_share} на двух строках.",
@@ -337,7 +373,7 @@ async def confirm_broadcast(callback,state,admin_id,fields,value):
         await callback.answer()
         await show(callback,state,AdminBroadcast.schedule,
                    "Введите дату и время по Москве (UTC+3): ДД.ММ.ГГГГ ЧЧ:ММ. Не более 90 дней вперёд.",
-                   keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
+                   keyboard([[("Пропустить",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
         return
     if value==PREFIX+"now":
         await callback.answer()
@@ -346,7 +382,7 @@ async def confirm_broadcast(callback,state,admin_id,fields,value):
         return
     if value==PREFIX+"audiences":
         await callback.answer()
-        await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
+        await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(fields),fields)
         return
     if value==PREFIX+"test":
         last=fields.get("last_test")
@@ -372,7 +408,7 @@ async def confirm_broadcast(callback,state,admin_id,fields,value):
             if targets!=fields["targets"]:
                 raise ValueError("Аудитория изменилась")
         except Exception:
-            await show(callback,state,AdminBroadcast.audience,"Список получателей изменился или недоступен. Выберите аудиторию заново.",audiences_keyboard(),fields)
+            await show(callback,state,AdminBroadcast.audience,"Список получателей изменился или недоступен. Выберите аудиторию заново.",audiences_keyboard(fields),fields)
             return
         # Consume the draft before starting an irreversible delivery.
         await state.clear()
@@ -405,6 +441,39 @@ def register(router,admin_id):
             await callback.answer()
             await finish(callback,state,"Рассылка отменена. Ничего не отправлено пользователям.")
             return
+        if current==AdminBroadcast.content.state and value==PREFIX+"keep_content":
+            if not fields.get("message") and fields.get("photo") is None:
+                await callback.answer("Нет сохранённого содержимого.",show_alert=True)
+                return
+            await callback.answer()
+            await show(callback,state,AdminBroadcast.button,"Настройте кнопку рассылки.",button_keyboard(fields),fields)
+            return
+        if current==AdminBroadcast.button.state and value==PREFIX+"back_content":
+            await callback.answer()
+            await show(callback,state,AdminBroadcast.content,"Отправьте текст или фото. Пропуск сохраняет содержимое.",content_keyboard(fields),fields)
+            return
+        if current==AdminBroadcast.audience.state and value==PREFIX+"back_button":
+            await callback.answer()
+            await show(callback,state,AdminBroadcast.button,"Введите название и HTTPS-ссылку на двух строках.",button_keyboard(fields),fields)
+            return
+        if current==AdminBroadcast.individual.state and value==PREFIX+"back_audience":
+            await callback.answer()
+            await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(fields),fields)
+            return
+        if current==AdminBroadcast.audience.state and value==PREFIX+"keep_audience":
+            if fields.get("kind") not in AUDIENCES:
+                await callback.answer("Выберите аудиторию.",show_alert=True)
+                return
+            await callback.answer()
+            await select(callback,state,fields["kind"],fields.get("ids",""))
+            return
+        if current==AdminBroadcast.individual.state and value==PREFIX+"keep_individual":
+            if fields.get("kind")!="individual" or not fields.get("ids"):
+                await callback.answer("Введите список получателей.",show_alert=True)
+                return
+            await callback.answer()
+            await select(callback,state,"individual",fields["ids"])
+            return
         if current==AdminBroadcast.button.state and value in {PREFIX+"skip",PREFIX+"share",PREFIX+"keep_button"}:
             if value==PREFIX+"keep_button" and not fields.get("button"):
                 await callback.answer("Кнопка недоступна.",show_alert=True)
@@ -414,7 +483,7 @@ def register(router,admin_id):
                 fields["button"]=None
             elif value==PREFIX+"share":
                 fields["button"]=validate_button("Поделиться с другом","{referral_share}")
-            await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
+            await show(callback,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(fields),fields)
             return
         if current==AdminBroadcast.audience.state and value.startswith(PREFIX+"aud_"):
             return await choose_audience(callback,state,fields,value)
@@ -444,7 +513,7 @@ def register(router,admin_id):
                 validate_message(text,photo=True)
         except Exception as exc:
             detail=escape(str(exc)) if isinstance(exc,ValueError) else "Не удалось обработать файл"
-            await show(message,state,AdminBroadcast.content,detail+"\nОтправьте текст или фото заново.",cancel_keyboard(),fields)
+            await show(message,state,AdminBroadcast.content,detail+"\nОтправьте текст или фото заново.",content_keyboard(fields),fields)
             return
         fields.update(message=text,photo=photo)
         await show(message,state,AdminBroadcast.button,
@@ -468,13 +537,13 @@ def register(router,admin_id):
                 raise ValueError("Нужны две строки: название и HTTPS-ссылка")
             button=validate_button(*parts)
             if not button:
-                raise ValueError("Введите кнопку или нажмите «Без кнопки»")
+                raise ValueError("Введите кнопку или нажмите «Пропустить»")
         except ValueError as exc:
             await show(message,state,AdminBroadcast.button,escape(str(exc)),
                        button_keyboard(fields),fields)
             return
         fields["button"]=button
-        await show(message,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(),fields)
+        await show(message,state,AdminBroadcast.audience,"Выберите получателей:",audiences_keyboard(fields),fields)
 
     @router.message(AdminBroadcast.individual)
     async def individual_input(message:types.Message,state:FSMContext):
@@ -506,7 +575,7 @@ def register(router,admin_id):
                 raise ValueError("Укажите дату и время")
         except ValueError as exc:
             await show(message,state,AdminBroadcast.schedule,escape(str(exc)),
-                       keyboard([[("Назад",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
+                       keyboard([[("Пропустить",PREFIX+"back_confirm")],[("Отмена",CANCEL)]]),fields)
             return
         fields["due_at"]=due
         await show(message,state,AdminBroadcast.confirm,summary(fields),confirmation_keyboard(due),fields)

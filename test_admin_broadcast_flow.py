@@ -38,6 +38,19 @@ class BroadcastFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(draft_fresh({"started":0}))
             self.assertFalse(draft_fresh({}))
 
+    def test_partial_draft_card_and_skip_preserves_existing_button(self):
+        from admin_broadcast_flow import draft_card,button_keyboard,content_keyboard,audiences_keyboard
+        card=draft_card({"message":"&lt;demo&gt;","photo":None,"button":("Link","https://example.invalid")})
+        self.assertIn("Текст: &lt;demo&gt;",card)
+        self.assertIn("Кнопка: Link",card)
+        self.assertIn("Получатели: —",card)
+        buttons={b.text:b.callback_data for row in button_keyboard({"button":("Link","https://example.invalid")}).inline_keyboard for b in row}
+        self.assertEqual(buttons["Пропустить"],"bc23_keep_button")
+        self.assertEqual(buttons["Без кнопки"],"bc23_skip")
+        self.assertEqual(content_keyboard({"message":"text"}).inline_keyboard[0][0].callback_data,"bc23_keep_content")
+        self.assertEqual(content_keyboard({}).inline_keyboard[0][0].callback_data,"bc23_cancel")
+        self.assertIn("bc23_keep_audience",[b.callback_data for row in audiences_keyboard({"kind":"active"}).inline_keyboard for b in row])
+
     def test_summary_does_not_render_admin_supplied_html(self):
         out=summary({"message":"&lt;script&gt;","photo":None,"kind":"active","targets":(1,2),
                      "button":("Сайт < test","https://vpn4us.ru/?a=1&b=2")})

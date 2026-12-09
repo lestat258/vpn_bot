@@ -96,13 +96,86 @@ class VisibilityTests(unittest.TestCase):
             self.toggle(1,True)
         self.assertFalse(self.panel.writes)
 
-    def test_unmatched_and_service_are_protected(self):
-        self.panel.rows[1]["settings"]=json.dumps({"clients":[client(),client("personal","other","other-sub")]})
-        with self.assertRaisesRegex(VisibilityError,"вне подтверждённого"):
-            self.toggle(1,True)
-        with self.assertRaisesRegex(VisibilityError,"разрешённый набор"):
-            self.toggle(3,False)
+    def test_manual_clients_with_alternative_and_unmanaged_routes(self):
+        personal = client("personal", "other", "other-sub")
+        for iid in (1, 2):
+            self.panel.rows[iid]["settings"] = json.dumps({"clients": [client(), personal]})
+        self.toggle(1, True)
+        self.toggle(3, False)  # Not in the issuance policy.
+        self.assertFalse(self.panel.rows[3]["excludeFromSub"])
+
+    def test_manual_client_without_alternative_is_protected(self):
+        self.panel.rows[1]["settings"] = json.dumps({
+            "clients": [client(), client("personal", "other", "other-sub")]})
+        with self.assertRaisesRegex(VisibilityError, "другое видимое"):
+            self.toggle(1, True)
         self.assertFalse(self.panel.writes)
+
+    def test_disabled_route_can_be_hidden_and_shown(self):
+        self.panel.rows[1]["enable"] = False
+        self.toggle(1, True)
+        self.toggle(1, False)
+        self.assertFalse(self.panel.rows[1]["enable"])
+
+    def test_trojan_and_hysteria_do_not_depend_on_issuance_policy(self):
+        for protocol in ("trojan", "hysteria"):
+            self.panel.rows[3]["protocol"] = protocol
+            self.toggle(3, False)
+            self.toggle(3, True)
+        self.assertEqual(len(self.panel.writes), 4)
+
+    def test_no_membership_tables_required(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("DROP TABLE subscription_inbound_memberships")
+            db.execute("DROP TABLE subscriptions")
+        self.toggle(1, True)
+        self.toggle(1, False)
+
+    def test_unknown_protocol_and_malformed_subscription_are_protected(self):
+        self.panel.rows[3]["protocol"] = "dokodemo-door"
+        with self.assertRaisesRegex(VisibilityError, "протокола"):
+            self.toggle(3, False)
+        self.panel.rows[1]["settings"] = json.dumps({"clients": [{"enable": True}]})
+        with self.assertRaisesRegex(VisibilityError, "Состав подписок"):
+            self.toggle(1, True)
+        self.assertFalse(self.panel.writes)
+
+    def test_last_issuance_route_protected_even_with_other_visible_route(self):
+        self.panel.rows[2]["excludeFromSub"] = True
+        self.panel.rows[3]["excludeFromSub"] = False
+        with self.assertRaisesRegex(VisibilityError, "для выдачи"):
+            self.toggle(1, True)
+        self.assertFalse(self.panel.writes)
+
+    def test_inventory_parses_each_inbound_at_most_once(self):
+        from unittest.mock import patch
+        import inbound_visibility
+        self.panel.rows[3]["excludeFromSub"] = False
+        with patch.object(inbound_visibility, "_subscription_ids",
+                          wraps=inbound_visibility._subscription_ids) as parsed:
+            self.view()
+        ids = [call.args[0]["id"] for call in parsed.call_args_list]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn(1, ids)
+
+    def test_dynamic_mode_does_not_read_legacy_policy_and_warns_about_issuance(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}), \
+                patch("inbound_visibility.get_policy", side_effect=AssertionError("legacy policy read")):
+            item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
+            self.assertIn("синхронизация может добавить", item["confirmation"])
+            self.toggle(3, False)
+            item = next(i for i in self.view()["inbounds"] if i["id"] == 3)
+            self.assertIn("привязки не удаляются", item["confirmation"])
+
+    def test_cross_protocol_alternative_does_not_count(self):
+        self.panel.rows[3]["excludeFromSub"] = False
+        self.panel.rows[3]["protocol"] = "trojan"
+        self.panel.rows[3]["settings"] = json.dumps({"clients": [client()]})
+        self.panel.rows[2]["settings"] = json.dumps({"clients": []})
+        with self.assertRaisesRegex(VisibilityError, "того же протокола"):
+            self.toggle(1, True)
 
     def test_stale_preview_and_incomplete_api(self):
         old=self.view()["revision"]
@@ -157,6 +230,7 @@ class VisibilityTests(unittest.TestCase):
         self.assertIn('name="revision"',template)
         self.assertIn('name="csrf"',template)
         self.assertIn("return confirm(",template)
+        self.assertIn("i.confirmation",template)
         self.assertIn("/servers/inbounds/",(root/"templates/servers.html").read_text())
 
 
@@ -179,3 +253,5 @@ class VisibilityTests(unittest.TestCase):
         with patch.dict(os.environ, {"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
             self.toggle(3,False)
             self.assertTrue(next(i for i in self.view()["inbounds"] if i["id"]==3)["eligible"])
+
+

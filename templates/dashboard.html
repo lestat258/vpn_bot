@@ -120,7 +120,7 @@
                     <span style="color: var(--text-secondary);">Включены в настройках</span>
                     <span style="font-weight: 600;">{{ enabled_servers|ru_number }}</span>
                 </div>
-                <div id="panel-states" style="padding-top:12px;overflow-wrap:anywhere;" aria-live="polite">Проверка API…</div>
+                <div id="panel-states" style="padding-top:12px;overflow-wrap:anywhere;" aria-live="polite">Загрузка данных мониторинга…</div>
                 <p style="font-size:12px;color:var(--text-secondary);margin-top:8px;">Доступность API 3x-ui с сервера админки, не проверка VPN-туннеля.</p>
             </div>
         </div>
@@ -181,6 +181,9 @@
                 name.textContent=panel.name;
                 const status=document.createElement("span");
                 status.textContent=panel.state;
+                if(panel.checked_at!==null && panel.checked_at!==undefined){
+                    status.title="Замер: "+new Date(panel.checked_at*1000).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})+" МСК";
+                }
                 status.style.color=panel.state==="API доступен"?"var(--success)":"var(--warning)";
                 row.append(name,status);
                 target.append(row);

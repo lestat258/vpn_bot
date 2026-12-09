@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 import asyncio
 import sqlite3
-from admin_user_list import load_users, user_list_query
+from admin_user_list import load_users, user_list_query, user_summary, set_user_block
 from datetime import datetime
 from manual_key_terms import admin_tariffs
 from web_key_issue import IssuePreviews, prepare, issue
@@ -41,21 +41,23 @@ async def users_page(request: Request):
     context["list_query"] = user_list_query(**current, page=context["page"])
     context["previous_query"] = user_list_query(**current, page=context["page"]-1)
     context["next_query"] = user_list_query(**current, page=context["page"]+1)
+    context["block_csrf"]=removal_previews.csrf(request.cookies["session_id"])
     return templates.TemplateResponse("users.html", {"request": request, **context})
 
 
 @users_router.post("/users/toggle-block/{telegram_id}")
-async def toggle_block_user(request: Request, telegram_id: int):
+async def toggle_block_user(request: Request, telegram_id: int, csrf: str=Form(""), expected: str=Form("")):
     if not check_auth(request):
         return RedirectResponse("/")
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('UPDATE users SET is_blocked = NOT is_blocked WHERE telegram_id = ?', (telegram_id,))
-    conn.commit()
-    conn.close()
-
-    log_admin_action(None, 'toggle_block', f'Изменен статус блокировки пользователя {telegram_id}')
+    if not removal_previews.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    if expected not in ("0","1"):
+        return PlainTextResponse("Откройте список заново",status_code=409)
+    try:
+        blocked=await asyncio.to_thread(set_user_block,DB_PATH,telegram_id,expected=="0",expected=expected=="1")
+    except ValueError as exc:
+        return PlainTextResponse(str(exc),status_code=409)
+    log_admin_action(None,'toggle_block',f'Пользователь {telegram_id}: блокировка={int(blocked)}')
     params = request.query_params
     back = user_list_query(params.get("status"), params.get("month"), params.get("q"), params.get("page"))
     return RedirectResponse("/users?" + back, status_code=303)
@@ -67,8 +69,7 @@ async def user_detail(request: Request, telegram_id: int):
 
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT id, telegram_id, username, first_name, created_at, is_blocked, balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
+    user = user_summary(conn,telegram_id)
 
     if not user:
         conn.close()

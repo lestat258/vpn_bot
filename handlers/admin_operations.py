@@ -1,7 +1,7 @@
 from runtime_config import DB_PATH
 from date_display import display_date
 from admin_form_navigation import begin as form_begin, finish as form_finish
-from admin_form_navigation import callback_is_current, private_admin
+from admin_form_navigation import callback_is_current, private_admin, SKIP_TOKEN, FORM_SCREEN
 from screen_navigation import render_screen
 from html import escape
 import logging
@@ -86,8 +86,21 @@ async def edit_text_start(callback: types.CallbackQuery, state: FSMContext):
     preview=current[:2500]+("…" if len(current)>2500 else "")
     extend_temp.pop(callback.from_user.id,None)
     await form_begin(callback,state,EditText.waiting,
-        f"✏️ {ADMIN_TEXT_FIELDS[field]}\n\nТекущий текст:\n{preview}\n\nОтправьте новый текст полностью. Поддерживается HTML.",
+        f"<b>Редактирование текста</b>\nШаг 1 из 1\n\nПоле: {escape(ADMIN_TEXT_FIELDS[field])}\nНовый текст: —\n\nТекущий текст:\n{escape(preview)}\n\nОтправьте новый текст полностью. Поддерживается HTML.\nПропустить — сохранить текущий текст.",
         fields={"field":field})
+
+
+@router.callback_query(F.data.startswith("admin_text_skip_"))
+async def edit_text_skip(callback: types.CallbackQuery,state: FSMContext):
+    fields=await state.get_data()
+    if (await state.get_state()!=EditText.waiting.state
+            or not private_admin(callback,ADMIN_ID) or not callback_is_current(callback)
+            or fields.get(FORM_SCREEN)!=getattr(callback.message,"message_id",None)
+            or callback.data!=fields.get(SKIP_TOKEN)):
+        await callback.answer("Кнопка устарела.",show_alert=True)
+        return
+    await form_finish(callback.message,state,"Текущий текст сохранён без изменений.",callback=callback)
+    await callback.answer()
 
 
 @router.message(EditText.waiting)

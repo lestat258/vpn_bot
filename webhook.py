@@ -20,7 +20,6 @@ from aiogram import Bot, types
 
 from database import get_setting
 from services import vpn_service
-from server_manager import server_manager
 from tax_manager import tax_manager
 
 # ============================================================

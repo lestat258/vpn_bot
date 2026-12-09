@@ -191,8 +191,8 @@ async def _execute_order(db_path, vpn_api, payment_id, owner, tariff_id, terms, 
                 raise ValueError("Requested subscription is not owned by payer")
     if sid is None:
         result = await vpn_api.create_subscription(
-            telegram_id=owner, tariff_id=tariff_id, days=days, traffic_gb=float(terms["traffic_gb"] or 0),
-            ip_limit=int(terms["ip_limit"] or 3), allow_additional_key=metadata.get("action")=="new_key")
+            telegram_id=owner, tariff_id=tariff_id, days=days, traffic_gb=terms["traffic_gb"],
+            ip_limit=terms["ip_limit"], allow_additional_key=metadata.get("action")=="new_key")
     else:
         from expired_key_restore import state_for
         if await asyncio.to_thread(state_for, db_path, sid) == "archived":
