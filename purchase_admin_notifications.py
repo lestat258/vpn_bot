@@ -321,6 +321,8 @@ def claim_review(path):
             admin=configured_admin_id(row[0] if row else None)
         except ValueError:
             return None
+        from payment_admin_alerts import ensure_alert_schema
+        ensure_alert_schema(db)
         db.execute("""CREATE TABLE IF NOT EXISTS payment_review_outbox(
             payment_id TEXT PRIMARY KEY,
             state TEXT NOT NULL CHECK(state IN ('attempting','sent','unconfirmed','skipped')),
@@ -331,6 +333,8 @@ def claim_review(path):
             FROM payments p JOIN payment_processing j USING(payment_id)
             WHERE """+scope+""" AND NOT EXISTS(SELECT 1 FROM payment_review_outbox o
                 WHERE o.payment_id=p.payment_id)
+            AND NOT EXISTS(SELECT 1 FROM payment_admin_alerts a
+                WHERE a.order_id=p.id AND a.category='vpn')
             ORDER BY j.updated_at,p.id LIMIT 1""").fetchone()
         if not item:
             return None
@@ -344,6 +348,11 @@ def claim_review(path):
               "Платёж подтверждён, но завершение VPN-операции не подтверждено. "
               "Откройте журнал платежей в веб-админке. "
               "Не продлевайте ключ повторно без сверки.")
+        # Both workers share the same category claim. An uncertain historical
+        # delivery is never resent simply because its format has changed.
+        if db.execute("""INSERT OR IGNORE INTO payment_admin_alerts(order_id,category)
+            VALUES(?,'vpn')""",(order,)).rowcount!=1:
+            return None
         db.execute("INSERT INTO payment_review_outbox(payment_id,state) VALUES(?,'attempting')",(pid,))
         return pid,admin,body,owner
 
@@ -359,8 +368,14 @@ def finish_review(path,pid,state):
     if state not in ("sent","unconfirmed","skipped"):
         raise ValueError("Invalid payment review notice state")
     with tx(path) as db:
-        db.execute("""UPDATE payment_review_outbox SET state=?,updated_at=CURRENT_TIMESTAMP
-            WHERE payment_id=? AND state='attempting'""",(state,pid))
+        if db.execute("""UPDATE payment_review_outbox SET state=?,updated_at=CURRENT_TIMESTAMP
+            WHERE payment_id=? AND state='attempting'""",(state,pid)).rowcount==1:
+            if state=="skipped":
+                db.execute("""DELETE FROM payment_admin_alerts WHERE category='vpn' AND state='attempted'
+                    AND order_id=(SELECT id FROM payments WHERE payment_id=?)""",(pid,))
+            else:
+                db.execute("""UPDATE payment_admin_alerts SET state=? WHERE category='vpn' AND state='attempted'
+                    AND order_id=(SELECT id FROM payments WHERE payment_id=?)""",(state,pid))
 
 
 async def drain_review_notices(path,*,sender=None,limit=20):
