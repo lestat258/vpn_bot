@@ -46,6 +46,8 @@ class TestVPNService(unittest.TestCase):
                 INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
             """)
             ensure_schema(db)
+            from manual_key_terms import ensure_schema as ensure_terms
+            ensure_terms(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
@@ -86,8 +88,9 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
             {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, retries=None):
             if path == '/panel/api/clients/add':
+                self.assertEqual(retries,1)
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
         mock_xui_instance._request.side_effect = request
@@ -99,15 +102,17 @@ class TestVPNService(unittest.TestCase):
                 tariff_id=self.tariff_id,
                 days=30,
                 traffic_gb=10,
-                ip_limit=3
+                ip_limit=0
             )
         )
 
-        self.assertTrue(result['success'])
+        self.assertTrue(result['success'], result.get('error'))
+        self.assertEqual(clients[0]['limitIp'],0)
         self.assertIn('test_subid', result['link'])
         self.assertEqual(sum(call.args[1] == '/panel/api/clients/add' for call in mock_xui_instance._request.call_args_list), 1)
         with sqlite3.connect(self.temp_db) as db:
             self.assertEqual(db.execute('SELECT state FROM vpn4us_issue_journal').fetchone(), ('verified',))
+            self.assertEqual(db.execute('SELECT traffic_gb,ip_limit FROM manual_subscription_terms').fetchone(), (10,0))
             self.assertEqual(db.execute('SELECT server_id,inbound_id FROM subscription_inbound_memberships').fetchall(), [(1,1)])
 
     @patch('services.vpn_service.server_manager')
