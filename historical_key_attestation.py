@@ -281,6 +281,7 @@ def adoption_preview(path, subscription_ids, api_factory):
             from admin_key_removal import verify_memberships
             verify_memberships(rows,key,ids)
             per_inbound={}
+            option_matches={}
             for inbound in rows:
                 if inbound["id"] not in ids:
                     continue
@@ -288,7 +289,12 @@ def adoption_preview(path, subscription_ids, api_factory):
                 if isinstance(settings,str):
                     settings=json.loads(settings)
                 item=next(c for c in settings["clients"] if c.get("email")==key["xui_email"])
-                per_inbound[str(inbound["id"])]=sorted(legacy_options(item))
+                local_options=legacy_options(item)
+                per_inbound[str(inbound["id"])]=sorted(local_options)
+                expected=dict(options)
+                if "group" not in local_options:
+                    expected.pop("group",None)
+                option_matches[str(inbound["id"])]=local_options==expected
             with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
                 db.row_factory=sqlite3.Row
                 if (candidate(db,sid,owner)!=(key,ids)
@@ -300,7 +306,8 @@ def adoption_preview(path, subscription_ids, api_factory):
                     or removed(db,sid)):
                     raise ValueError("Local migration target changed")
             results.append({"subscription_id":sid,"expiry_ms":expiry,"inbounds":list(ids),
-                            "options":sorted(options),"per_inbound_options":per_inbound,
+                            "options":sorted(options),"group_global_only":options.get("group")=="GLOBAL_ONLY",
+                            "per_inbound_options":per_inbound,"options_match":option_matches,
                             "snapshot_restorable":not snapshot.get("traffic_only",False)})
         finally:
             api.session.close()
