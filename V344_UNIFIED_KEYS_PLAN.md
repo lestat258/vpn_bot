@@ -17,11 +17,12 @@
 - [x] Checkout preflight, exact unresolved-payment guard and frozen tariff terms: 104 tests passed.
 - [x] Two-step local reconciliation of a fully confirmed paid renewal: 90 tests passed; routes/template parsed. Actual web UI interaction still needs TEST verification.
 - [x] Admin payment review notice, including processing older than 15 minutes: 26 tests passed.
-- [ ] Finish audit and retirement of obsolete historical key paths; retain only migration evidence and rollback compatibility. Do not remove historical payment provenance.
-- [ ] Confirm hardened lock code; audit deployment lock owners and repair only validated regular files offline before release.
-- [ ] Unify admin bot/web forms, skip preserves value, progressively filled key card and selected-inbound forced refresh; verify existing implementation before changing.
-- [ ] Validate automatic recovery of verified but unresolved payment effects; never repeat an uncertain external mutation. Manual admin completion currently covers fully confirmed recorded renewal effects only.
-- [ ] Full regression including renewal, checkout, ledger, reconciliation, notifications, migration and admin UI; ensure CI includes these tests.
+- [x] Retired historical runtime paths; 109 regressions passed, source audit clear. Migration evidence and historical payment provenance retained.
+- [x] Hardened renewal/checkout locks: 5 tests passed.
+- [ ] Audit existing lock owners and repair only validated regular files offline before release.
+- [x] Admin forms and skip/revise preservation: 124 tests passed. Selected inbound refresh: 68 tests passed. TEST UI acceptance pending.
+- [x] Automatic and manual reconciliation of fully confirmed paid renewal effects, deduplicated administrator notices and post-commit customer card: 73 tests passed. Processing claims without confirmed evidence or partial external effects remain held.
+- [ ] Full regression: CI on 402925b passed 927/929 in full-offline and 82/83 in lightweight VPN regression. Two obsolete expectations/fixtures corrected; additional dynamic checkout preflight coverage added. Rerun pending.
 - [ ] TEST install and real provider/panel workflow checks; no production payment or client mutations during TEST.
 - [ ] Signed STABLE release and deployment with verified backups, quiesced services, refreshed migration inventory, rollback and health checks.
 - [ ] Audit production after deployment: all eligible managed keys in the shared registry, customer links/terms unchanged, no unresolved paid operations, no load-balancer changes.
