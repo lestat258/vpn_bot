@@ -1,5 +1,8 @@
-"""Marketing campaign drafts. No checkout, VPN or delivery side effects."""
+"""Campaign catalog, explicit lifecycle and source reporting; no provider writes."""
 import re
+import hashlib
+import json
+from pathlib import Path
 import secrets
 import sqlite3
 import unicodedata
@@ -79,7 +82,7 @@ def terms(start,end):
     return tuple(datetime.combine(d,time.min,MSK).astimezone(timezone.utc).isoformat()
                  for d in (a,b+timedelta(days=1)))
 
-def create(path,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses=""):
+def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses=""):
     title=clean(title,80)
     if "\n" in title:
         raise ValueError("Название должно быть одной строкой")
@@ -90,18 +93,158 @@ def create(path,*,title,description,start,end,tariff_id,bonus_days,audience,max_
     if audience not in AUDIENCES:
         raise ValueError("Неизвестная аудитория")
     limit=None if max_uses=="" else number(max_uses,1,100000)
+    t=db.execute("""SELECT name,price_rub,duration_days FROM tariffs WHERE id=? AND is_active=1
+        AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone()
+    if t is None or type(t["duration_days"]) is not int or not 1<=t["duration_days"]<=3650 or t["duration_days"]+bonus_days>3660:
+        raise ValueError("Выберите действующий платный тариф. Общий срок не более 3660 дней.")
+    try:
+        price=kopecks(t["price_rub"],positive=True)
+    except (ValueError,TypeError):
+        raise ValueError("Выберите действующий платный тариф") from None
+    return (title,description,starts,ends,tariff_id,price,t["duration_days"],bonus_days,audience,limit)
+
+
+def _insert(db,values):
+    return db.execute("""INSERT INTO marketing_campaigns(title,description,starts_at,ends_at,tariff_id,
+        price_kopecks,paid_days,bonus_days,audience,max_uses) VALUES(?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
+
+
+def create(path,**fields):
     with tx(path) as db:
         ensure_schema(db)
-        t=db.execute("SELECT price_rub,duration_days FROM tariffs WHERE id=? AND is_active=1",(tariff_id,)).fetchone()
-        if t is None or type(t["duration_days"]) is not int or not 1<=t["duration_days"]<=3650:
-            raise ValueError("Выберите действующий платный тариф")
-        try:
-            price=kopecks(t["price_rub"],positive=True)
-        except (ValueError,TypeError):
-            raise ValueError("Выберите действующий платный тариф") from None
-        return db.execute("""INSERT INTO marketing_campaigns(title,description,starts_at,ends_at,tariff_id,
-            price_kopecks,paid_days,bonus_days,audience,max_uses) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (title,description,starts,ends,tariff_id,price,t["duration_days"],bonus_days,audience,limit)).lastrowid
+        return _insert(db,_draft_values(db,**fields))
+
+
+FIELDS=("title","description","starts_at","ends_at","tariff_id","price_kopecks","paid_days","bonus_days","audience","max_uses")
+
+
+def revision(row):
+    return hashlib.sha256(json.dumps([row["id"],row["state"],*(row[k] for k in FIELDS)],
+        ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
+
+def _current(db,campaign_id,expected):
+    campaign_id=number(campaign_id,1,2147483647)
+    if not exists(db):
+        raise ValueError("Акция не найдена")
+    row=db.execute("SELECT * FROM marketing_campaigns WHERE id=?",(campaign_id,)).fetchone()
+    if not row or not isinstance(expected,str) or revision(row)!=expected:
+        raise ValueError("Акция изменилась. Обновите страницу.")
+    return row
+
+
+def edit(path,campaign_id,expected,**fields):
+    with tx(path) as db:
+        row=_current(db,campaign_id,expected)
+        if row["state"]!="draft":
+            raise ValueError("Редактировать можно только черновик")
+        values=_draft_values(db,**fields)
+        db.execute("""UPDATE marketing_campaigns SET title=?,description=?,starts_at=?,ends_at=?,tariff_id=?,
+            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=? WHERE id=?""",(*values,campaign_id))
+
+
+def duplicate(path,campaign_id,expected):
+    with tx(path) as db:
+        row=_current(db,campaign_id,expected)
+        # Snapshot is preserved until the copy is explicitly edited. Sources
+        # and claims are never cloned; old links must not change meaning.
+        values=[row[k] for k in FIELDS]
+        values[0]=row["title"][:70]+" (копия)"
+        return _insert(db,values)
+
+
+def delete_draft(path,campaign_id,expected):
+    with tx(path) as db:
+        row=_current(db,campaign_id,expected)
+        if row["state"]!="draft":
+            raise ValueError("Удалить можно только неопубликованный черновик")
+        for table in ("marketing_visits","marketing_claims"):
+            if exists(db,table) and db.execute("SELECT 1 FROM "+table+" WHERE campaign_id=? LIMIT 1",(campaign_id,)).fetchone():
+                raise ValueError("У акции уже есть история участия")
+        db.execute("DELETE FROM marketing_sources WHERE campaign_id=?",(campaign_id,))
+        db.execute("DELETE FROM marketing_campaigns WHERE id=?",(campaign_id,))
+
+
+def source_remove(path,campaign_id,expected,source_code):
+    with tx(path) as db:
+        row=_current(db,campaign_id,expected)
+        if row["state"]!="draft":
+            raise ValueError("Удалять источник можно только из черновика")
+        if not isinstance(source_code,str) or not re.fullmatch(r"m_[a-f0-9]{24}",source_code):
+            raise ValueError("Источник не найден")
+        if db.execute("DELETE FROM marketing_sources WHERE campaign_id=? AND code=?",
+                      (campaign_id,source_code)).rowcount!=1:
+            raise ValueError("Источник не найден")
+
+
+def _now(now=None):
+    value=datetime.now(timezone.utc) if now is None else now
+    if not isinstance(value,datetime) or value.tzinfo is None:
+        raise ValueError("Неизвестное время")
+    return value.astimezone(timezone.utc)
+
+
+def effective_state(row,now=None):
+    stamp=_now(now)
+    if row["state"]=="active":
+        if stamp>=datetime.fromisoformat(row["ends_at"]):
+            return "expired"
+        if stamp<datetime.fromisoformat(row["starts_at"]):
+            return "scheduled"
+    return row["state"]
+
+
+def catalog_snapshot(db,row):
+    from order_terms import catalog_terms
+    terms_now=catalog_terms(db,1,row["tariff_id"],row["price_kopecks"])
+    if terms_now[3]!=row["paid_days"] or not 1<=row["bonus_days"]<=365 or row["paid_days"]+row["bonus_days"]>3660:
+        raise ValueError("Тариф или срок изменился. Создайте актуальный черновик.")
+    return terms_now
+
+
+def change_state(path,campaign_id,expected,target,*,now=None):
+    if target not in ("active","paused","ended"):
+        raise ValueError("Неизвестное действие")
+    stamp=_now(now)
+    with tx(path) as db:
+        row=_current(db,campaign_id,expected)
+        if target not in {"draft":("active",),"active":("paused","ended"),"paused":("active","ended")}.get(row["state"],()):
+            raise ValueError("Недопустимый переход статуса")
+        if target=="active":
+            if stamp>=datetime.fromisoformat(row["ends_at"]):
+                raise ValueError("Срок акции истёк")
+            from tariff_schedule import check_checkout
+            check_checkout(db,row["tariff_id"],row["price_kopecks"])
+            catalog_snapshot(db,row)
+            if not db.execute("SELECT 1 FROM marketing_sources WHERE campaign_id=? LIMIT 1",(campaign_id,)).fetchone():
+                raise ValueError("Добавьте хотя бы один источник")
+        db.execute("UPDATE marketing_campaigns SET state=? WHERE id=?",(target,campaign_id))
+
+
+def remember_bot(path,username,bot_id):
+    """Only invoked after successful Telegram get_me. No token in link data."""
+    if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username) or type(bot_id) is not int or bot_id<=0:
+        raise ValueError("Не удалось определить бота")
+    with tx(path) as db:
+        row=db.execute("SELECT value FROM settings WHERE key='bot_token'").fetchone()
+        if not row or not row[0]:
+            raise ValueError("Токен бота не настроен")
+        db.execute("""CREATE TABLE IF NOT EXISTS marketing_bot_identity (
+            id INTEGER PRIMARY KEY CHECK(id=1),username TEXT NOT NULL,bot_id INTEGER NOT NULL,token_hash TEXT NOT NULL)""")
+        db.execute("""INSERT INTO marketing_bot_identity VALUES(1,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET username=excluded.username,bot_id=excluded.bot_id,token_hash=excluded.token_hash""",
+            (username,bot_id,hashlib.sha256(str(row[0]).encode()).hexdigest()))
+
+
+def bot_username(db):
+    if not exists(db,"marketing_bot_identity") or not exists(db,"settings"):
+        return None
+    row=db.execute("SELECT username,token_hash FROM marketing_bot_identity WHERE id=1").fetchone()
+    token=db.execute("SELECT value FROM settings WHERE key='bot_token'").fetchone()
+    if not row or not token or not token[0] or row[1]!=hashlib.sha256(str(token[0]).encode()).hexdigest():
+        return None
+    return row[0] if re.fullmatch(r"[A-Za-z0-9_]{5,32}",row[0]) else None
+
 
 def add_source(path,campaign_id,kind,label):
     label=clean(label,60)
@@ -123,10 +266,13 @@ def add_source(path,campaign_id,kind,label):
 
 def overview(path):
     """Read only: opening the page never creates tables or enables a campaign."""
-    with closing(sqlite3.connect(path,timeout=15)) as db:
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
         db.row_factory=sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        username=bot_username(db)
         tariffs=[]
-        for t in db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE is_active=1 AND price_rub>0 ORDER BY duration_days,id"):
+        for t in db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE is_active=1 AND price_rub>0 AND lower(trim(name))<>'admin tariff' ORDER BY duration_days,id"):
             if type(t["duration_days"]) is int and 1<=t["duration_days"]<=3650:
                 tariffs.append(dict(t))
         if not exists(db):
@@ -136,6 +282,41 @@ def overview(path):
             c=dict(row)
             c["start_display"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
             c["end_display"]=(datetime.fromisoformat(c["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
+            c["start"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).date().isoformat()
+            c["end"]=(datetime.fromisoformat(c["ends_at"]).astimezone(MSK).date()-timedelta(days=1)).isoformat()
+            c["revision"]=revision(row)
+            c["effective_state"]=effective_state(row)
             c["sources"]=[dict(r) for r in db.execute("SELECT kind,label,code FROM marketing_sources WHERE campaign_id=? ORDER BY id",(c["id"],))]
+            c["link_ready"]=bool(username)
+            c["stats"]=campaign_stats(db,c["id"])
+            for source in c["sources"]:
+                source["link"]=f"https://t.me/{username}?start={source['code']}" if username and c["effective_state"] in ("active","scheduled") else None
+                source["stats"]=campaign_stats(db,c["id"],source["code"])
             campaigns.append(c)
         return tariffs,campaigns
+
+
+def campaign_stats(db,campaign_id,code=None):
+    result={"visitors":0,"invoices":0,"fulfilled":0,"refunded":0,"revenue_kopecks":0,"held":0}
+    where="campaign_id=?"+(" AND source_code=?" if code is not None else "")
+    params=(campaign_id,code) if code is not None else (campaign_id,)
+    if exists(db,"marketing_visits"):
+        result["visitors"]=db.execute("SELECT COUNT(DISTINCT telegram_id) FROM marketing_visits WHERE "+where,params).fetchone()[0]
+    if not exists(db,"marketing_claims"):
+        return result
+    result["invoices"],result["held"]=db.execute("""SELECT COUNT(CASE WHEN payment_id IS NOT NULL THEN 1 END),
+        COUNT(CASE WHEN state IN ('reserved','attached') THEN 1 END) FROM marketing_claims WHERE """+where,params).fetchone()
+    if not exists(db,"payment_processing"):
+        return result
+    scope="c.campaign_id=?"+(" AND c.source_code=?" if code is not None else "")
+    fulfilled,refunded,revenue=db.execute("""SELECT
+        COUNT(CASE WHEN c.state='consumed' AND p.status='paid' AND j.payment_state='verified'
+            AND j.vpn_state='done' AND j.is_legacy=0 THEN 1 END),
+        COUNT(CASE WHEN j.refund_state<>'none' THEN 1 END),
+        COALESCE(SUM(CASE WHEN c.state='consumed' AND p.status='paid' AND j.payment_state='verified'
+            AND j.vpn_state='done' AND j.is_legacy=0 AND j.refund_state='none'
+            AND p.amount_rub=c.price_kopecks/100.0 THEN c.price_kopecks ELSE 0 END),0)
+        FROM marketing_claims c JOIN payments p USING(payment_id)
+        JOIN payment_processing j USING(payment_id) WHERE """+scope,params).fetchone()
+    result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue)
+    return result
