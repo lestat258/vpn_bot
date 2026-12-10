@@ -1,96 +1,85 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+.monitor-summary,.monitor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:12px 0}
+.monitor-summary{grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr))}
+.monitor-tile,.monitor-node{border:1px solid var(--border-color);border-radius:12px;padding:12px;min-width:0;overflow-wrap:anywhere}
+.monitor-tile strong{display:block;font-size:24px;line-height:1.3}
+.monitor-node h3{font-size:16px;margin:0 0 6px}
+.monitor-line{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.monitor-line span{font-weight:600}
+.monitor-metric{padding:9px 0;border-top:1px solid var(--border-color)}
+.monitor-note{font-size:12px;color:var(--text-secondary)}
+.monitor-tone-danger{color:var(--danger)}
+.monitor-tone-warning{color:var(--warning)}
+.monitor-tone-normal{color:var(--text-primary)}
+.monitor-track{height:6px;border-radius:8px;background:var(--border-color);overflow:hidden;margin:6px 0}
+.monitor-fill{height:100%;border-radius:8px;background:var(--success)}
+.monitor-fill.monitor-tone-danger{background:var(--danger)}
+.monitor-fill.monitor-tone-warning{background:var(--warning)}
+.monitor-event{padding:10px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere}
+.monitor-event p{margin:4px 0}
+@media(max-width:480px){.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.monitor-grid{grid-template-columns:minmax(0,1fr)}}
+</style>
 <div class="page-header">
     <h1><i class="fas fa-heart-pulse"></i> Мониторинг</h1>
-    <a href="/dashboard" class="btn btn-secondary">Дашборд</a>
+    <a href="/monitoring" class="btn btn-secondary">Обновить</a>
 </div>
 <div class="card">
-    <div class="card-header">Мониторинг админ-сервера и всех активных 3x-ui серверов</div>
+    <div class="card-header">Состояние системы</div>
     <div class="card-body">
-        <strong style="color: {{ 'var(--success)' if fresh else 'var(--warning)' }};">
-            {{ 'Получен свежий цикл проверки' if fresh else 'Нет свежего цикла проверки' }}
-        </strong>
-        <p style="margin:8px 0;">Последний цикл: {{ heartbeat }} (МСК)</p>
-        <style>
-        .monitor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:16px 0}
-        .monitor-node{border:1px solid var(--border-color);border-radius:12px;padding:14px;min-width:0}
-        .monitor-node h3{font-size:16px;margin:0 0 12px;overflow-wrap:anywhere}
-        .monitor-metric{margin:10px 0}
-        .monitor-line{display:flex;justify-content:space-between;gap:8px;align-items:center}
-        .monitor-track{height:8px;background:var(--border-color);border-radius:8px;overflow:hidden;margin:6px 0}
-        .monitor-fill{height:100%;border-radius:8px;background:var(--success)}
-        .monitor-metric small{font-size:11px;color:var(--text-secondary)}
-        </style>
-        <div id="monitor-grid" class="monitor-grid">
-        {% for row in states %}
-        <div class="monitor-metric" data-monitor-row data-label="{{ row.label }}" data-value="{{ row.value }}" data-checked="{{ row.checked_at }}" data-active="{{ '1' if row.active else '0' }}">
-            <div class="monitor-line"><strong>{{ row.label }}</strong><span>{{ row.value }}</span></div>
-            <small>{{ 'Инцидент открыт' if row.active else 'Нет открытого инцидента' }} · {{ row.checked_at }} МСК</small>
+        <p class="{{ 'monitor-tone-normal' if fresh else 'monitor-tone-warning' }}"><strong>{{ 'Получен свежий цикл проверки' if fresh else 'Нет свежего цикла проверки' }}</strong></p>
+        <p class="monitor-note">Последний цикл: {{ heartbeat }} МСК</p>
+        <div class="monitor-summary">
+            <div class="monitor-tile"><strong class="{{ 'monitor-tone-danger' if incidents else '' }}">{{ incidents }}</strong>Открытых инцидентов</div>
+            <div class="monitor-tile"><strong class="{{ 'monitor-tone-warning' if uncertain else '' }}">{{ uncertain }}</strong>Без подтверждения</div>
+            <div class="monitor-tile"><strong class="{{ 'monitor-tone-warning' if attention else '' }}">{{ attention }}</strong>Отклонений показателей</div>
         </div>
-        {% else %}<p>Нет данных мониторинга.</p>{% endfor %}
-        </div>
-        <details><summary>Как работает мониторинг</summary><p style="color:var(--text-secondary);font-size:12px;">Локальные ресурсы сервера с админкой и CPU, память, диск каждого активного сервера из списка серверов проверяются примерно раз в минуту через API 3x-ui. CPU &gt;90% и память &gt;85% в течение 5 минут; диск от 85%; API — 3 неудачные проверки. Восстановление — 2 успешные проверки, CPU/память/диск не выше 80%. CPU — среднее за интервал. Проверки примерно раз в минуту, независимо от открытой страницы. При подключённом независимом наблюдателе контролируются системные службы, актуальность мониторинга и резервное копирование; три неудачных проверки открывают инцидент, две успешных закрывают его. Напоминания по инцидентам наблюдателя — не чаще раза в час.</p><p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">У подключённых в 3x-ui нод доступны статус, CPU и память по последнему отчёту ноды. Заполнение диска доступно при прямом подключении к панели ноды. Метрики удалённого сервера берутся из API 3x-ui и относятся к машине, на которой работает эта панель. Проверяется API 3x-ui, не VPN-туннель. Если сама машина выключена, уведомление с неё отправить невозможно. Отсутствие инцидентов не гарантирует доступность.</p></details>
-        <script>
-        (() => {
-          const grid=document.getElementById('monitor-grid'), groups=new Map();
-          const rows=Array.from(grid.querySelectorAll('[data-monitor-row]'));
-          for(const row of rows){
-            const label=row.dataset.label;
-            const parts=label.split(' · ');
-            const local=label.match(/^(CPU|Диск|Память) сервера админки$/);
-            const group=local?'Сервер админки':parts.length>1?parts.slice(1).join(' · '):'Другие проверки';
-            const metric=local?local[1]:parts[0];
-            if(!groups.has(group)){
-              const card=document.createElement('section');card.className='monitor-node';
-              const h=document.createElement('h3');h.textContent=group;card.append(h);grid.append(card);groups.set(group,card);
-            }
-            row.querySelector('strong').textContent=metric;
-            const match=row.dataset.value.match(/^\s*(\d+(?:[.,]\d+)?)\s*%\s*$/);
-            if(match){
-              const value=Number(match[1].replace(',','.'));
-              if(value>=0&&value<=100){
-                const track=document.createElement('div');track.className='monitor-track';track.setAttribute('aria-hidden','true');
-                const fill=document.createElement('div');fill.className='monitor-fill';fill.style.width=value+'%';
-                if(row.dataset.active==='1')fill.style.background='var(--danger)';
-                else if(value>=85)fill.style.background='var(--warning)';
-                track.append(fill);row.insertBefore(track,row.querySelector('small'));
-              }
-            }
-            groups.get(group).append(row);
-          }
-          for(const card of groups.values()){
-            const metrics=[...card.querySelectorAll('[data-monitor-row]')];
-            const incidents=metrics.filter(m=>m.dataset.active==='1');
-            const times=new Set(metrics.map(m=>m.dataset.checked));
-            const status=document.createElement('p');
-            status.style.cssText='font-size:12px;margin:0 0 8px;color:var(--text-secondary)';
-            status.textContent=incidents.length?'Открытых инцидентов: '+incidents.length:'Нет открытых инцидентов';
-            if(incidents.length)status.style.color='var(--danger)';
-            card.querySelector('h3').after(status);
-            if(times.size===1){
-              for(const m of metrics){const small=m.querySelector('small');if(m.dataset.active==='1')small.textContent='Инцидент открыт';else small.remove();}
-              const time=document.createElement('small');time.textContent='Проверка: '+metrics[0].dataset.checked+' МСК';card.append(time);
-            }
-          }
-        })();
-        </script>
+        <p class="monitor-note">Счётчики относятся к отдельным проверкам и могут пересекаться. Отсутствие инцидентов не означает доступность VPN.</p>
     </div>
 </div>
 <div class="card">
-    <div class="card-header">Последние 50 событий</div>
+    <div class="card-header">Службы, ресурсы и VPN-ноды</div>
     <div class="card-body">
-        {% set delivery_labels={'pending':'Ожидает отправки','attempted':'Попытка, результат неизвестен','sent':'Отправлено','unconfirmed':'Доставка не подтверждена','not_required':'Не требуется'} %}
-        {% for event in events %}
-        <div style="padding:12px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere;">
-            <small>{{ event.occurred_at }} МСК</small>
-            <p style="font-weight:600;color:{{ 'var(--danger)' if event.kind=='opened' else 'var(--success)' if event.kind=='recovered' else 'var(--text-secondary)' }};">{{ {'opened':'Проблема','recovered':'Восстановление','removed':'Исключён из мониторинга','reminder':'Проблема сохраняется','restarted':'Автоматический перезапуск'}.get(event.kind,'Событие') }}</p>
-            <p>{{ event.label }} · {{ event.value }}</p>
-            <small>{{ delivery_labels.get(event.delivery,'Неизвестно') }}</small>
+        <div class="monitor-grid">
+        {% for group in groups %}
+        <section class="monitor-node">
+            <h3>{{ group.title }}</h3>
+            <p class="monitor-note">{{ group.incidents }} открытых инцидентов · {{ group.uncertain }} без подтверждения</p>
+            {% for row in group.rows %}
+            <div class="monitor-metric">
+                <div class="monitor-line"><strong>{{ row.name }}</strong><span class="monitor-tone-{{ row.tone }}">{{ row.value }}</span></div>
+                {% if row.percent is not none %}
+                <div class="monitor-track" aria-hidden="true"><div class="monitor-fill monitor-tone-{{ row.tone }}" style="width:{{ row.percent }}%"></div></div>
+                {% endif %}
+                {% if row.active %}<div class="monitor-tone-danger monitor-note">Инцидент открыт</div>{% endif %}
+                {% if not row.fresh %}<div class="monitor-note">Последнее значение: {{ row.previous }}</div>{% endif %}
+                {% if not group.checked_at %}<div class="monitor-note">Проверка: {{ row.checked_at }} МСК</div>{% endif %}
+            </div>
+            {% endfor %}
+            {% if group.checked_at %}<p class="monitor-note">Проверка: {{ group.checked_at }} МСК</p>{% endif %}
+        </section>
+        {% else %}<p>Нет данных мониторинга.</p>{% endfor %}
         </div>
-        {% else %}
-        <p style="color:var(--text-secondary);">Событий пока нет.</p>
-        {% endfor %}
-        <p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">После неоднозначного результата отправки повторная отправка не выполняется.</p>
+        <details><summary>Как работает мониторинг</summary>
+            <p class="monitor-note">CPU и память проверяются примерно раз в минуту; пороги: CPU &gt;90%, память &gt;85% в течение 5 минут, диск от 85%, API — три неудачных проверки. Восстановление — две успешных проверки, CPU/память/диск не выше 80%. CPU — среднее за интервал.</p>
+            <p class="monitor-note">Наблюдатель при подключённом таймере проверяет службы, цикл мониторинга и резервное копирование. Три неудачные проверки открывают инцидент, две успешных закрывают его. Напоминания — не чаще раза в час. Успешная резервная копия не подтверждает доставку в Telegram.</p>
+            <p class="monitor-note">Для подключённых нод доступны статус, CPU и память по отчёту ноды. Диск доступен при прямом подключении к панели ноды. API 3x-ui не проверяет VPN-туннель. Выключенная машина не может отправить собственное уведомление.</p>
+        </details>
+    </div>
+</div>
+<div class="card">
+    <div class="card-header">Журнал · последние 50 событий</div>
+    <div class="card-body">
+        {% for event in events %}
+        <article class="monitor-event">
+            <div class="monitor-line"><strong class="{{ 'monitor-tone-danger' if event.kind in ('opened','reminder') else 'monitor-tone-warning' if event.kind=='restarted' else '' }}">{{ event.kind_label }}</strong><small class="monitor-note">{{ event.occurred_at }} МСК</small></div>
+            <p>{{ event.title }} · {{ event.name }}</p>
+            <p>{{ event.value }}</p>
+            <small class="monitor-note">Уведомление: {{ event.delivery_label }}</small>
+        </article>
+        {% else %}<p class="monitor-note">Событий пока нет.</p>{% endfor %}
+        <p class="monitor-note">После неоднозначного результата отправки повторная отправка не выполняется.</p>
     </div>
 </div>
 {% endblock %}
