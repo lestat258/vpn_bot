@@ -268,8 +268,9 @@ async def send_trial_card(message,result):
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
+    from date_display import display_subscription_expiry
     text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
-        DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=result['end_date'].strftime('%d.%m.%Y'),
+        DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=display_subscription_expiry(DB_PATH,result.get("subscription_id"),result["end_date"]),
         subscription_url=link)
     try:
         png=_subscription_qr(link)

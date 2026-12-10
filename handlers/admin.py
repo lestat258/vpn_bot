@@ -139,7 +139,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
     _, ip_limit = await asyncio.to_thread(effective_limits, DB_PATH, sub_id, tariff_traffic, tariff_ip)
     from subscription_renewal import expiry_presentation
     try:
-        current, expiry, remaining = expiry_presentation(end_date)
+        current, expiry, remaining = expiry_presentation(end_date,path=DB_PATH,subscription_id=sub_id)
         term = (f"📅 Истекает: {expiry}\n"
                 f"⏳ {('Осталось: ' if current else '')}{remaining}\n"
                 if end_date else "📅 Срок действия: бессрочно\n")

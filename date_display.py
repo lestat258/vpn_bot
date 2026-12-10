@@ -47,3 +47,41 @@ def display_utc_msk(value, default="—"):
         return display_date(parsed.astimezone(timezone(timedelta(hours=3))),default,with_time=True)+" МСК"
     except (ValueError,TypeError,OverflowError):
         return default
+
+
+def subscription_display_end(path,subscription_id,value):
+    """Normalize proven key expiry to MSK for display only.
+    Unproven legacy wall dates are retained, never rewritten.
+    """
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    from datetime import timezone
+    from subscription_expiry_evidence import MSK,reference
+    raw=value.isoformat() if isinstance(value,datetime) else value
+    if not isinstance(raw,str) or not raw or len(raw.strip())==10:
+        return value
+    try:
+        parsed=datetime.fromisoformat(raw.replace("Z","+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(MSK).isoformat()
+        if path is None or type(subscription_id) is not int or subscription_id<=0:
+            return value
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as db:
+            epoch=reference(db,subscription_id,raw)
+        if type(epoch) is int and epoch>0:
+            return datetime.fromtimestamp(epoch/1000,timezone.utc).astimezone(MSK).isoformat()
+    except (ValueError,TypeError,OverflowError,OSError,sqlite3.Error):
+        pass
+    return value
+
+
+def display_subscription_expiry(path,subscription_id,value,default="Неизвестно"):
+    normalized=subscription_display_end(path,subscription_id,value)
+    if isinstance(normalized,str) and len(normalized)>10:
+        try:
+            if datetime.fromisoformat(normalized).tzinfo is not None:
+                return display_date(normalized,default,with_time=True)+" МСК"
+        except ValueError:
+            pass
+    return display_date(normalized,default)
