@@ -318,7 +318,7 @@ def create_checkout(path,provider,checkout_id,owner,code,tag,username):
         payment=provider.create(payload,checkout_id)
         pid=_provider_fields(payment,row)
         attach(path,checkout_id,pid,payment.metadata,payment.amount.value)
-        return row,pid,payment_link(payment)
+        return row,pid,payment_link(payment) if payment.status=="pending" and payment.paid is False else None
 
 
 def open_claim(path,owner):
