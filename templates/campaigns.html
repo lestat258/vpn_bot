@@ -2,6 +2,7 @@
 {% block content %}
 <style>
 .campaign-form .form-group label{display:block}
+.campaign-form [hidden]{display:none!important}
 .campaign-form .form-control{min-width:0;width:100%}
 .campaign-form .campaign-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .campaign-form .campaign-note{font-size:.875rem;line-height:1.45;margin:4px 0 12px}
@@ -42,12 +43,12 @@
 <div class="form-group"><label for="end">Последний день включительно (МСК)</label><input id="end" type="date" name="end" class="form-control" required value="{{ form.get('end','') }}"></div></div>
 <div class="form-group"><label for="tariff">Оплачиваемый тариф</label><select id="tariff" name="tariff_id" class="form-control" required><option value="">Выберите тариф</option>
 {% for t in tariffs %}<option value="{{ t.id }}" data-days="{{ t.duration_days }}" data-price="{{ t.price_rub }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
-{% set discount_mode=form.get('discount_percent','0') not in ('','0') %}
-<div class="form-group"><label for="offer-type">Вид акции</label><select id="offer-type" class="form-control">
+{% set discount_mode=form.get('offer_type')=='discount' or (not form.get('offer_type') and form.get('discount_percent','0') not in ('','0')) %}
+<div class="form-group"><label for="offer-type">Вид акции</label><select id="offer-type" name="offer_type" class="form-control">
 <option value="bonus"{% if not discount_mode %} selected{% endif %}>Подарочные дни</option>
 <option value="discount"{% if discount_mode %} selected{% endif %}>Скидка на тариф</option></select></div>
-<div class="campaign-pair"><div class="form-group" id="bonus-field"{% if discount_mode %} hidden{% endif %}><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" {% if discount_mode %}disabled{% else %}required{% endif %} value="{{ form.get('bonus_days','30') }}"></div>
-<div class="form-group" id="discount-field"{% if not discount_mode %} hidden{% endif %}><label for="discount">Скидка, %</label><input id="discount" type="number" min="1" max="90" name="discount_percent" class="form-control" {% if discount_mode %}required{% else %}disabled{% endif %} value="{{ form.get('discount_percent','20') }}"></div>
+<div class="campaign-pair"><div class="form-group" id="bonus-field"{% if discount_mode %} hidden{% endif %}><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" {% if discount_mode %}disabled{% else %}required{% endif %} value="{{ form.get('bonus_days','30') if form.get('bonus_days','30') not in ('','0') else '30' }}"></div>
+<div class="form-group" id="discount-field"{% if not discount_mode %} hidden{% endif %}><label for="discount">Скидка, %</label><input id="discount" type="number" min="1" max="90" name="discount_percent" class="form-control" {% if discount_mode %}required{% else %}disabled{% endif %} value="{{ form.get('discount_percent','20') if form.get('discount_percent','20') not in ('','0') else '20' }}"></div>
 <div class="form-group"><label for="audience">Аудитория</label><select id="audience" name="audience" class="form-control">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if form.get('audience','all')==value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
 <div class="form-group"><label for="max-uses">Общий лимит участников (необязательно)</label><input id="max-uses" type="number" min="1" max="100000" name="max_uses" class="form-control" placeholder="Без лимита" value="{{ form.get('max_uses','') }}"></div>

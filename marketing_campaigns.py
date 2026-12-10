@@ -72,7 +72,7 @@ def terms(start,end):
     return tuple(datetime.combine(d,time.min,MSK).astimezone(timezone.utc).isoformat()
                  for d in (a,b+timedelta(days=1)))
 
-def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0"):
+def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0",offer_type=""):
     title=clean(title,80)
     if "\n" in title:
         raise ValueError("Название должно быть одной строкой")
@@ -80,6 +80,8 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
     starts,ends=terms(start,end)
     tariff_id=number(tariff_id,1,2147483647)
     discount=number(discount_percent or "0",0,90)
+    if offer_type not in ("","bonus","discount") or (offer_type=="discount" and not discount) or (offer_type=="bonus" and discount):
+        raise ValueError("Выберите корректный вид акции и условия")
     if discount:
         bonus_days=number(bonus_days or "0",0,0)
     else:

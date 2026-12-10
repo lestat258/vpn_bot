@@ -341,3 +341,177 @@ class PreviousOrdinaryCampaignTests(unittest.TestCase):
         self.previous()
         with self.assertRaises(CampaignConflict):
             reserve(self.path,"a"*64,1,code,before["tag"])
+
+
+class DiscountCampaignTests(unittest.TestCase):
+    setUp=CampaignCheckoutTests.setUp
+    sql=CampaignCheckoutTests.sql
+    campaign=CampaignCheckoutTests.campaign
+    row=CampaignCheckoutTests.row
+    publish=CampaignCheckoutTests.publish
+    order=CampaignCheckoutTests.order
+    event=CampaignCheckoutTests.event
+
+    def test_discount_draft_copy_edit_and_exclusive_type(self):
+        for extra in ({"discount_percent":"25"}, {"discount_percent":"91","bonus_days":"0"},
+                      {"discount_percent":"12.5","bonus_days":"0"}, {"discount_percent":"0","bonus_days":"0"},
+                      {"offer_type":"discount","discount_percent":"","bonus_days":"30"},
+                      {"offer_type":"bonus","discount_percent":"25","bonus_days":"0"}):
+            with self.assertRaises(ValueError,msg=str(extra)):
+                self.campaign(**extra)
+        cid=self.campaign(discount_percent="25",bonus_days="",offer_type="discount")
+        r=self.row(cid)
+        self.assertEqual((r["discount_percent"],r["list_price_kopecks"],r["price_kopecks"],r["bonus_days"],r["paid_days"]),
+                         (25,12000,9000,0,30))
+        copy=duplicate(self.path,cid,r["revision"])
+        self.assertEqual(self.row(copy)["price_kopecks"],9000)
+        edit(self.path,copy,self.row(copy)["revision"],**(self.fields|{"discount_percent":"50","bonus_days":"0","offer_type":"discount"}))
+        self.assertEqual(self.row(copy)["price_kopecks"],6000)
+        edit(self.path,copy,self.row(copy)["revision"],**(self.fields|{"discount_percent":"","offer_type":"bonus"}))
+        self.assertEqual((self.row(copy)["price_kopecks"],self.row(copy)["bonus_days"]),(12000,30))
+        self.assertEqual(self.sql("SELECT price_rub FROM tariffs WHERE id=1"),[(120.0,)])
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM payments"),[(0,)])
+
+    def test_discount_rounding_never_free_or_unchanged(self):
+        from marketing_schema import discounted_price
+        self.assertEqual(discounted_price(999,25),749)
+        self.assertEqual(discounted_price(105,50),53)
+        for price,pct in ((1,1),(1,90),(0,20),(100,100),(100,0)):
+            with self.assertRaises(ValueError):
+                discounted_price(price,pct)
+
+    def test_discount_fulfillment_referral_and_refund_use_frozen_terms(self):
+        from payment_fulfillment import process_verified_payment
+        from test_payment_fulfillment import FakeVpn
+        cid,code=self.publish(discount_percent="25",bonus_days="0")
+        q=visit(self.path,code,1)
+        self.assertEqual((q["price_kopecks"],q["list_price_kopecks"],q["bonus_days"]),(9000,12000,0))
+        draft=broadcast_prefill(self.path,code)
+        self.assertIn("Скидка 25%",draft["message"])
+        self.assertIn("90.00",draft["message"])
+        self.assertIn("120.00",draft["message"])
+        provider,row,pid,url=self.order(code)
+        self.assertEqual(provider.items[pid].amount.value,"90.00")
+        self.assertEqual(self.sql("SELECT amount_rub,status FROM payments"),[(90.0,"pending")])
+        self.assertEqual(self.sql("SELECT duration_days FROM checkout_terms"),[(30,)])
+        self.assertEqual(self.sql("SELECT discount_percent,list_price_kopecks FROM marketing_claims"),[(25,12000)])
+        with self.assertRaises(ValueError):
+            validate_binding(self.path,pid,provider.items[pid].metadata,"120.00")
+        # Changes after invoice creation cannot alter its price or duration.
+        change_state(self.path,cid,self.row(cid)["revision"],"ended")
+        self.sql("UPDATE tariffs SET price_rub=150,duration_days=60 WHERE id=1")
+        event=self.event(provider,pid)
+        settle_verified_success(self.path,pid,event)
+        vpn=FakeVpn(existing_id=7)
+        notice=AsyncMock()
+        async def run():
+            return await process_verified_payment(pid,{"object":event},db_path=self.path,vpn_api=vpn,notifier=notice)
+        with patch("referral_accrual.record_completed_purchase",return_value="recorded") as award:
+            self.assertTrue(asyncio.run(run()))
+            self.assertTrue(asyncio.run(run()))
+            award.assert_called_once()
+            self.assertEqual(award.call_args.args[2],30)
+        self.assertEqual(vpn.create_count,1)
+        self.assertEqual(vpn.create_args["days"],30)
+        self.assertIn("скидка 25%",notice.await_args.args[1])
+        self.assertIn("90.00 ₽ вместо 120.00 ₽",notice.await_args.args[1])
+        from purchase_admin_notifications import message
+        with sqlite3.connect(self.path) as db:
+            card=message(db,(pid,1,1,9000,7,"new_key",30,"sent"))
+        self.assertIn("скидка 25%",card)
+        self.assertEqual(self.row(cid)["stats"]["revenue_kopecks"],9000)
+        self.assertEqual(record_refund(self.path,pid,"90.00"),"full_done")
+        self.assertEqual(self.row(cid)["stats"]["revenue_kopecks"],0)
+        self.assertFalse(visit(self.path,code,1)["available"])
+
+    def test_discount_price_change_invalidates_unaccepted_quote(self):
+        _,code=self.publish(discount_percent="25",bonus_days="0")
+        q=visit(self.path,code,1)
+        self.sql("UPDATE tariffs SET price_rub=150 WHERE id=1")
+        with self.assertRaises(CampaignBusy):
+            reserve(self.path,"a"*64,1,code,q["tag"])
+        self.assertFalse(visit(self.path,code,1)["available"])
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM payments"),[(0,)])
+
+    def test_discount_cancel_releases_capacity(self):
+        cid,code=self.publish(discount_percent="25",bonus_days="0",max_uses="1")
+        provider,row,pid,url=self.order(code)
+        self.assertFalse(visit(self.path,code,4)["available"])
+        provider.items[pid].status="canceled"
+        self.assertEqual(check_open(self.path,provider,1)[0],"canceled")
+        self.assertTrue(visit(self.path,code,4)["available"])
+        self.assertEqual(self.row(cid)["stats"]["held"],0)
+
+
+class MarketingSchemaMigrationTests(unittest.TestCase):
+    setUp=CampaignCheckoutTests.setUp
+    sql=CampaignCheckoutTests.sql
+    campaign=CampaignCheckoutTests.campaign
+    row=CampaignCheckoutTests.row
+
+    def legacy_tables(self):
+        # Exact pre-V36.4 table columns and constraints. Include a linked
+        # pending legacy bonus-day purchase, visits, source, and terms.
+        from marketing_schema import CAMPAIGNS,CLAIMS,CLAIM_INDEXES
+        from marketing_campaigns import terms
+        from order_terms import ensure_schema
+        def old(ddl):
+            ddl=ddl.replace("bonus_days BETWEEN 0 AND 365","bonus_days BETWEEN 1 AND 365")
+            ddl=ddl.replace("        discount_percent INTEGER NOT NULL DEFAULT 0 CHECK(discount_percent BETWEEN 0 AND 90),\n        list_price_kopecks INTEGER,\n","")
+            return ddl[:ddl.index(",\n        CHECK((discount_percent=0")]+"\n    )"
+        start,end=terms(self.fields["start"],self.fields["end"])
+        self.code="m_"+"a"*24
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute(old(CAMPAIGNS))
+            db.execute("""CREATE TABLE marketing_sources(id INTEGER PRIMARY KEY,
+                campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),kind TEXT NOT NULL,
+                label TEXT NOT NULL,code TEXT NOT NULL UNIQUE,UNIQUE(campaign_id,label))""")
+            db.execute("""CREATE TABLE marketing_visits(campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),
+                source_code TEXT NOT NULL REFERENCES marketing_sources(code),telegram_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source_code,telegram_id))""")
+            db.execute(old(CLAIMS))
+            for ddl in CLAIM_INDEXES:
+                db.execute(ddl)
+            db.execute("""INSERT INTO marketing_campaigns(id,title,description,starts_at,ends_at,tariff_id,price_kopecks,
+                paid_days,bonus_days,audience,max_uses,state) VALUES(7,'Old','Gift',?,?,1,12000,30,30,'all',10,'active')""",(start,end))
+            db.execute("INSERT INTO marketing_sources VALUES(3,7,'post','Original',?)",(self.code,))
+            db.execute("INSERT INTO marketing_visits(campaign_id,source_code,telegram_id) VALUES(7,?,1)",(self.code,))
+            db.execute("INSERT INTO payments(payment_id,telegram_id,tariff_id,amount_rub,status) VALUES('legacy-bonus',1,1,120,'pending')")
+            ensure_schema(db)
+            db.execute("""INSERT INTO checkout_terms(checkout_id,payment_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
+                VALUES(?,'legacy-bonus',1,1,'Месяц',60,0,3)""",("b"*64,))
+            db.execute("""INSERT INTO marketing_claims(checkout_id,campaign_id,source_code,telegram_id,tariff_id,
+                price_kopecks,paid_days,bonus_days,payment_id,state) VALUES(?,7,?,1,1,12000,30,30,'legacy-bonus','attached')""",("b"*64,self.code))
+
+    def test_migration_preserves_existing_campaign_claim_and_revision(self):
+        from marketing_schema import upgrade,OLD_CAMPAIGN_COLUMNS,OLD_CLAIM_COLUMNS
+        self.legacy_tables()
+        before=self.row(7)
+        tables=("marketing_campaigns","marketing_claims","marketing_sources","marketing_visits","payments","checkout_terms")
+        fields=(",".join(OLD_CAMPAIGN_COLUMNS),",".join(OLD_CLAIM_COLUMNS),"*","*","*","*")
+        snapshots=[self.sql("SELECT "+f+" FROM "+t) for f,t in zip(fields,tables)]
+        self.assertEqual(before["discount_percent"],0)
+        upgrade(self.path)
+        upgrade(self.path)
+        self.assertEqual(snapshots,[self.sql("SELECT "+f+" FROM "+t) for f,t in zip(fields,tables)])
+        self.assertEqual(self.row(7)["revision"],before["revision"])
+        self.assertEqual(self.sql("PRAGMA foreign_key_check"),[])
+        self.assertEqual(self.sql("PRAGMA quick_check"),[("ok",)])
+        claim=open_claim(self.path,1)
+        self.assertEqual(claim["bonus_days"],30)
+        self.assertTrue(validate_binding(self.path,"legacy-bonus",metadata_for(claim),"120.00"))
+        self.assertEqual(settle_verified_success(self.path,"legacy-bonus",{"id":"legacy-bonus","metadata":metadata_for(claim),"amount_rub":"120.00"}),"consumed")
+        cid=self.campaign(discount_percent="20",bonus_days="0")
+        self.assertEqual(self.row(cid)["price_kopecks"],9600)
+
+    def test_migration_rolls_back_both_tables_on_unexpected_schema(self):
+        from marketing_schema import upgrade
+        self.legacy_tables()
+        self.sql("CREATE INDEX unexpected_marketing_index ON marketing_claims(state)")
+        with self.assertRaises(ValueError):
+            upgrade(self.path)
+        self.assertNotIn("discount_percent",{r[1] for r in self.sql("PRAGMA table_info(marketing_campaigns)")})
+        self.assertNotIn("discount_percent",{r[1] for r in self.sql("PRAGMA table_info(marketing_claims)")})
+        self.assertEqual(self.sql("SELECT state FROM marketing_claims"),[("attached",)])
+        self.assertEqual(self.sql("PRAGMA foreign_key_check"),[])
