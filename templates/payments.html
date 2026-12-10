@@ -6,6 +6,7 @@
 {% if p.is_new and csrf %}
 <form method="post" action="/payments/{{ p.id }}/check" class="payment-check-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="section" value="{{ section|default('payments') or 'payments' }}">
     <input type="hidden" name="filter" value="{{ selected }}">
     <input type="hidden" name="month" value="{{ month }}">
     <input type="hidden" name="period" value="{{ period }}">
@@ -21,6 +22,7 @@
 {% if p.is_new and csrf and p.status == 'pending' and p.payment_state == 'verified' and p.vpn_state == 'needs_review' and p.refund_state == 'none' %}
 <form method="post" action="/payments/{{ p.id }}/reconcile" class="payment-check-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="section" value="{{ section|default('payments') or 'payments' }}">
     <input type="hidden" name="filter" value="{{ selected }}">
     <input type="hidden" name="month" value="{{ month }}">
     <input type="hidden" name="period" value="{{ period }}">
@@ -36,6 +38,7 @@
 {% if p.is_new and csrf and p.status == 'paid' and p.payment_state == 'verified' and p.tax_state == 'done' and p.refund_state == 'none' and p.receipt_link %}
 <form method="post" action="/payments/{{ p.id }}/resend" class="payment-check-form" onsubmit="return confirm('Повторно отправить существующий чек покупателю в Telegram?');">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="section" value="{{ section|default('payments') or 'payments' }}">
     <input type="hidden" name="filter" value="{{ selected }}">
     <input type="hidden" name="month" value="{{ month }}">
     <input type="hidden" name="period" value="{{ period }}">
@@ -54,6 +57,7 @@
 <summary>Привязать существующий чек</summary>
 <form method="post" action="/payments/{{ p.id }}/link-receipt" class="payment-check-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="section" value="{{ section|default('payments') or 'payments' }}">
     <input type="hidden" name="filter" value="{{ selected }}">
     <input type="hidden" name="month" value="{{ month }}">
     <input type="hidden" name="period" value="{{ period }}">
@@ -71,6 +75,9 @@
 {% endif %}
 {%- endmacro %}
 {% block content %}
+{% set section=section|default("") %}
+{% set journal_path=journal_path|default("/payments") %}
+{% set journal_title=journal_title|default("Оплаты и возвраты") %}
 <style>
 .payment-mobile { display:none; }
 .payment-check-form { margin-top:8px; }
@@ -122,7 +129,7 @@
 }
 </style>
 <div class="page-header" data-filter-region="payment-heading">
-    <h1><i class="fas fa-credit-card"></i> Оплаты и возвраты</h1>
+    <h1><i class="fas {{ 'fa-undo' if section=='refunds' else 'fa-file-invoice' if section=='unpaid' else 'fa-gift' if section=='free' else 'fa-credit-card' }}"></i> {{ journal_title }}</h1>
     <div>
         {% if payment_mode == "test" %}
             <span class="badge badge-warning">ЮKassa · Тестовый режим</span>
@@ -134,13 +141,19 @@
         <span style="color:var(--text-secondary)">Записей: {{ stats.total|ru_number }}</span>
     </div>
 </div>
+{% if section %}<div class="btn-group" style="margin-bottom:14px" aria-label="Разделы финансового журнала">{% for url,label,key in [("/payments","Оплаты","payments"),("/unpaid-invoices","Неоплаченные счета","unpaid"),("/refunds","Возвраты","refunds"),("/payments/activations","Бесплатные активации","free")] %}<a href="{{ url }}" class="btn {{ 'btn-primary' if section==key else 'btn-secondary' }}"{% if section==key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>{% endif %}
 {% if start %}<p style="color:var(--text-secondary);margin:0 0 12px">Период: {{ start[8:] }}.{{ start[5:7] }}.{{ start[:4] }} — {{ end[8:] }}.{{ end[5:7] }}.{{ end[:4] }} (включительно)</p>{% endif %}
 <div class="payment-summary" data-filter-region="payment-summary">
-    {% for value,label in [
+    {% if section=="payments" %}{% set metrics=[((paid_without_refunds|default(0)|ru_money) ~ " ₽","Оплачено без возвратов · завершённые заказы"),(section_summary.subscriptions|ru_number,"Оплаченных подписок"),(section_summary.deposits|ru_number,"Пополнений"),(section_summary.verified_pending|ru_number,"Оплата подтверждена · исполнение"),(stats.review|ru_number,"Требуют проверки")] %}
+    {% elif section=="unpaid" %}{% set metrics=[(stats.pending|ru_number,"Ожидают оплаты"),(stats.canceled|ru_number,"Отменены"),(stats.review|ru_number,"Требуют проверки")] %}
+    {% elif section=="refunds" %}{% set metrics=[((stats.completed_refunds|ru_money) ~ " ₽","Полные возвраты · завершены"),(stats.total|ru_number,"Записей"),(section_summary.partial|ru_number,"Частичные · сверка"),(section_summary.legacy_refunds|ru_number,"Исторические · без журнала"),(stats.review|ru_number,"Требуют проверки")] %}
+    {% elif section=="free" %}{% set metrics=[(stats.total|ru_number,"Бесплатных активаций")] %}
+    {% else %}{% set metrics=[
       ((paid_without_refunds|default(0)|ru_money) ~ ' ₽','Оплачено без возвратов'),
       ((stats.completed_refunds|ru_money) ~ ' ₽','Полные возвраты · завершены'),
       (stats.pending|ru_number,'Ожидают оплаты'),(stats.canceled|ru_number,'Отменены'),
-      (stats.review|ru_number,'Новые · требуют проверки')] %}
+      (stats.review|ru_number,'Новые · требуют проверки')] %}{% endif %}
+    {% for value,label in metrics %}
     <div class="stat-card"{% if loop.last and stats.review %} style="border:1px solid var(--warning)"{% endif %}><div class="number">{{ value }}</div><div class="label">{{ label }}</div></div>
     {% endfor %}
 </div>
@@ -165,7 +178,8 @@
         <input type="hidden" name="confirm" value="yes">
         <input type="hidden" name="preview" value="{{ check_result.preview }}">
         <input type="hidden" name="signature" value="{{ check_result.signature }}">
-        <input type="hidden" name="filter" value="{{ selected }}">
+        <input type="hidden" name="section" value="{{ section|default('payments') or 'payments' }}">
+    <input type="hidden" name="filter" value="{{ selected }}">
         <input type="hidden" name="month" value="{{ month }}">
         <input type="hidden" name="period" value="{{ period }}">
         <input type="hidden" name="start" value="{{ start }}">
@@ -180,7 +194,7 @@
 <div class="card">
     <div class="card-header" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <span><i class="fas fa-clock-rotate-left"></i> Журнал операций</span>
-        <form method="get" action="/payments" class="payment-filter" data-auto-filter autocomplete="off">
+        <form method="get" action="{{ journal_path }}" class="payment-filter" data-auto-filter autocomplete="off">
             <label for="filter">Фильтр</label>
             <select id="filter" class="form-control" name="filter">
                 {% for key,label in filters.items() %}
@@ -203,16 +217,16 @@
             <label for="payment-search">Заказ или покупатель</label>
             <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" class="form-control"><script>document.currentScript.previousElementSibling.readOnly=true;</script>
             <button data-filter-fallback class="btn btn-primary btn-sm" type="submit">Применить</button>
-            <a href="/payments" class="btn btn-secondary btn-sm">Сбросить</a>
-            <a data-filter-region="payment-export" href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
-            <a href="/export/payments" class="btn btn-secondary btn-sm">Excel · все оплаты</a>
+            <a href="{{ journal_path }}" class="btn btn-secondary btn-sm">Сбросить</a>
+            <a data-filter-region="payment-export" href="/export/payments?{% if section %}section={{ section }}&amp;{% endif %}{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
+            <a href="/export/payments{% if section %}?section={{ section }}{% endif %}" class="btn btn-secondary btn-sm">Excel · весь раздел</a>
         </form>
     </div>
     <div class="card-body" data-filter-region="payment-results" style="padding:0">
         <div class="table-wrapper payment-desktop" style="overflow-x:auto">
             <table class="table" style="min-width:940px">
-                <thead><tr><th>Заказ</th><th>Пользователь / тариф</th><th>Сумма</th>
-                    <th>Оплата / ЮKassa</th><th>Исполнение</th><th>Чек ФНС</th><th>Возврат</th><th>Создан</th></tr></thead>
+                <thead><tr><th>Заказ</th><th>Пользователь / тариф</th><th>{{ "Сумма исходного заказа" if section=="refunds" else "Сумма" }}</th>
+                    <th>Оплата / ЮKassa</th><th>Исполнение</th><th>Чек ФНС</th>{% if section in ("","refunds") %}<th>Возврат</th>{% endif %}<th>Создан</th></tr></thead>
                 <tbody>
                 {% for p in payments %}
                 <tr>
@@ -224,11 +238,11 @@
                     <td>{{ state(p.payment_display) }}<br>{{ state(p.provider_display) }}</td>
                     <td>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br><small>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}</small>{% endif %}</td>
                     <td>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</td>
-                    <td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>
+                    {% if section in ("","refunds") %}<td>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</td>{% endif %}
                     <td>{{ p.display_date }}{{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}{{ link_form(p) }}</td>
                 </tr>
                 {% else %}
-                <tr><td colspan="8" style="text-align:center;padding:32px">Платежей не найдено</td></tr>
+                <tr><td colspan="{{ 8 if section in ('','refunds') else 7 }}" style="text-align:center;padding:32px">Записей не найдено</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
@@ -236,24 +250,24 @@
         <div class="payment-mobile">
         {% for p in payments %}
             <article>
-                <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{{ p.amount_rub|ru_money }} ₽</strong></header>
+                <header><strong>Заказ #{{ p.id }}</strong>{{ state(p.payment_display) }}<strong>{% if section=="refunds" %}<small>Сумма заказа: </small>{% endif %}{{ p.amount_rub|ru_money }} ₽</strong></header>
                 <p>{{ p.customer or 'Неизвестно' }} · {{ p.operation_label }}{% if p.tariff_id %} · {{ p.tariff or '—' }}{% endif %}</p>
                 {% if not p.is_new and not p.is_trial %}<span class="badge badge-secondary">История / вне контура</span>{% endif %}
                 <dl>
                     <div><dt>ЮKassa</dt><dd>{{ state(p.provider_display) }}</dd></div>
                     <div><dt>Исполнение</dt><dd>{{ state(p.vpn_display) }}{% if p.subscription_id %}<br>Ключ: {{ (p.key_name or 'имя недоступно').removeprefix('user_') }}{% endif %}</dd></div>
                     <div><dt>Чек ФНС</dt><dd>{{ state(p.tax_display) }}{% if p.receipt_link %}<br><a href="{{ p.receipt_link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Открыть чек</a>{% endif %}</dd></div>
-                    <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
+                    {% if section in ("","refunds") %}<div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>{% endif %}
                 </dl>
                 <small>{{ p.display_date }}</small>
                 <div class="payment-actions">{{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}{{ link_form(p) }}</div>
             </article>
-        {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
+        {% else %}<p style="padding:24px">Записей не найдено</p>{% endfor %}
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px">
             <span>Найдено: {{ count|ru_number }} · Страница {{ page|ru_number }} из {{ pages|ru_number }}</span>
-            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/payments?{{ previous_query }}">Назад</a>{% endif %}
-            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/payments?{{ next_query }}">Далее</a>{% endif %}
+            {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ journal_path }}?{{ previous_query }}">Назад</a>{% endif %}
+            {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ journal_path }}?{{ next_query }}">Далее</a>{% endif %}
         </div>
     </div>
 </div>

@@ -98,12 +98,12 @@ def payment_report(path,**filters):
                      p["tax_display"]["label"],p["refund_display"]["label"],display_key_name(p["key_name"]) if p["key_name"] else None,p["display_date"],
                      "Пробный" if p["is_trial"] else "Новый" if p["is_new"] else "Исторический"))
     stats=data["stats"]
-    summary=[("Фильтр",data["filters"][data["selected"]]),("Начало периода",data["start"] or "Все даты"),
+    summary=[("Раздел",data["journal_title"]),("Фильтр",data["filters"][data["selected"]]),("Начало периода",data["start"] or "Все даты"),
              ("Конец периода",data["end"] or "Все даты"),("Поиск",data["q"]),("Всего записей",data["count"]),
              ("Оплачено без возвратов, руб.",data["paid_without_refunds"]),("Полные завершённые возвраты, руб.",stats["completed_refunds"]),
              ("Важно","Даты создания заказа. Оплачено без возвратов: исключены все заказы с записью о возврате, включая частичные и незавершённые. Отсутствие записи не подтверждает отсутствие возврата у провайдера.")]
     return workbook([("Сводка",("Показатель","Значение"),summary),
-                     ("Оплаты",("Заказ","ID платежа","Telegram ID","Покупатель","Тариф","Сумма, руб.","Оплата","ЮKassa","Исполнение","Чек ФНС","Возврат","Имя ключа","Дата заказа","Тип записи"),rows)])
+                     (data["journal_title"] if data["section"] else "Оплаты",("Заказ","ID платежа","Telegram ID","Покупатель","Тариф","Сумма, руб.","Оплата","ЮKassa","Исполнение","Чек ФНС","Возврат","Имя ключа","Дата заказа","Тип записи"),rows)])
 
 def user_report(path,**filters):
     from admin_user_list import load_users
