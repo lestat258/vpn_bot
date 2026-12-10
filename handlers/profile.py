@@ -182,7 +182,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         return
 
     sub_id, email, end_date, tariff_name, xui_client_uid, traffic_used, tariff_id, start_date, user_id = sub
-    current, expiry_label, remaining = expiry_presentation(end_date)
+    current, expiry_label, remaining = expiry_presentation(end_date,path=DB_PATH,subscription_id=sub_id)
     tariff = get_tariff_by_id(tariff_id)
     traffic_limit = tariff[4] if tariff else 0
     ip_limit = tariff[5] if tariff else 3
@@ -262,12 +262,12 @@ def expiry_renewal_choices(path, owner):
     buttons = []
     for sid, end, name in renewable_subscriptions(path, owner):
         try:
-            current, label, _ = expiry_presentation(end)
+            current, label, _ = expiry_presentation(end,path=path,subscription_id=sid)
         except (ValueError, TypeError):
             continue
         tariff = renewal_tariff(path, tariffs.get(sid))
         from subscription_renewal import key_button_label
-        caption = key_button_label(names.get(sid),end)
+        caption = key_button_label(names.get(sid),end,path=path,subscription_id=sid)
         if tariff:
             action = f"extend_tariff_{tariff[0]}_{sid}"
         else:
@@ -305,7 +305,7 @@ async def renew_from_key(callback: types.CallbackQuery):
         await callback.answer("⛔ Продление недоступно. Обратитесь в поддержку.", show_alert=True)
         return
     _, end_date, name = rows[0]
-    current, date_label, _ = expiry_presentation(end_date)
+    current, date_label, _ = expiry_presentation(end_date,path=DB_PATH,subscription_id=sub_id)
     status = "до" if current else "истёк"
     from customer_texts import render
     from subscription_renewal import owned_key_names
@@ -554,7 +554,7 @@ def autorenew_content(owner):
     buttons=[]
     for sid,name,end,optin,price,email in rows:
         from subscription_renewal import display_key_name
-        _,date,_=expiry_presentation(end)
+        _,date,_=expiry_presentation(end,path=DB_PATH,subscription_id=sid)
         buttons.append([types.InlineKeyboardButton(
             text=f"{'✅' if optin else '❌'} {display_key_name(email)} · {date} · {price:.2f} ₽",
             callback_data=f"autorenew_set:{sid}:{0 if optin else 1}")])
