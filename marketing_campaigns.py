@@ -221,7 +221,7 @@ def change_state(path,campaign_id,expected,target,*,now=None):
         db.execute("UPDATE marketing_campaigns SET state=? WHERE id=?",(target,campaign_id))
 
 
-def remember_bot(path,username,bot_id):
+def remember_bot(path,username,bot_id,running_token):
     """Only invoked after successful Telegram get_me. No token in link data."""
     if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username) or type(bot_id) is not int or bot_id<=0:
         raise ValueError("Не удалось определить бота")
@@ -229,6 +229,18 @@ def remember_bot(path,username,bot_id):
         row=db.execute("SELECT value FROM settings WHERE key='bot_token'").fetchone()
         if not row or not row[0]:
             raise ValueError("Токен бота не настроен")
+        from encryption import unwrap_token,cipher_from_stored_key
+        import hmac
+        stored=unwrap_token(row[0])
+        if stored is not None:
+            key=db.execute("SELECT value FROM settings WHERE key='encryption_key'").fetchone()
+            if key is None:
+                raise ValueError("Ключ шифрования недоступен")
+            actual=cipher_from_stored_key(key[0]).decrypt(stored).decode()
+        else:
+            actual=row[0]
+        if not isinstance(running_token,str) or not hmac.compare_digest(str(actual),running_token) or running_token.split(":",1)[0]!=str(bot_id):
+            raise ValueError("Настройки бота изменились. Перезапустите бота.")
         db.execute("""CREATE TABLE IF NOT EXISTS marketing_bot_identity (
             id INTEGER PRIMARY KEY CHECK(id=1),username TEXT NOT NULL,bot_id INTEGER NOT NULL,token_hash TEXT NOT NULL)""")
         db.execute("""INSERT INTO marketing_bot_identity VALUES(1,?,?,?)

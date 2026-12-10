@@ -641,6 +641,8 @@ def promo_menu_content(owner):
     text = ""
     from promo_reservations import open_reservation, manual_discount_status, archive_info
     pending = open_reservation(DB_PATH,owner)
+    from marketing_checkout import open_claim
+    campaign_pending=open_claim(DB_PATH,owner)
     archived = archive_info(DB_PATH,owner) if pending else None
     manual = manual_discount_status(DB_PATH,owner)
     if archived and archived["archived"]:
@@ -674,6 +676,8 @@ def promo_menu_content(owner):
         [types.InlineKeyboardButton(text="🎫 Мои промокоды", callback_data="my_promocodes")],
         [types.InlineKeyboardButton(text="🎫 Ввести промокод", callback_data="profile_promocode")],
     ]
+    if campaign_pending:
+        buttons.append([types.InlineKeyboardButton(text="🎁 Акционный счёт",callback_data="campaign_check")])
     if pending:
         buttons.append([types.InlineKeyboardButton(
             text="📁 Отложенный счёт со скидкой" if archived and archived["archived"] else "🧾 Ожидающий счёт со скидкой",
