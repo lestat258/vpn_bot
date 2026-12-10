@@ -54,3 +54,36 @@ class MonitorViewTests(unittest.TestCase):
         self.assertIn("Платежи и фоновые задачи",html)
         self.assertIn("Доставка не подтверждена",html)
         self.assertNotIn("data-monitor-row",html)
+
+
+    def test_notice_uses_same_names_and_escapes(self):
+        from monitoring_view import notice_message
+        message=notice_message(dict(key="watchdog:service:vpn-bot",
+            label="Служба · vpn-bot",kind="opened",value="<bad>",occurred_at=100))
+        self.assertIn("Telegram-бот",message)
+        self.assertIn("Проблема",message)
+        self.assertIn("&lt;bad&gt;",message)
+        self.assertNotIn("<bad>",message)
+        self.assertIn("МСК",message)
+        self.assertNotIn("vpn-bot",message)
+
+    def test_server_actions_and_translated_status(self):
+        from jinja2 import Environment,FileSystemLoader,select_autoescape
+        from types import SimpleNamespace
+        from admin_number_format import register_number_filters
+        from date_display import display_date
+        from server_telemetry import time_label,metric_label,traffic_label
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        env.filters.update(display_date=display_date,telemetry_time=time_label,telemetry_metric=metric_label,telemetry_traffic=traffic_label)
+        html=env.get_template("servers.html").render(
+            request=SimpleNamespace(url=SimpleNamespace(path="/servers"),query_params={"checked":"1","status":"completed"}),
+            servers=[(1,"<script>alert(1)</script>","https://example.invalid","configured",1)],
+            telemetry=[],server_csrf="example-csrf")
+        for path in ("/servers/check/1","/servers/delete/1","/servers/edit/1","/servers/inbounds/1"):
+            self.assertIn(path,html)
+        self.assertEqual(html.count('name="csrf" value="example-csrf"'),2)
+        self.assertIn("Запрос телеметрии завершён",html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",html)
+        self.assertNotIn("<script>alert(1)</script>",html)
+        self.assertNotIn("См. карточку выше",html)

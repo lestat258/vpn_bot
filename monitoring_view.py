@@ -1,6 +1,7 @@
 """Presentation-only projection of the stored monitor history; no I/O."""
 import math
 from datetime import datetime
+from html import escape
 from dashboard_metrics import MSK
 from system_monitor import MAX_GAP, classify
 
@@ -87,3 +88,15 @@ def project(data,now):
     return {"heartbeat":fmt(data["heartbeat"]),"fresh":data["fresh"],"groups":out,"events":events,
             "incidents":sum(g["incidents"] for g in out),"uncertain":sum(g["uncertain"] for g in out),
             "attention":sum(g["attention"] for g in out)}
+
+
+def notice_message(event):
+    """Same display names and event meaning in Telegram and the web journal."""
+    _,title,name,_=identity(event["key"],event["label"])
+    prefix={"opened":"⚠️","recovered":"✅","reminder":"⚠️","restarted":"⚠️"}.get(event["kind"],"ℹ️")
+    headline=EVENTS.get(event["kind"],"Событие")
+    return (f"<b>VPN4US Admin — {prefix} {escape(headline)}</b>\n\n"
+            f"{escape(title)} · {escape(name)}\n"
+            f"Состояние: {escape(event['value'])}\n"
+            f"Время: {fmt(event['occurred_at'])} МСК\n\n"
+            "Подробности: раздел «Мониторинг» в админке.")
