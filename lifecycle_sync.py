@@ -320,6 +320,25 @@ def _refresh_memberships(path,api_factory,selected,inventory,local,removed,serve
     return result
 
 
+def local_hold_status(path,sid,status):
+    """Report holds using one short, consistent local read per key.
+
+    This is classification only. Every existing per-key lock, eligibility
+    recheck and fresh remote verification remains in the mutation paths.
+    """
+    from expired_key_restore import state
+    from refund_access import access_refund_hold
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        refund_held=access_refund_hold(db,sid)
+        archived=state(db,sid)
+    if refund_held:
+        return "REFUND_HELD"
+    return {"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
+            "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}.get(archived,status)
+
+
 def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership_target=None):
     if membership_target is not None and (manual or repair_cycle or
             not isinstance(membership_target,tuple) or len(membership_target)!=2 or
@@ -395,17 +414,7 @@ def run_cycle(path,api_factory=None,*,repair_cycle=False,manual=False,membership
             row=local[sid]
             if row["managed_by_vpn4us"]!=1:
                 continue
-            status=item["status"]
-            from expired_key_restore import state_for
-            from refund_access import access_refund_hold
-            with closing(sqlite3.connect(path)) as db:
-                refund_held=access_refund_hold(db,sid)
-            archived=state_for(path,sid)
-            if refund_held:
-                status="REFUND_HELD"
-            elif archived in ("archived","archiving","restoring","review"):
-                status={"archived":"EXPIRED_ARCHIVED","archiving":"ARCHIVE_IN_PROGRESS",
-                        "restoring":"RESTORE_IN_PROGRESS","review":"ARCHIVE_REVIEW"}[archived]
+            status=local_hold_status(path,sid,item["status"])
             if status=="ABSENT_ON_CHECKED_PANELS" and membership_complete and row["is_active"]==1:
                 # The last inbound may have been deleted while the global
                 # client record (identity and counters) still exists.

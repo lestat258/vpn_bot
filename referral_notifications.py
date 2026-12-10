@@ -36,7 +36,18 @@ def transaction(path):
         yield db
 
 
+def queued_work(path):
+    # No writer lock when the feature is paused or the outbox is idle.
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
+        db.execute("BEGIN")
+        return (enabled(db) and all(table_exists(db,t) for t in (
+            "referral_notification_outbox","referral_redemption_links","referral_redemptions"))
+            and bool(db.execute("SELECT 1 FROM referral_notification_outbox WHERE state='queued' LIMIT 1").fetchone()))
+
+
 def claim(path):
+    if not queued_work(path):
+        return None
     with transaction(path) as db:
         if not enabled(db) or not all(table_exists(db,t) for t in (
             "referral_notification_outbox","referral_redemption_links","referral_redemptions")):
