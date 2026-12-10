@@ -26,6 +26,10 @@
  .inbound-actions{flex-direction:column;align-items:stretch}
  .inbound-actions .btn{width:100%}
 }
+@media(min-width:1100px){
+ .inbound-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .inbound-item[open]{grid-column:auto}
+}
 </style>
 <div class="inbound-page">
 <div class="page-header">
