@@ -9,7 +9,8 @@ import unicodedata
 from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
-from balance_ledger import kopecks
+from balance_ledger import kopecks,rubles
+from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer
 
 MSK=ZoneInfo("Europe/Moscow")
 AUDIENCES={"all":"Все пользователи","new":"Без оплаченных покупок","existing":"Ранее оплачивавшие"}
@@ -20,18 +21,7 @@ def exists(db,name=TABLE):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() is not None
 
 def ensure_schema(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS marketing_campaigns (
-        id INTEGER PRIMARY KEY,
-        title TEXT NOT NULL, description TEXT NOT NULL,
-        starts_at TEXT NOT NULL, ends_at TEXT NOT NULL,
-        tariff_id INTEGER NOT NULL, price_kopecks INTEGER NOT NULL CHECK(price_kopecks>0),
-        paid_days INTEGER NOT NULL CHECK(paid_days>0),
-        bonus_days INTEGER NOT NULL CHECK(bonus_days BETWEEN 1 AND 365),
-        audience TEXT NOT NULL CHECK(audience IN ('all','new','existing')),
-        max_uses INTEGER CHECK(max_uses IS NULL OR max_uses BETWEEN 1 AND 100000),
-        state TEXT NOT NULL DEFAULT 'draft' CHECK(state IN ('draft','active','paused','ended')),
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )""")
+    db.execute(CAMPAIGNS)
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_sources (
         id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),
         kind TEXT NOT NULL CHECK(kind IN ('story','post','personal','other')),
@@ -82,14 +72,18 @@ def terms(start,end):
     return tuple(datetime.combine(d,time.min,MSK).astimezone(timezone.utc).isoformat()
                  for d in (a,b+timedelta(days=1)))
 
-def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses=""):
+def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0"):
     title=clean(title,80)
     if "\n" in title:
         raise ValueError("Название должно быть одной строкой")
     description=clean(description,1000,False)
     starts,ends=terms(start,end)
     tariff_id=number(tariff_id,1,2147483647)
-    bonus_days=number(bonus_days,1,365)
+    discount=number(discount_percent or "0",0,90)
+    if discount:
+        bonus_days=number(bonus_days or "0",0,0)
+    else:
+        bonus_days=number(bonus_days,1,365)
     if audience not in AUDIENCES:
         raise ValueError("Неизвестная аудитория")
     limit=None if max_uses=="" else number(max_uses,1,100000)
@@ -101,15 +95,17 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
         price=kopecks(t["price_rub"],positive=True)
     except (ValueError,TypeError):
         raise ValueError("Выберите действующий платный тариф") from None
-    return (title,description,starts,ends,tariff_id,price,t["duration_days"],bonus_days,audience,limit)
+    effective=discounted_price(price,discount) if discount else price
+    return (title,description,starts,ends,tariff_id,effective,t["duration_days"],bonus_days,audience,limit,discount,price if discount else None)
 
 
 def _insert(db,values):
     return db.execute("""INSERT INTO marketing_campaigns(title,description,starts_at,ends_at,tariff_id,
-        price_kopecks,paid_days,bonus_days,audience,max_uses) VALUES(?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
+        price_kopecks,paid_days,bonus_days,audience,max_uses,discount_percent,list_price_kopecks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
 
 
 def create(path,**fields):
+    upgrade(path)
     with tx(path) as db:
         ensure_schema(db)
         return _insert(db,_draft_values(db,**fields))
@@ -119,7 +115,10 @@ FIELDS=("title","description","starts_at","ends_at","tariff_id","price_kopecks",
 
 
 def revision(row):
-    return hashlib.sha256(json.dumps([row["id"],row["state"],*(row[k] for k in FIELDS)],
+    values=[row["id"],row["state"],*(row[k] for k in FIELDS)]
+    if percent(row):
+        values.extend((percent(row),list_price(row)))
+    return hashlib.sha256(json.dumps(values,
         ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 
@@ -134,21 +133,23 @@ def _current(db,campaign_id,expected):
 
 
 def edit(path,campaign_id,expected,**fields):
+    upgrade(path)
     with tx(path) as db:
         row=_current(db,campaign_id,expected)
         if row["state"]!="draft":
             raise ValueError("Редактировать можно только черновик")
         values=_draft_values(db,**fields)
         db.execute("""UPDATE marketing_campaigns SET title=?,description=?,starts_at=?,ends_at=?,tariff_id=?,
-            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=? WHERE id=?""",(*values,campaign_id))
+            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=?,discount_percent=?,list_price_kopecks=? WHERE id=?""",(*values,campaign_id))
 
 
 def duplicate(path,campaign_id,expected):
+    upgrade(path)
     with tx(path) as db:
         row=_current(db,campaign_id,expected)
         # Snapshot is preserved until the copy is explicitly edited. Sources
         # and claims are never cloned; old links must not change meaning.
-        values=[row[k] for k in FIELDS]
+        values=[row[k] for k in FIELDS]+[percent(row),list_price(row) if percent(row) else None]
         values[0]=row["title"][:70]+" (копия)"
         return _insert(db,values)
 
@@ -196,8 +197,9 @@ def effective_state(row,now=None):
 
 def catalog_snapshot(db,row):
     from order_terms import catalog_terms
-    terms_now=catalog_terms(db,1,row["tariff_id"],row["price_kopecks"])
-    if terms_now[3]!=row["paid_days"] or not 1<=row["bonus_days"]<=365 or row["paid_days"]+row["bonus_days"]>3660:
+    validate_offer(row)
+    terms_now=catalog_terms(db,1,row["tariff_id"],list_price(row))
+    if terms_now[3]!=row["paid_days"]:
         raise ValueError("Тариф или срок изменился. Создайте актуальный черновик.")
     return terms_now
 
@@ -214,7 +216,7 @@ def change_state(path,campaign_id,expected,target,*,now=None):
             if stamp>=datetime.fromisoformat(row["ends_at"]):
                 raise ValueError("Срок акции истёк")
             from tariff_schedule import check_checkout
-            check_checkout(db,row["tariff_id"],row["price_kopecks"])
+            check_checkout(db,row["tariff_id"],list_price(row))
             catalog_snapshot(db,row)
             if not bot_username(db):
                 raise ValueError("Имя запущенного Telegram-бота не подтверждено")
@@ -294,6 +296,8 @@ def overview(path):
         campaigns=[]
         for row in db.execute("SELECT * FROM marketing_campaigns ORDER BY id DESC LIMIT 100"):
             c=dict(row)
+            c["discount_percent"]=percent(row)
+            c["list_price_kopecks"]=list_price(row)
             c["start_display"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
             c["end_display"]=(datetime.fromisoformat(c["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
             c["start"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).date().isoformat()
@@ -350,15 +354,17 @@ def broadcast_prefill(path,code):
         if not row or effective_state(row) not in ("active","scheduled") or not username:
             raise ValueError("Акция или ссылка недоступна")
         from tariff_schedule import check_checkout
-        check_checkout(db,row["tariff_id"],row["price_kopecks"])
+        check_checkout(db,row["tariff_id"],list_price(row))
         catalog_snapshot(db,row)
         from html import escape
         from balance_ledger import rubles
         start=datetime.fromisoformat(row["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
         end=(datetime.fromisoformat(row["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
+        terms_text=(f"Скидка {percent(row)}%: {row['paid_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b> вместо {rubles(list_price(row)):.2f} ₽."
+                    if percent(row) else f"{row['paid_days']} + {row['bonus_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b>.")
         message=(f"🎁 <b>{escape(row['title'])}</b>\n\n"
                  f"{escape(row['description'])}\n\n"
-                 f"{row['paid_days']} + {row['bonus_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b>.\n"
+                 f"{terms_text}\n"
                  f"Новый ключ. Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
         return {"message":message,"button":("Участвовать в акции",f"https://t.me/{username}?start={code}"),
                 "kind":{"all":"all","new":"never","existing":"paid"}[row["audience"]],

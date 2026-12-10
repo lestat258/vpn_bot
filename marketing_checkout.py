@@ -14,6 +14,7 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from balance_ledger import kopecks,rubles
 from marketing_campaigns import exists,tx,effective_state,catalog_snapshot,revision
+from marketing_schema import CLAIMS,CLAIM_INDEXES,upgrade,percent,list_price,validate_offer
 
 
 class CampaignBusy(RuntimeError):
@@ -35,23 +36,9 @@ def ensure_schema(db):
         PRIMARY KEY(source_code,telegram_id))""")
     db.execute("""CREATE INDEX IF NOT EXISTS idx_marketing_visits_campaign
         ON marketing_visits(campaign_id,telegram_id)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS marketing_claims (
-        checkout_id TEXT PRIMARY KEY,
-        campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),
-        source_code TEXT NOT NULL REFERENCES marketing_sources(code),
-        telegram_id INTEGER NOT NULL,tariff_id INTEGER NOT NULL,
-        price_kopecks INTEGER NOT NULL CHECK(price_kopecks>0),
-        paid_days INTEGER NOT NULL CHECK(paid_days>0),
-        bonus_days INTEGER NOT NULL CHECK(bonus_days BETWEEN 1 AND 365),
-        payment_id TEXT UNIQUE REFERENCES payments(payment_id),
-        state TEXT NOT NULL CHECK(state IN ('reserved','attached','consumed','released')),
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CHECK((state='reserved' AND payment_id IS NULL) OR (state<>'reserved' AND payment_id IS NOT NULL))
-    )""")
-    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_marketing_claim_owner
-        ON marketing_claims(campaign_id,telegram_id) WHERE state<>'released'""")
-    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_marketing_claim_open
-        ON marketing_claims(telegram_id) WHERE state IN ('reserved','attached')""")
+    db.execute(CLAIMS)
+    for sql in CLAIM_INDEXES:
+        db.execute(sql)
 
 
 def open_for(db,owner):
@@ -142,10 +129,12 @@ def _quote(db,row,owner,now=None):
     if effective_state(row,now)!="active":
         return {"available":False,"reason":"Акция пока недоступна или завершена.","open":open_for(db,owner)}
     result=dict(row)
+    result["discount_percent"]=percent(row)
+    result["list_price_kopecks"]=list_price(row)
     result["open"]=open_for(db,owner)
     try:
         from tariff_schedule import check_checkout
-        check_checkout(db,row["tariff_id"],row["price_kopecks"])
+        check_checkout(db,row["tariff_id"],list_price(row))
         snapshot=catalog_snapshot(db,row)
         _,_,name,days,traffic,ip=snapshot
     except (ValueError,TypeError):
@@ -178,6 +167,7 @@ def reserve(path,checkout_id,owner,code,tag,*,now=None):
     _owner(owner)
     if not isinstance(checkout_id,str) or not re.fullmatch(r"[a-f0-9]{64}",checkout_id):
         raise CampaignConflict("Некорректный счёт")
+    upgrade(path)
     with tx(path) as db:
         row=_source(db,code)
         q=_quote(db,row,owner,now)
@@ -195,8 +185,8 @@ def reserve(path,checkout_id,owner,code,tag,*,now=None):
             VALUES(?,?,?,?,?,?,?)""",(checkout_id,owner,row["tariff_id"],q["name"],
             row["paid_days"]+row["bonus_days"],q["traffic_gb"],q["ip_limit"]))
         db.execute("""INSERT INTO marketing_claims(checkout_id,campaign_id,source_code,telegram_id,tariff_id,
-            price_kopecks,paid_days,bonus_days,state) VALUES(?,?,?,?,?,?,?,?,'reserved')""",
-            (checkout_id,row["id"],code,owner,row["tariff_id"],row["price_kopecks"],row["paid_days"],row["bonus_days"]))
+            price_kopecks,paid_days,bonus_days,discount_percent,list_price_kopecks,state) VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')""",
+            (checkout_id,row["id"],code,owner,row["tariff_id"],row["price_kopecks"],row["paid_days"],row["bonus_days"],percent(row),list_price(row) if percent(row) else None))
         return dict(db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone()),q["name"]
 
 
@@ -221,6 +211,7 @@ def match(row,metadata,amount):
 
 
 def _terms(db,row):
+    validate_offer(row)
     terms=db.execute("""SELECT telegram_id,tariff_id,duration_days,payment_id FROM checkout_terms
         WHERE checkout_id=?""",(row["checkout_id"],)).fetchone()
     if not terms or tuple(terms)!=(row["telegram_id"],row["tariff_id"],row["paid_days"]+row["bonus_days"],row["payment_id"]):
@@ -342,9 +333,11 @@ def create_checkout(path,provider,checkout_id,owner,code,tag,username):
     with owner_checkout_lock(path,owner):
         apply_due(path)
         row,name=reserve(path,checkout_id,owner,code,tag)
+        description=(f"VPN: {row['paid_days']} дней, скидка {percent(row)}%" if percent(row)
+                     else f"VPN: {row['paid_days']} + {row['bonus_days']} дней (акция), всего {row['paid_days']+row['bonus_days']} дней")
         payload={"amount":{"value":f"{rubles(row['price_kopecks']):.2f}","currency":"RUB"},
             "confirmation":{"type":"redirect","return_url":f"https://t.me/{username}"},
-            "capture":True,"description":f"VPN: {row['paid_days']} + {row['bonus_days']} дней (акция), всего {row['paid_days']+row['bonus_days']} дней"[:128],
+            "capture":True,"description":description[:128],
             "metadata":{k:str(v) for k,v in metadata_for(row).items()}}
         payment=provider.create(payload,checkout_id)
         pid=_provider_fields(payment,row)
@@ -429,9 +422,15 @@ def completed_campaign(db,payment_id):
     """Use only the frozen, consumed claim; no inference from tariff or source visits."""
     if not exists(db,TABLE):
         return None
-    row=db.execute("""SELECT campaign_id,paid_days,bonus_days FROM marketing_claims
+    # Query only the immutable claim, never the current tariff or campaign.
+    row=db.execute("""SELECT * FROM marketing_claims
         WHERE payment_id=? AND state='consumed'""",(payment_id,)).fetchone()
-    return tuple(row) if row else None
+    if row is None:
+        return None
+    cols=[r[1] for r in db.execute("PRAGMA table_info(marketing_claims)")]
+    result=dict(zip(cols,row))
+    validate_offer(result)
+    return result
 
 
 def completed_campaign_for(path,payment_id):
