@@ -286,6 +286,6 @@ def history(path, now=None):
         row=db.execute("SELECT checked_at FROM system_monitor_heartbeat WHERE id=1").fetchone()
         result["heartbeat"]=row[0] if row else None
         result["fresh"]=bool(row and 0 <= now-row[0] <= MAX_GAP)
-        result["states"]=[dict(row) for row in db.execute("SELECT label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
-        result["events"]=[dict(row) for row in db.execute("SELECT label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
+        result["states"]=[dict(row) for row in db.execute("SELECT key,label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
+        result["events"]=[dict(row) for row in db.execute("SELECT key,label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
     return result
