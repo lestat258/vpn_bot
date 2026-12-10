@@ -2,6 +2,7 @@
 import math
 from datetime import datetime
 from html import escape
+from admin_notice_format import heading
 from dashboard_metrics import MSK
 from system_monitor import MAX_GAP, classify
 
@@ -93,9 +94,9 @@ def project(data,now):
 def notice_message(event):
     """Same display names and event meaning in Telegram and the web journal."""
     _,title,name,_=identity(event["key"],event["label"])
-    prefix={"opened":"⚠️","recovered":"✅","reminder":"⚠️","restarted":"⚠️"}.get(event["kind"],"ℹ️")
+    level="success" if event["kind"]=="recovered" else "warning" if event["kind"] in ("opened","reminder","restarted") else "info"
     headline=EVENTS.get(event["kind"],"Событие")
-    return (f"<b>VPN4US Admin — {prefix} {escape(headline)}</b>\n\n"
+    return (f"{heading(headline,level)}\n\n"
             f"{escape(title)} · {escape(name)}\n"
             f"Состояние: {escape(event['value'])}\n"
             f"Время: {fmt(event['occurred_at'])} МСК\n\n"

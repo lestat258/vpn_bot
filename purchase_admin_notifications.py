@@ -13,6 +13,7 @@ from html import escape
 from pathlib import Path
 from balance_ledger import kopecks,rubles
 from broadcast_content import configured_admin_id
+from admin_notice_format import heading
 
 LOG=logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ def message(db,row):
     money=f"{rubles(amount):.2f}".replace(".",",")
     status="Ключ выдан" if action=="new_key" else "Ключ продлён"
     delivered="Карточка отправлена клиенту" if card=="sent" else "Отправка карточки клиенту не подтверждена"
-    return (f"<b>{title}</b>\n\nПользователь: {escape(name)}\n"
+    return (f"{heading(title,'success')}\n\nПользователь: {escape(name)}\n"
             f"Оплата: <b>{money} ₽</b>\nТариф: {escape(tariff_name)} · {days} дн.\n"
             f"Заказ: №{escape(str(order)[:100])}\nКлюч: {key_name}\n\n"
             f"{status}. {delivered}.")
@@ -269,7 +270,7 @@ def claim_deferred(path):
             recipient=owner
         else:
             delivery="отправлено" if customer_state=="sent" else "не подтверждено"
-            body=(f"<b>Продление ожидает исполнения</b>\n\nПользователь: ID {owner}\n"
+            body=(f"{heading('Продление ожидает исполнения','warning')}\n\nПользователь: ID {owner}\n"
                   f"Оплата: <b>{money} ₽</b>{order}\nКлюч: №{sid}\n\n"
                   "Платёж подтверждён, доступных маршрутов нет. Продление будет повторено автоматически.\n"
                   f"Уведомление клиенту: {delivery}.")
@@ -392,7 +393,7 @@ def claim_review(path):
         money=f"{rubles(kopecks(amount,positive=True)):.2f}".replace(".",",")
         detail=("Исполнение требует сверки." if state=="needs_review" else
                 "Исполнение находится в обработке более 15 минут.")
-        body=(f"<b>⚠️ Оплата требует внимания</b>\n\n"
+        body=(f"{heading('Оплата требует внимания','warning')}\n\n"
               f"Заказ: №{escape(str(order))}\nПользователь: ID {owner}\n"
               f"Оплата: <b>{money} ₽</b>\n\n{detail}\n"
               "Платёж подтверждён, но завершение VPN-операции не подтверждено. "

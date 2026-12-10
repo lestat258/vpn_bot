@@ -87,3 +87,17 @@ class MonitorViewTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",html)
         self.assertNotIn("<script>alert(1)</script>",html)
         self.assertNotIn("См. карточку выше",html)
+
+
+    def test_shared_heading_keeps_telegram_html_safe(self):
+        from admin_notice_format import heading
+        self.assertEqual(heading("<&>", "warning"),"<b>VPN4US Admin — ⚠️ &lt;&amp;&gt;</b>")
+        self.assertIn("✅",heading("Новая покупка","success"))
+        self.assertIn("ℹ️",heading("Информация"))
+
+    def test_synchronization_tables_use_mobile_records(self):
+        from pathlib import Path
+        html=Path("templates/synchronization.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count('class="table mobile-records"'),2)
+        for label in ("Ключ","Статус","Операция","Время UTC"):
+            self.assertIn(f'data-label="{label}"',html)
