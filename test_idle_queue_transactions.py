@@ -209,7 +209,7 @@ class PaymentAlertIdleTests(unittest.TestCase):
             writer.execute("BEGIN IMMEDIATE")
             with patch.object(alerts,"transaction",side_effect=AssertionError("writer acquired")):
                 self.assertFalse(alerts.alert_work(self.path))
-                self.assertEqual(alerts.claim_alerts(self.path)[1],[])
+                self.assertEqual(alerts.claim_alerts(self.path),(42,[]))
             writer.rollback()
 
     def test_categories_and_existing_claims(self):
@@ -221,7 +221,7 @@ class PaymentAlertIdleTests(unittest.TestCase):
         self.assertTrue(alerts.alert_work(self.path))
         self.assertEqual(alerts.claim_alerts(self.path),(42,[(1,"payment"),(1,"vpn"),(1,"tax"),(1,"refund")]))
         with patch.object(alerts,"transaction",side_effect=AssertionError("writer acquired")):
-            self.assertEqual(alerts.claim_alerts(self.path)[1],[])
+            self.assertEqual(alerts.claim_alerts(self.path),(42,[]))
 
     def test_claim_rechecks_after_read_probe(self):
         import payment_admin_alerts as alerts
