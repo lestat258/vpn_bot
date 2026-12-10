@@ -7,7 +7,6 @@ import asyncio
 import sqlite3
 import os
 import sys
-import importlib
 import tempfile
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -221,32 +220,24 @@ class TestVPNService(unittest.TestCase):
         )
 
 
-@unittest.skip("Интеграционные тесты требуют реальной БД и будут запускаться отдельно")
 class TestVPNServiceIntegration(unittest.TestCase):
-    """Интеграционные тесты для VPN сервиса"""
+    """SQLite integration tests with an isolated temporary database."""
 
     def setUp(self):
-        self.temp_db = create_test_db()
+        folder = tempfile.TemporaryDirectory(prefix="vpn-lookup-test-")
+        self.addCleanup(folder.cleanup)
+        source = create_test_db()
+        self.addCleanup(lambda: os.path.exists(source) and os.unlink(source))
+        self.temp_db = str(Path(folder.name) / "lookup.db")
+        os.replace(source, self.temp_db)
         self.user_id = create_test_user(self.temp_db)
         self.tariff_id = create_test_tariff(self.temp_db)
 
-        # Патчим DB_PATH
-        self.db_patch = patch('database.DB_PATH', self.temp_db)
-        self.db_patch.start()
-        
-        # Перезагружаем модули, чтобы подхватили новый DB_PATH
-        importlib.reload(sys.modules['utils.helpers'])
-        importlib.reload(sys.modules['utils'])
-
-    def tearDown(self):
-        self.db_patch.stop()
-        
-        # Возвращаем модули в исходное состояние
-        importlib.reload(sys.modules['utils.helpers'])
-        importlib.reload(sys.modules['utils'])
-        
-        if os.path.exists(self.temp_db):
-            os.unlink(self.temp_db)
+        # The helpers import DB_PATH directly from runtime_config.
+        # Patch their actual lookup namespace; never reload shared modules.
+        lookup = patch("utils.helpers.DB_PATH", self.temp_db)
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def test_get_tariff_by_id(self):
         """Тест получения тарифа по ID"""
@@ -256,6 +247,8 @@ class TestVPNServiceIntegration(unittest.TestCase):
         self.assertIsNotNone(tariff)
         self.assertEqual(tariff[0], self.tariff_id)
         self.assertEqual(tariff[1], 'Тестовый тариф')
+        self.assertEqual(tariff[2:], (100.0, 30, 10.0, 3))
+        self.assertIsNone(get_tariff_by_id(self.tariff_id + 1))
 
     def test_get_user_by_telegram_id(self):
         """Тест получения пользователя по telegram_id"""
@@ -264,6 +257,9 @@ class TestVPNServiceIntegration(unittest.TestCase):
         user = get_user_by_telegram_id(self.user_id)
         self.assertIsNotNone(user)
         self.assertEqual(user[1], self.user_id)
+        self.assertEqual(user[2:4], ('test_user', 'Test User'))
+        self.assertEqual(user[5:], (0, 0.0))
+        self.assertIsNone(get_user_by_telegram_id(self.user_id + 1))
 
 
 if __name__ == '__main__':
