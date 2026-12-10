@@ -5,6 +5,14 @@ on:
     paths:
       - deploy/release-request-test.json
       - deploy/sign_test_release.py
+      - deploy/release_preflight.py
+      - .github/workflows/sign-test-release.yml
+  pull_request:
+    branches: [automation/release-signing]
+    paths:
+      - deploy/release-request-test.json
+      - deploy/sign_test_release.py
+      - deploy/release_preflight.py
       - .github/workflows/sign-test-release.yml
 permissions:
   contents: read
@@ -12,8 +20,27 @@ concurrency:
   group: vpn4us-test-signing
   cancel-in-progress: false
 jobs:
+  preflight:
+    if: github.repository == 'lestat258/vpn_bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.validate.outputs.publish }}
+    steps:
+      - name: Fetch exact workflow revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rehearse package without release secrets
+        id: validate
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python3 deploy/release_preflight.py test
   sign:
-    if: github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
+    needs: preflight
+    if: github.event_name == 'push' && needs.preflight.outputs.publish == 'true' && github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release-test
