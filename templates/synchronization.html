@@ -77,6 +77,7 @@
 {% endfor %}
 <div class="sync-full"><button class="btn btn-primary">Проверить настройки</button></div>
 </form></div></div></div>
+</div>
 {% for kind,report in data.reports.items() %}
 <div class="card mt-3"><div class="card-header">{{ 'Сверка ключей' if kind=='sync' else 'Отчёт очистки' }}</div><div class="card-body">
 {% if report %}
