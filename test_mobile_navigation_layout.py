@@ -73,5 +73,33 @@ class MobileNavigationTests(unittest.TestCase):
         self.assertIn('{% include "admin_focus_policy.html" %}', self.html)
 
 
+    def test_key_defaults_are_explicit_and_zero_stays_distinct(self):
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from admin_number_format import register_number_filters
+        env = Environment(loader=FileSystemLoader("templates"),
+                          autoescape=select_autoescape())
+        register_number_filters(env)
+        html = env.get_template("manual_key_fields.html").render(
+            csrf="test", tariffs=[(2,"Paid",120,30,50,3,1)],
+            values={"days":"0", "traffic_gb":"2,5", "ip_limit":"/skip"})
+        self.assertIn('value="0" required', html)
+        self.assertIn('value="2,5" required', html)
+        self.assertIn('value="/skip" required', html)
+        self.assertEqual(html.count('data-key-term-default hidden>По тарифу'), 3)
+        self.assertEqual(html.count('>Пропустить</button>'), 3)
+        self.assertIn('name="tariff_id" class="form-control" required', html)
+        edit = env.get_template("key_term_field.html").module.term_field(
+            "days", "Срок", "0 — бессрочно", values={})
+        self.assertIn('data-key-term-default hidden>Без изменений', edit)
+        self.assertIn('value="/skip" required', edit)
+
+    def test_key_enhancement_never_submits_blank_as_default(self):
+        self.assertIn('const inherited=input.value==="/skip"', self.html)
+        self.assertIn('input.value=inherited?"":"/skip"', self.html)
+        self.assertIn('input.hidden=inherited', self.html)
+        self.assertIn('status.hidden=!inherited', self.html)
+        self.assertNotIn('input.disabled=inherited', self.html)
+
+
 if __name__ == "__main__":
     unittest.main()
