@@ -69,8 +69,19 @@ def schedule(path,tid,expected,new_price,when,*,now=None):
             VALUES(?,?,?,?,?)""",(tid,old,new,due,now)).lastrowid
 
 
+def due_work(path,now):
+    # A read-only probe avoids competing for the writer lock on idle ticks.
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
+        db.execute("BEGIN")
+        return exists(db) and bool(db.execute("""SELECT 1 FROM tariff_price_schedule_v23
+            WHERE state='pending' AND due_at<=? LIMIT 1""",(now,)).fetchone())
+
+
 def apply_due(path,*,now=None):
     now=int(time.time()) if now is None else int(now)
+    if not due_work(path,now):
+        return 0
+    # The probe is advisory: another process can cancel or apply the job.
     with tx(path) as db:
         if not exists(db):
             return 0

@@ -99,7 +99,24 @@ def message(db,row):
             f"{status}. {delivered}.")
 
 
+@contextmanager
+def read_probe(path):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
+        db.execute("BEGIN")
+        yield db
+
+
+def purchase_work(path):
+    with read_probe(path) as db:
+        return exists(db,"purchase_admin_outbox") and exists(db,"settings") and bool(db.execute("""
+            SELECT 1 FROM purchase_admin_outbox WHERE state='queued'
+            AND (customer_card<>'pending' OR datetime(created_at)<=datetime('now','-2 minutes'))
+            LIMIT 1""").fetchone())
+
+
 def claim(path, *, include_owner=False):
+    if not purchase_work(path):
+        return None
     with tx(path) as db:
         if not exists(db,"purchase_admin_outbox") or not exists(db,"settings"):
             return None
@@ -182,7 +199,19 @@ def enqueue_deferred(db,payment_id,sid):
                   VALUES(?,?)""",(payment_id,sid))
 
 
+def deferred_work(path):
+    with read_probe(path) as db:
+        # Keep cleanup of obsolete queued rows and interrupted sends intact.
+        return exists(db,"deferred_payment_outbox") and bool(db.execute("""
+            SELECT 1 FROM deferred_payment_outbox WHERE
+            customer_state='queued' OR admin_state='queued'
+            OR ((customer_state='attempting' OR admin_state='attempting')
+                AND updated_at<=datetime('now','-2 minutes')) LIMIT 1""").fetchone())
+
+
 def claim_deferred(path):
+    if not deferred_work(path):
+        return None
     with tx(path) as db:
         if not exists(db,"deferred_payment_outbox"):
             return None
@@ -311,7 +340,28 @@ def _review_scope(db):
           (j.vpn_state='processing' AND j.updated_at<=datetime('now','-15 minutes')))"""
 
 
+def review_work(path):
+    with read_probe(path) as db:
+        scope=_review_scope(db)
+        if scope is None or not exists(db,"settings"):
+            return False
+        # Preserve the original lazy schema initialization on first use.
+        if not (exists(db,"payment_review_outbox") and exists(db,"payment_admin_alerts")):
+            return True
+        if db.execute("""SELECT 1 FROM payment_review_outbox WHERE state='attempting'
+            AND updated_at<=datetime('now','-2 minutes') LIMIT 1""").fetchone():
+            return True
+        return bool(db.execute("""SELECT 1 FROM payments p
+            JOIN payment_processing j USING(payment_id)
+            WHERE """+scope+""" AND NOT EXISTS(SELECT 1 FROM payment_review_outbox o
+                WHERE o.payment_id=p.payment_id)
+            AND NOT EXISTS(SELECT 1 FROM payment_admin_alerts a
+                WHERE a.order_id=p.id AND a.category='vpn') LIMIT 1""").fetchone())
+
+
 def claim_review(path):
+    if not review_work(path):
+        return None
     with tx(path) as db:
         scope=_review_scope(db)
         if scope is None or not exists(db,"settings"):
