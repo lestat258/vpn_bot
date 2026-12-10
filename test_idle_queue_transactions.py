@@ -106,3 +106,60 @@ class IdleQueueTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM payment_review_outbox").fetchone(),("unconfirmed",))
         with patch.object(notices,"tx",side_effect=AssertionError("writer acquired")):
             self.assertIsNone(notices.claim_review(self.path))
+
+
+class OtherIdleQueues(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"test.db"
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('admin_id','42'),('referral_accrual_enabled','true');
+                CREATE TABLE referral_redemption_links(payment_id TEXT,request_id TEXT);
+                CREATE TABLE referral_redemptions(request_id TEXT);
+            """)
+            from referral_notifications import enqueue
+            enqueue(db,"order",False)
+            db.execute("UPDATE referral_notification_outbox SET state='sent'")
+        from system_monitor import claim_event
+        self.assertIsNone(claim_event(self.path))
+
+    def test_idle_referral_and_monitor_without_writer_lock(self):
+        import referral_notifications as ref
+        import system_monitor as monitor
+        with sqlite3.connect(self.path) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with patch.dict("os.environ",{"VPN4US_SAFE_REFERRAL_ACCRUAL":"1"}), patch.object(ref,"transaction",side_effect=AssertionError("writer acquired")), patch.object(monitor,"transaction",side_effect=AssertionError("writer acquired")):
+                self.assertIsNone(ref.claim(self.path))
+                self.assertIsNone(monitor.claim_event(self.path))
+            writer.rollback()
+
+    def test_paused_referral_queue_does_not_acquire_writer(self):
+        import referral_notifications as ref
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE referral_notification_outbox SET state='queued'")
+            db.execute("UPDATE settings SET value='false' WHERE key='referral_accrual_enabled'")
+        with patch.dict("os.environ",{"VPN4US_SAFE_REFERRAL_ACCRUAL":"1"}), patch.object(ref,"transaction",side_effect=AssertionError("writer acquired")):
+            self.assertIsNone(ref.claim(self.path))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM referral_notification_outbox").fetchone(),("queued",))
+
+    def test_monitor_new_event_and_recheck(self):
+        import system_monitor as monitor
+        monitor.record_cycle(self.path,{"disk":("Disk",90)},now=100)
+        self.assertTrue(monitor.event_work(self.path))
+        original=monitor.transaction
+        @contextmanager
+        def intervening_claim(path):
+            with original(path) as db:
+                db.execute("UPDATE system_monitor_events SET delivery='attempted'")
+            with original(path) as db:
+                yield db
+        with patch.object(monitor,"transaction",intervening_claim):
+            self.assertIsNone(monitor.claim_event(self.path))
+        self.assertFalse(monitor.event_work(self.path))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT delivery FROM system_monitor_events").fetchone(),("attempted",))

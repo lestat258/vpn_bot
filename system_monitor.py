@@ -116,7 +116,20 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
             db.execute("INSERT INTO system_monitor_heartbeat(id,checked_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at",(now,))
 
 
+def event_work(path):
+    with closing(read_db(path)) as db:
+        db.execute("BEGIN")
+        names={row[0] for row in db.execute("""SELECT name FROM sqlite_master
+            WHERE type='table' AND name IN ('system_monitor_state','system_monitor_events','system_monitor_heartbeat')""")}
+        # Preserve the existing lazy initialization behavior.
+        if len(names)!=3:
+            return True
+        return bool(db.execute("SELECT 1 FROM system_monitor_events WHERE delivery='pending' LIMIT 1").fetchone())
+
+
 def claim_event(path):
+    if not event_work(path):
+        return None
     with transaction(path) as db:
         init_tables(db)
         setting=db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
