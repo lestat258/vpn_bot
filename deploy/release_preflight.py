@@ -10,7 +10,7 @@ from release_build import build
 from release_bundle import pack, unpack
 from release_manifest import require, source_path, unique_object, verify_signature
 
-def preflight(channel):
+def preflight(channel, *, rehearsal=False):
     if channel == "test":
         from deploy import sign_test_release as signer
     else:
@@ -31,14 +31,16 @@ def preflight(channel):
         remote[name] = revision(oid)
     require(set(remote) == {source_ref, package_ref}, "Incomplete release channel")
     previous, parent = remote[source_ref], remote[package_ref]
-    if previous == target:
+    already_published = previous == target
+    if already_published and not rehearsal:
         print("Already published; no new signing required:", target)
         return False
     git("fetch", "--no-tags", "origin", base, target, previous, parent)
-    if channel == "stable":
-        require(previous == base, "STABLE base differs from published revision")
-    else:
-        git("merge-base", "--is-ancestor", previous, base)
+    if not already_published:
+        if channel == "stable":
+            require(previous == base, "STABLE base differs from published revision")
+        else:
+            git("merge-base", "--is-ancestor", previous, base)
     git("merge-base", "--is-ancestor", base, target)
     entries = git("diff", "--name-status", "--no-renames", "-z", base, target).split(b"\0")
     require(entries[-1] == b"" and (len(entries) - 1) % 2 == 0, "Invalid diff")
@@ -75,15 +77,16 @@ def preflight(channel):
         unpack(bundle, tmp / "roundtrip")
         verify_signature(tmp / "roundtrip", pub)
         print(f"Preflight passed: {channel}, {len(files)} files, {len(bundle)} bytes, target {target}")
-    return True
+    return not already_published
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("channel", choices=("test", "stable"))
+    parser.add_argument("--rehearse-published", action="store_true", help="Validate existing package but never request re-signing")
     args = parser.parse_args()
     require("RELEASE_SIGNING_KEY" not in os.environ, "Preflight must not receive signing secrets")
     os.umask(0o077)
-    publish = preflight(args.channel)
+    publish = preflight(args.channel, rehearsal=args.rehearse_published)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write("publish=" + str(publish).lower() + "\n")
