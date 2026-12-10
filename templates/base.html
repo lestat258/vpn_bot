@@ -1045,9 +1045,11 @@
             <a class="nav-link {% if request.url.path == '/tariffs' %}active{% endif %}" href="/tariffs">
                 <i class="fas fa-tags"></i> Тарифы
             </a>
-            <a class="nav-link {% if request.url.path == '/payments' %}active{% endif %}" href="/payments">
-                <i class="fas fa-credit-card"></i> Оплаты и возвраты
+            <a class="nav-link {% if request.url.path in ('/payments','/payments/activations') %}active{% endif %}" href="/payments">
+                <i class="fas fa-credit-card"></i> Оплаты
             </a>
+            <a class="nav-link {% if request.url.path == '/unpaid-invoices' %}active{% endif %}" href="/unpaid-invoices"><i class="fas fa-file-invoice"></i> Неоплаченные счета</a>
+            <a class="nav-link {% if request.url.path == '/refunds' %}active{% endif %}" href="/refunds"><i class="fas fa-undo"></i> Возвраты</a>
             <a class="nav-link {% if request.url.path == '/tax-settings' %}active{% endif %}" href="/tax-settings">
                 <i class="fas fa-receipt"></i> Налоги
             </a>
