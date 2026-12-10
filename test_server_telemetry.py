@@ -108,9 +108,28 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             request=SimpleNamespace(url=SimpleNamespace(path="/servers"),query_params={}),
             servers=[],telemetry=[{"name":"central","checked_at":1000,"cards":[node],"nodes_known":True}])
         self.assertIn("&lt;node&gt;",output)
-        self.assertIn("CPU: 0%",output)
-        self.assertIn("RAM: Нет данных",output)
-        self.assertIn("Онлайн: 0",output)
+        from html.parser import HTMLParser
+        class Lines(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.lines=[]
+                self.current=None
+            def handle_starttag(self,tag,attrs):
+                if tag=="div" and "server-line" in dict(attrs).get("class","").split():
+                    self.current=[]
+            def handle_data(self,data):
+                if self.current is not None:
+                    self.current.append(data)
+            def handle_endtag(self,tag):
+                if tag=="div" and self.current is not None:
+                    self.lines.append(" ".join(" ".join(self.current).split()))
+                    self.current=None
+        parsed=Lines()
+        parsed.feed(output)
+        self.assertIn("CPU 0%",parsed.lines)
+        self.assertIn("RAM Нет данных",parsed.lines)
+        self.assertIn("Онлайн 0",parsed.lines)
+        self.assertIn("Зарегистрировано 12",parsed.lines)
         self.assertIn("0.00 ГиБ",output)
 
 

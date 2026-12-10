@@ -403,6 +403,25 @@
         .key-term-field [hidden] { display:none !important; }
         .key-term-field .form-label { display:block; margin-bottom:6px; }
         .key-term-field small { display:block; margin-top:5px; line-height:1.4; }
+        /* Shared forms: preserve native controls and secret reveal templates. */
+        .admin-form .form-label { display:block; font-size:14px; font-weight:500; color:var(--text-primary); margin-bottom:6px; }
+        .admin-form .mb-3 { margin-bottom:14px; min-width:0; }
+        .admin-form .text-muted.small { font-size:12px; line-height:1.45; margin-top:5px; }
+        .admin-form .form-check { border:1px solid var(--border-color); border-radius:10px; padding:12px; }
+        .admin-form .form-check-input { width:20px; height:20px; accent-color:var(--accent); vertical-align:middle; }
+        .admin-form .form-check-label { display:inline; margin-inline-start:6px; line-height:1.5; cursor:pointer; }
+        .admin-form .form-check .text-muted { margin-top:8px; }
+        .admin-form .admin-form-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+        .admin-form .secret-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+        .admin-form .secret-row .form-label { flex:1 1 160px; margin:0; }
+        .admin-form .secret-row input { flex:1 1 100%; }
+        .admin-form .secret-state { color:var(--text-secondary); font-size:12px; }
+        @media(max-width:768px) {
+          .admin-form .mb-3 { margin-bottom:12px; }
+          .admin-form .admin-form-actions > .btn { flex:1 1 140px; min-width:0; }
+          .admin-form > .btn { width:100%; }
+          .admin-form .form-check { padding:10px; }
+        }
         .form-group label {
             display: block;
             font-weight: 500;
