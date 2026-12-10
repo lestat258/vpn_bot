@@ -1,21 +1,34 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>
+.twofa-state{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.twofa-help{font-size:13px;line-height:1.45}
+.twofa-help h3{font-size:15px;margin-bottom:8px}
+.twofa-rotate{padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;margin-bottom:16px}
+.twofa-rotate summary{min-height:44px;padding:10px 0}
+.twofa-rotate p{font-size:13px;margin:6px 0}
+.twofa-rotate .btn{margin-top:8px}
+@media(max-width:768px){
+ #setup-section>.btn,#disable-section>.btn,.twofa-rotate>.btn{width:100%}
+ #setup-section .card{padding:14px!important}
+}
+</style>
 <div class="page-header">
     <h1><i class="fas fa-shield-halved"></i> Двухфакторная аутентификация</h1>
 </div>
 
 <div class="card">
     <div class="card-body">
-        <div class="alert alert-info">
-            📊 Статус: {% if status.enabled %}✅ Включена{% else %}❌ Выключена{% endif %}
+        <div class="twofa-state alert alert-info">
+            <span>Двухфакторная защита</span><span class="badge {{ 'badge-success' if status.enabled else 'badge-warning' }}">{{ 'Включена' if status.enabled else 'Выключена' }}</span>
         </div>
 
-        <div id="message" class="alert" style="display:none;"></div>
+        <div id="message" class="alert" role="status" aria-live="polite" style="display:none;"></div>
 
         {% if not status.enabled %}
         <div id="setup-section">
-            <div class="alert alert-info">
+            <div class="alert alert-info twofa-help">
                 <h3>📱 Как настроить:</h3>
                 <ol>
                     <li>Установите <strong>Google Authenticator</strong> или <strong>Microsoft Authenticator</strong></li>
@@ -30,7 +43,7 @@
                 <details style="margin-top:12px"><summary>Ключ для ручного ввода</summary><div class="secret-key" id="secret-display" style="display:none; margin-top:10px; font-family:monospace; font-size:14px; background:var(--bg-input); padding:10px; border-radius:6px;overflow-wrap:anywhere;"></div></details>
             </div>
 
-            <details style="margin-bottom:16px"><summary>Создать новый ключ 2FA</summary>
+            <details class="twofa-rotate"><summary>Создать новый ключ 2FA</summary>
             <p>Старый QR-код перестанет работать.</p>
             <input id="rotate-password" type="password" autocomplete="current-password" placeholder="Текущий пароль" class="form-control">
             <button type="button" class="btn btn-secondary" id="rotate-btn" onclick="rotateKey()">Создать ключ</button>

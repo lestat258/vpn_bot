@@ -11,7 +11,7 @@
         ➕ Новый тариф
     </div>
     <div class="card-body">
-        <form method="POST" action="/tariffs/add">
+        <form method="POST" action="/tariffs/add" class="admin-form">
             <input type="hidden" name="csrf" value="{{ price_csrf }}">
             <div class="mb-3">
                 <label class="form-label fw-semibold">📛 Название тарифа</label>
@@ -45,7 +45,7 @@
                 <div class="text-muted small">Количество устройств, которые можно подключить одновременно</div>
             </div>
 
-            <div class="mt-4">
+            <div class="mt-4 admin-form-actions">
                 <button type="submit" class="btn btn-primary btn-lg px-5">✅ Создать тариф</button>
                 <a href="/tariffs" class="btn btn-secondary btn-lg px-4">🔙 Отмена</a>
             </div>

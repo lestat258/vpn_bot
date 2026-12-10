@@ -11,7 +11,7 @@
         ✏️ {{ tariff[1] }}
     </div>
     <div class="card-body">
-        <form method="POST" action="/tariffs/edit/{{ tariff[0] }}">
+        <form method="POST" action="/tariffs/edit/{{ tariff[0] }}" class="admin-form">
             <input type="hidden" name="csrf" value="{{ price_csrf }}">
             <input type="hidden" name="expected" value="{{ expected }}">
             <div class="mb-3">
@@ -55,7 +55,7 @@
                 <div class="text-muted small">Если выключить — тариф не будет отображаться пользователям</div>
             </div>
 
-            <div class="mt-4">
+            <div class="mt-4 admin-form-actions">
                 <button type="submit" class="btn btn-primary btn-lg px-5">💾 Сохранить изменения</button>
                 <a href="/tariffs" class="btn btn-secondary btn-lg px-4">🔙 Отмена</a>
             </div>

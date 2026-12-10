@@ -21,7 +21,7 @@
         <div class="card">
             <div class="card-header">📋 {{ promo[1] }}</div>
             <div class="card-body">
-                <form method="POST" action="/promocodes/edit/{{ promo[0] }}">
+                <form method="POST" action="/promocodes/edit/{{ promo[0] }}" class="admin-form">
                     <div class="form-group">
                         <label>Код промокода</label>
                         <input type="text" class="form-control" name="code" value="{{ promo[1] }}" readonly>
@@ -58,7 +58,7 @@
                         </select>
                     </div>
 
-                    <div style="display:flex; gap:10px; margin-top:20px;">
+                    <div class="admin-form-actions">
                         <button type="submit" class="btn btn-success">💾 Сохранить</button>
                         <a href="/promocodes" class="btn btn-secondary">Отмена</a>
                     </div>
