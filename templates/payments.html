@@ -105,7 +105,20 @@
   .payment-summary .stat-card { padding:12px 8px; }
   .payment-summary .number { font-size:19px; overflow-wrap:anywhere; }
   .payment-filter { width:100%; }
-  .payment-filter select { flex:1;min-width:0; }
+  .payment-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
+  .payment-filter > label,.payment-filter > select,.payment-filter > input{grid-column:1/-1;min-width:0;width:100%}
+  .payment-filter > label{font-size:13px;margin-top:3px}
+  .payment-filter > a[href="/payments"]{grid-column:1/-1;justify-self:end}
+  .payment-filter .btn{min-width:0}
+  .payment-summary .stat-card:last-child:nth-child(odd){grid-column:1/-1}
+  .payment-mobile article{padding:12px 14px}
+  .payment-mobile dl{gap:10px;margin:10px 0}
+  .payment-mobile .payment-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .payment-mobile .payment-actions > .payment-check-form{margin-top:0;max-width:100%}
+  .payment-mobile .payment-actions > details{flex-basis:100%}
+  .payment-mobile dd a{display:inline-block;padding-block:6px}
+  .payment-mobile .payment-actions input:not([type=hidden]):not([type=checkbox]){max-width:100%}
+  .payment-mobile .payment-check-form label{overflow-wrap:anywhere}
 }
 </style>
 <div class="page-header" data-filter-region="payment-heading">
@@ -233,7 +246,7 @@
                     <div><dt>Возврат</dt><dd>{{ state(p.refund_display) }}{% if p.access_display %}<br>{{ state(p.access_display) }}{% endif %}</dd></div>
                 </dl>
                 <small>{{ p.display_date }}</small>
-                {{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}{{ link_form(p) }}
+                <div class="payment-actions">{{ check_form(p) }}{{ resend_form(p) }}{{ reconcile_form(p) }}{{ link_form(p) }}</div>
             </article>
         {% else %}<p style="padding:24px">Платежей не найдено</p>{% endfor %}
         </div>
