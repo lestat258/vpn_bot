@@ -33,6 +33,41 @@ class JournalTests(unittest.TestCase):
                   ('canceled','canceled','not_started','skipped','none',NULL,NULL,NULL);
             """)
 
+    def test_split_sections_disjoint_and_preserve_paid_pending(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payments VALUES (13,'verified_pending',1,1,120,'pending','2026-11-26 12:37:00','native')")
+            db.execute("INSERT INTO payment_processing VALUES ('verified_pending','verified','needs_review','queued','none',NULL,NULL,NULL)")
+            db.execute("INSERT INTO payments VALUES (14,'legacy_returned',1,1,120,'returned','2026-11-26 12:38:00','historical')")
+        expected={"payments":[13,11,1],"unpaid":[10,8],"refunds":[14,9],"free":[12]}
+        for section,ids in expected.items():
+            data=load_journal(self.path,section=section,period="all")
+            self.assertEqual([p["id"] for p in data["payments"]],ids)
+            self.assertEqual(data["count"],len(ids))
+            self.assertEqual([p["id"] for p in load_journal(self.path,"all",section=section,all_rows=True)["payments"]],ids)
+        self.assertEqual(load_journal(self.path,"canceled",section="payments")["selected"],"all")
+        self.assertEqual(load_journal(self.path,section="payments")["section_summary"]["verified_pending"],1)
+        self.assertEqual(load_journal(self.path,section="refunds")["section_summary"]["legacy_refunds"],1)
+        self.assertEqual(load_journal(self.path,section="refunds")["paid_without_refunds"],0)
+        self.assertEqual(load_journal(self.path,section="refunds",query="#14")["count"],1)
+        with self.assertRaises(ValueError):
+            load_journal(self.path,section="invalid")
+
+    def test_split_journal_renders_and_links_remain_scoped(self):
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from types import SimpleNamespace
+        from admin_number_format import register_number_filters
+        from html.parser import HTMLParser
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        for section,url,ids in [("payments","/payments",[11,1]),("unpaid","/unpaid-invoices",[10,8]),("refunds","/refunds",[9]),("free","/payments/activations",[12])]:
+            data=load_journal(self.path,section=section)
+            html=env.get_template("payments.html").render(request=SimpleNamespace(url=SimpleNamespace(path=url),query_params={}),csrf="fixture",check_result=None,payment_mode="test",**data)
+            self.assertIn('action="'+url+'" class="payment-filter"',html)
+            self.assertIn('href="/export/payments?section='+section,html)
+            self.assertEqual([p["id"] for p in data["payments"]],ids)
+            if section!="free":
+                self.assertIn('name="section" value="'+section+'"',html)
+
     def test_all_rows_and_stats(self):
         data=load_journal(self.path)
         self.assertEqual([p["id"] for p in data["payments"]],[12,11,10,9,8,1])
