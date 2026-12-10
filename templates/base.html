@@ -398,6 +398,11 @@
             margin-bottom: 16px;
         }
 
+        .key-term-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+        .key-term-default { flex:1; min-height:44px; padding:10px 12px; border:1px solid var(--border-color); border-radius:8px; color:var(--text-secondary); background:var(--bg-input); }
+        .key-term-field [hidden] { display:none !important; }
+        .key-term-field .form-label { display:block; margin-bottom:6px; }
+        .key-term-field small { display:block; margin-top:5px; line-height:1.4; }
         .form-group label {
             display: block;
             font-weight: 500;
@@ -1079,6 +1084,39 @@ document.addEventListener("click",function(event){
     template.replaceWith(template.content.cloneNode(true));
     button.remove();
 });
+</script>
+<script>
+/* Progressive enhancement: the submitted named field keeps its exact value.
+   /skip is distinct from 0, and a blank explicit override stays invalid. */
+(function(){
+    function setup(){
+        for(const group of document.querySelectorAll("[data-key-term]")){
+            if(group.dataset.ready)continue;
+            const input=group.querySelector("input");
+            const status=group.querySelector("[data-key-term-default]");
+            const button=group.querySelector("[data-key-term-toggle]");
+            if(!input||!status||!button)continue;
+            function paint(){
+                const inherited=input.value==="/skip";
+                input.hidden=inherited;
+                status.hidden=!inherited;
+                button.textContent=inherited?"Указать":"Пропустить";
+                button.setAttribute("aria-expanded",String(!inherited));
+            }
+            button.removeAttribute("onclick");
+            button.addEventListener("click",()=>{
+                const inherited=input.value==="/skip";
+                input.value=inherited?"":"/skip";
+                paint();
+                if(inherited)input.focus();
+            });
+            group.dataset.ready="1";
+            window.addEventListener("pageshow",paint);
+            paint();
+        }
+    }
+    setup();
+})();
 </script>
 <script>
 /* Only explicitly opted-in, read-only GET forms. Never submit administrative POST actions. */

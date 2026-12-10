@@ -1,10 +1,11 @@
 {# Shared issue/edit field. /skip stays explicit; zero is a different value. #}
-{% macro term_field(name,label,hint,maximum=20,values=none,column='col-md-4') -%}
-<div class="{{ column }}">
+{% macro term_field(name,label,hint,maximum=20,values=none,column='col-md-4',default_label='Без изменений') -%}
+<div class="{{ column }} key-term-field" data-key-term>
     <label class="form-label" for="key-term-{{ name }}">{{ label }}</label>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <div class="key-term-controls">
         <input id="key-term-{{ name }}" type="text" name="{{ name }}" class="form-control" style="flex:1;min-width:100px" value="{{ (values or {}).get(name,'/skip') }}" required maxlength="{{ maximum }}" aria-describedby="hint-{{ name }}">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="this.form.elements.namedItem('{{ name }}').value='/skip'">Пропустить</button>
+        <span class="key-term-default" data-key-term-default hidden>{{ default_label }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-key-term-toggle aria-label="{{ label }}: изменить или пропустить" onclick="this.form.elements.namedItem('{{ name }}').value='/skip'">Пропустить</button>
     </div>
     <small id="hint-{{ name }}" class="text-muted">{{ hint }}</small>
 </div>
