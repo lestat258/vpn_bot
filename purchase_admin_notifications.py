@@ -98,8 +98,12 @@ def message(db,row):
     campaign=completed_campaign(db,pid)
     campaign_line=""
     if campaign:
-        cid,paid,bonus=campaign
-        campaign_line=f"Акция №{cid}: {paid} + {bonus} дней = {paid+bonus} дней (подарок {bonus} дн.)\n"
+        from marketing_schema import percent,list_price
+        cid,paid,bonus=campaign["campaign_id"],campaign["paid_days"],campaign["bonus_days"]
+        if percent(campaign):
+            campaign_line=f"Акция №{cid}: скидка {percent(campaign)}% · {paid} дн. за {rubles(campaign['price_kopecks']):.2f} ₽ вместо {rubles(list_price(campaign)):.2f} ₽\n"
+        else:
+            campaign_line=f"Акция №{cid}: {paid} + {bonus} дней = {paid+bonus} дней (подарок {bonus} дн.)\n"
     return (f"{heading(title,'success')}\n\nПользователь: {escape(name)}\n"
             f"Оплата: <b>{money} ₽</b>\nТариф: {escape(tariff_name)} · {days} дн.\n"
             f"{campaign_line}Заказ: №{escape(str(order)[:100])}\nКлюч: {key_name}\n\n"
