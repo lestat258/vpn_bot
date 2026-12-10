@@ -136,8 +136,8 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
             link = await vpn_api.get_subscription_link(sub_id)
         from customer_texts import render, Fragment
         end_date = result['new_end_date'] if renewed else result['end_date']
-        if isinstance(end_date, str):
-            end_date = datetime.fromisoformat(end_date)
+        from date_display import display_subscription_expiry
+        expiry_label=await asyncio.to_thread(display_subscription_expiry,db_path,sub_id,end_date)
         try:
             from subscription_renewal import display_key_name
             key_name = await asyncio.to_thread(_load_key_name, db_path, sub_id, telegram_id)
@@ -152,7 +152,7 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
             values = {
                 'key_name_line': Fragment('\n'+part('text_paid_key_name',key_name=key_name) if key_name else ''),
                 'connection_block': Fragment('\n\n'+part('text_paid_connection',subscription_url=link) if link else ''),
-                'tariff': str(details['name']), 'end_date': end_date.strftime('%d.%m.%Y'),
+                'tariff': str(details['name']), 'end_date': expiry_label,
             }
             if renewed:
                 values['added_days_line'] = Fragment('\n'+part('text_paid_added_days',duration_days=details['duration_days']) if metadata.get('subscription_id') not in (None, '') else '')
