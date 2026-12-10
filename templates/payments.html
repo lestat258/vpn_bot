@@ -115,7 +115,7 @@
   .payment-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
   .payment-filter > label,.payment-filter > select,.payment-filter > input{grid-column:1/-1;min-width:0;width:100%}
   .payment-filter > label{font-size:13px;margin-top:3px}
-  .payment-filter > a{grid-column:1/-1;justify-self:end}
+  .payment-filter > .payment-reset{grid-column:1/-1;justify-self:end}
   .payment-filter .btn{min-width:0}
   .payment-summary .stat-card:last-child:nth-child(odd){grid-column:1/-1}
   .payment-mobile article{padding:12px 14px}
@@ -129,7 +129,7 @@
 }
 </style>
 <div class="page-header" data-filter-region="payment-heading">
-    <h1><i class="fas fa-credit-card"></i> {{ section_title }}</h1>
+    <h1><i class="fas {{ 'fa-receipt' if section == 'invoices' else 'fa-rotate-left' if section == 'refunds' else 'fa-credit-card' }}"></i> {{ section_title }}</h1>
     <div>
         {% if payment_mode == "test" %}
             <span class="badge badge-warning">ЮKassa · Тестовый режим</span>
@@ -182,7 +182,7 @@
         <input type="hidden" name="preview" value="{{ check_result.preview }}">
         <input type="hidden" name="signature" value="{{ check_result.signature }}">
         <input type="hidden" name="section" value="{{ section }}">
-    <input type="hidden" name="filter" value="{{ selected }}">
+        <input type="hidden" name="filter" value="{{ selected }}">
         <input type="hidden" name="month" value="{{ month }}">
         <input type="hidden" name="period" value="{{ period }}">
         <input type="hidden" name="start" value="{{ start }}">
@@ -221,7 +221,7 @@
             <label for="payment-search">Заказ или покупатель</label>
             <input id="payment-search" type="search" name="q" value="{{ q }}" maxlength="100" data-filter-search autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" class="form-control"><script>document.currentScript.previousElementSibling.readOnly=true;</script>
             <button data-filter-fallback class="btn btn-primary btn-sm" type="submit">Применить</button>
-            <a href="{{ page_path }}" class="btn btn-secondary btn-sm">Сбросить</a>
+            <a href="{{ page_path }}" class="btn btn-secondary btn-sm payment-reset">Сбросить</a>
             <a data-filter-region="payment-export" href="/export/payments?{{ export_query }}" class="btn btn-secondary btn-sm">Excel · выборка</a>
             <a href="/export/payments{% if section != 'journal' %}?section={{ section }}{% endif %}" class="btn btn-secondary btn-sm">Excel · весь раздел</a>
         </form>

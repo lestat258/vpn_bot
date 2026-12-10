@@ -112,7 +112,7 @@ async def check_payment(request: Request, order_id: int):
     async with _check_lock:
         result = await check_order(DB,order_id)
     return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
-                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal"))
+                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 
 @payments_router.post("/payments/{order_id}/resend", response_class=HTMLResponse)
@@ -135,7 +135,7 @@ async def resend_payment(request: Request, order_id: int):
         finally:
             _resend_until = time.monotonic() + 60
     return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
-                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal"))
+                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 
 def _reconciliation_signature(request,payload):
@@ -189,7 +189,7 @@ async def reconcile_payment(request: Request, order_id: int):
             result["summary"]="Завершение не подтверждено. Заказ требует ручной проверки."
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
-        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal"))
+        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 @payments_router.post("/payments/{order_id}/link-receipt", response_class=HTMLResponse)
 async def link_payment_receipt(request: Request, order_id: int):
@@ -207,4 +207,4 @@ async def link_payment_receipt(request: Request, order_id: int):
         result=await link_order(DB,order_id,form.get("receipt_id"),form.get("description"))
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
-        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal"))
+        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")

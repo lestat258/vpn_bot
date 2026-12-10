@@ -195,6 +195,24 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(refunds["section_stats"]["partial"],1)
         self.assertEqual(refunds["stats"]["completed_refunds"],1)
 
+    def test_section_templates_preserve_actions_and_filter_paths(self):
+        from types import SimpleNamespace
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from admin_number_format import register_number_filters
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        for section,path,title in (("payments","/payments","Оплаты"),("invoices","/invoices","Неоплаченные счета"),("refunds","/refunds","Возвраты")):
+            data=load_journal(self.path,section=section)
+            html=env.get_template("payments.html").render(**data,request=SimpleNamespace(url=SimpleNamespace(path=path),query_params={}),csrf="token",payment_mode="live")
+            self.assertIn(title+"</h1>",html)
+            self.assertIn('action="'+path+'" class="payment-filter"',html)
+            self.assertIn('name="section" value="'+section+'"',html)
+            self.assertIn('/export/payments?section='+section,html)
+            self.assertIn('href="/payments/history"',html)
+            self.assertIn('name="csrf" value="token"',html)
+            self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;',html)
+            self.assertNotIn('<script>alert(1)</script>',html)
+
     def test_links_allowlist(self):
         good="https://lknpd.nalog.ru/api/v1/receipt/123456789012/receipt1/print"
         self.assertEqual(safe_receipt_link(good,"receipt1"),good)
@@ -271,7 +289,7 @@ class JournalPagePeriodTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(archive["stats"]["gross"],2)
             custom=await open_page(period="custom",start="2026-12-03",end="2026-12-03")
             self.assertEqual([p["id"] for p in custom["payments"]],[8])
-            with patch("payment_admin_view.date_range",side_effect=fixed_range):
+        with patch("payment_admin_view.date_range",side_effect=fixed_range):
             for path,ids in (("/payments",[11,1]),("/invoices",[10,8]),("/refunds",[9])):
                 data=await open_page(path,period="all")
                 self.assertEqual([p["id"] for p in data["payments"]],ids)
