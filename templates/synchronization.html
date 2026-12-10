@@ -1,5 +1,30 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+.sync-page{min-width:0;overflow-wrap:anywhere}
+.sync-page .sync-overview{display:grid;gap:8px}
+.sync-page .sync-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.sync-page .sync-actions form{margin:0;min-width:0}
+.sync-page .sync-actions .btn,.sync-page .sync-settings .btn{width:100%;min-height:44px;justify-content:center;text-align:center;white-space:normal}
+.sync-page .sync-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sync-page .sync-field{min-width:0;display:grid;gap:6px;align-content:start}
+.sync-page .sync-field label{font-size:13px;font-weight:500;color:var(--text-secondary)}
+.sync-page .sync-field .form-control{min-width:0;width:100%;min-height:44px;font-size:16px}
+.sync-page .sync-full{grid-column:1/-1}
+.sync-page .sync-counts{display:grid;gap:8px;margin:12px 0}
+.sync-page .sync-count{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:14px}
+.sync-page .sync-count strong{font-size:19px;line-height:1.2;text-align:center}
+.sync-page .sync-note{font-size:13px;color:var(--text-secondary)}
+.sync-page summary{cursor:pointer;padding:8px 0}
+@media(max-width:768px){
+.sync-page .sync-journal tr{padding:9px 0}
+.sync-page .sync-journal td{padding:3px 0;font-size:13px;align-items:baseline}
+.sync-page .sync-journal td[data-label]::before{font-size:12px;flex-shrink:0}
+.sync-page .sync-journal td span{min-width:0;text-align:right;overflow-wrap:anywhere}
+}
+@media(max-width:360px){.sync-page .sync-actions,.sync-page .sync-settings{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="sync-page">
 <div class="page-header"><h1>Синхронизация</h1></div>
 {% if message %}<div class="alert alert-info">{{ message }}</div>{% endif %}
 {% if confirmation %}
@@ -11,40 +36,41 @@
 <button class="btn btn-warning w-100" type="submit">Подтвердить</button></form>
 <a class="btn btn-secondary w-100 mt-2" href="/synchronization">Отмена</a>
 </div></div>{% endif %}
-<div class="card mb-3"><div class="card-body">
+<div class="card mb-3"><div class="card-body sync-overview">
 <p>Автоматическая сверка: <strong>{{ 'Включена' if data.config.lifecycle_sync_enabled=='true' else 'Выключена' }}</strong></p>
 <p>Автоисправление: {{ 'Включено' if data.repair_active else 'Выключено' }} · Восстановление: {{ 'Разрешено' if data.recovery_gate else 'Не активировано' }} · Автоочистка: {{ 'Включена' if data.archive_active else 'Выключена' }}</p>
 {% if data.reports.sync %}<p>Последняя проверка: {{ data.reports.sync.created_at }} UTC · {{ data.reports.sync.status|sync_label }}</p>{% endif %}
-<p>Бот управляет своими ключами. Личные клиенты панели не импортируются и не удаляются.</p>
-<div class="row g-2">
-<div class="col-md-6"><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_sync"><button class="btn btn-primary w-100">Панель → БД</button></form></div>
-<div class="col-md-6"><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="push"><button class="btn btn-outline-primary w-100">БД → Панель</button></form></div>
+<p class="sync-note">Бот управляет своими ключами. Личные клиенты панели не импортируются и не удаляются.</p>
+<div class="sync-actions">
+<div><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_sync"><button class="btn btn-primary w-100">Панель → БД</button></form></div>
+<div><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="push"><button class="btn btn-secondary">БД → Панель</button></form></div>
 </div></div></div>
 <div class="row g-3">
 <div class="col-md-6"><div class="card"><div class="card-header">Настройки</div><div class="card-body">
-<form method="post" action="/synchronization/action" class="row g-2">
+<form method="post" action="/synchronization/action" class="sync-settings">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
 <input type="hidden" name="expected" value='{{ data.config|tojson }}'>
 {% for k,name in [('lifecycle_sync_enabled','Автосверка'),('lifecycle_repair_enabled','Автоисправление'),('expired_archive_enabled','Автоочистка')] %}
-<div class="col-12"><label class="form-label">{{ name }}</label><select class="form-select" name="{{ k }}"><option value="false" {% if data.config[k]=='false' %}selected{% endif %}>Выключено</option><option value="true" {% if data.config[k]=='true' %}selected{% endif %}>Включено</option></select></div>
+<div class="sync-field sync-full"><label for="sync-{{ k }}">{{ name }}</label><select id="sync-{{ k }}" class="form-control" name="{{ k }}"><option value="false" {% if data.config[k]=='false' %}selected{% endif %}>Выключено</option><option value="true" {% if data.config[k]=='true' %}selected{% endif %}>Включено</option></select></div>
 {% endfor %}
 {% for k,name,lo,hi in [('sync_interval_minutes','Сверка, мин',5,1440),('repair_interval_minutes','Исправление, мин',30,10080),('archive_interval_hours','Очистка, ч',1,168),('expired_archive_delay_days','Ожидание, дней',1,365)] %}
-<div class="col-6"><label class="form-label">{{ name }}</label><input class="form-control" type="number" name="{{ k }}" min="{{ lo }}" max="{{ hi }}" value="{{ data.config[k] }}" required></div>
+<div class="sync-field"><label for="sync-{{ k }}">{{ name }}</label><input id="sync-{{ k }}" class="form-control" type="number" name="{{ k }}" min="{{ lo }}" max="{{ hi }}" value="{{ data.config[k] }}" required></div>
 {% endfor %}
-<div class="col-12"><button class="btn btn-primary w-100">Проверить настройки</button></div>
+<div class="sync-full"><button class="btn btn-primary">Проверить настройки</button></div>
 </form></div></div></div>
 </div>
 {% for kind,report in data.reports.items() %}
 <div class="card mt-3"><div class="card-header">{{ 'Сверка ключей' if kind=='sync' else 'Отчёт очистки' }}</div><div class="card-body">
 {% if report %}
 <p>{{ report.created_at }} UTC · {{ report.status|sync_label }} {% if report.mode %}· {{ report.mode|sync_label }}{% endif %}</p>
-<div class="row g-2">{% for k,v in report.counts.items() %}<div class="col-6 col-lg-3"><strong>{{ v }}</strong><div>{{ k|sync_label }}</div></div>{% endfor %}</div>
+<div class="sync-counts">{% for k,v in report.counts.items() %}<div class="sync-count"><strong>{{ v }}</strong><span>{{ k|sync_label }}</span></div>{% endfor %}</div>
 {% if report.unverified_servers %}<p>Не проверены серверы: {{ report.unverified_servers|join(', ') }}</p>{% endif %}
 {% if report.unconfigured_server_ids %}<p>В БД есть ссылки на отсутствующие серверы: {{ report.unconfigured_server_ids|join(', ') }}. Автоисправление заблокировано.</p>{% endif %}
-{% if report.subscriptions %}<details class="mt-3"><summary>Подробности по ключам ({{ report.subscriptions|length }})</summary><div class="table-responsive"><table class="table"><thead><tr><th>Ключ</th><th>Статус</th></tr></thead><tbody>{% for r in report.subscriptions %}<tr><td>{{ (r.email or 'Имя не указано').removeprefix('user_') }}</td><td>{{ r.status|sync_label }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+{% if report.subscriptions %}<details class="mt-3"><summary>Подробности по ключам ({{ report.subscriptions|length }})</summary><div class="table-responsive"><table class="table mobile-records"><thead><tr><th>Ключ</th><th>Статус</th></tr></thead><tbody>{% for r in report.subscriptions %}<tr><td data-label="Ключ">{{ (r.email or 'Имя не указано').removeprefix('user_') }}</td><td data-label="Статус">{{ r.status|sync_label }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
 {% else %}<p>Нет отчёта. Запустите проверку.</p>{% endif %}
 </div></div>{% endfor %}
 <div class="card mt-3"><div class="card-header">Журнал операций (последние 50)</div><div class="card-body table-responsive">
-<table class="table"><thead><tr><th>Ключ</th><th>Операция</th><th>Статус</th><th>Время UTC</th></tr></thead><tbody>{% for r in data.journal %}<tr><td>{{ (r.email or 'Имя не указано').removeprefix('user_') }}</td><td>{{ r.kind }}</td><td>{{ {'done':'Завершено','review':'На сверке','applying':'Выполняется','archived':'В архиве','restored':'Восстановлен','archiving':'Архивируется','restoring':'Восстанавливается'}.get(r.state,r.state) }}</td><td>{{ r.updated_at }}</td></tr>{% else %}<tr><td colspan="4">Нет записей</td></tr>{% endfor %}</tbody></table>
+<table class="table mobile-records sync-journal"><thead><tr><th>Ключ</th><th>Операция</th><th>Статус</th><th>Время UTC</th></tr></thead><tbody>{% for r in data.journal %}<tr><td data-label="Ключ"><span>{{ (r.email or 'Имя не указано').removeprefix('user_') }}</span></td><td data-label="Операция"><span>{{ r.kind }}</span></td><td data-label="Статус"><span>{{ {'done':'Завершено','review':'На сверке','applying':'Выполняется','archived':'В архиве','restored':'Восстановлен','archiving':'Архивируется','restoring':'Восстанавливается'}.get(r.state,r.state) }}</span></td><td data-label="Время UTC"><span>{{ r.updated_at }}</span></td></tr>{% else %}<tr><td colspan="4">Нет записей</td></tr>{% endfor %}</tbody></table>
 </div></div>
+</div>
 {% endblock %}

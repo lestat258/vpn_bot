@@ -154,12 +154,8 @@ async def deliver(path, *, sender=None, max_events=10):
         if claimed is None:
             break
         recipient,event=claimed
-        headline={"opened":"⚠️ Проблема","recovered":"✅ Восстановление","reminder":"⚠️ Проблема сохраняется","restarted":"⚠️ Автоматический перезапуск"}.get(event["kind"],"Событие")
-        stamp=datetime.fromtimestamp(event["occurred_at"],timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M:%S")
-        message=(f"<b>VPN4US Admin — {headline}</b>\n"
-                 f"{escape(event['label'])}: {escape(event['value'])}\n"
-                 f"Время: {stamp} МСК\n"
-                 "Подробности: раздел «Мониторинг» в админке.")
+        from monitoring_view import notice_message
+        message=notice_message(event)
         try:
             await asyncio.wait_for((sender or send)(recipient,message),20)
         except Exception as exc:
@@ -286,6 +282,6 @@ def history(path, now=None):
         row=db.execute("SELECT checked_at FROM system_monitor_heartbeat WHERE id=1").fetchone()
         result["heartbeat"]=row[0] if row else None
         result["fresh"]=bool(row and 0 <= now-row[0] <= MAX_GAP)
-        result["states"]=[dict(row) for row in db.execute("SELECT label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
-        result["events"]=[dict(row) for row in db.execute("SELECT label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
+        result["states"]=[dict(row) for row in db.execute("SELECT key,label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
+        result["events"]=[dict(row) for row in db.execute("SELECT key,label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
     return result
