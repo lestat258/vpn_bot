@@ -30,6 +30,14 @@
  .sync-page .sync-overview p{margin:0;line-height:1.45}
  .sync-page .sync-counts:empty{display:none}
  .sync-page .sync-journal td[data-label="Ключ"] span{font-weight:600}
+@media(min-width:1100px){
+ .sync-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+ .sync-workspace>.row{grid-column:1;grid-row:1/span 2;display:block}
+ .sync-workspace>.card{grid-column:2;margin:0 0 6px}
+ .sync-page .sync-state-list{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+ .sync-page .sync-state-row{border-bottom:1px solid var(--border-color)}
+}
+@media(min-width:769px) and (max-width:1099px){.sync-workspace>.row{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="sync-page">
 <div class="page-header"><h1>Синхронизация</h1></div>
@@ -56,7 +64,7 @@
 <div><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scan_sync"><button class="btn btn-primary w-100">Панель → БД</button></form></div>
 <div><form method="post" action="/synchronization/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="push"><button class="btn btn-secondary">БД → Панель</button></form></div>
 </div></div></div>
-<div class="row g-3">
+<div class="sync-workspace"><div class="row g-3">
 <div class="col-md-6"><div class="card"><div class="card-header">Настройки</div><div class="card-body">
 <form method="post" action="/synchronization/action" class="sync-settings">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
@@ -80,6 +88,7 @@
 {% if report.subscriptions %}<details class="mt-3"><summary>Подробности по ключам ({{ report.subscriptions|length }})</summary><div class="table-responsive"><table class="table mobile-records"><thead><tr><th>Ключ</th><th>Статус</th></tr></thead><tbody>{% for r in report.subscriptions %}<tr><td data-label="Ключ">{{ (r.email or 'Имя не указано').removeprefix('user_') }}</td><td data-label="Статус">{{ r.status|sync_label }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
 {% else %}<p>Нет отчёта. Запустите проверку.</p>{% endif %}
 </div></div>{% endfor %}
+</div>
 <div class="card mt-3"><div class="card-header">Журнал операций (последние 50)</div><div class="card-body table-responsive">
 <table class="table mobile-records sync-journal"><thead><tr><th>Ключ</th><th>Операция</th><th>Статус</th><th>Время UTC</th></tr></thead><tbody>{% for r in data.journal %}<tr><td data-label="Ключ"><span>{{ (r.email or 'Имя не указано').removeprefix('user_') }}</span></td><td data-label="Операция"><span>{{ r.kind }}</span></td><td data-label="Статус"><span>{{ {'done':'Завершено','review':'На сверке','applying':'Выполняется','archived':'В архиве','restored':'Восстановлен','archiving':'Архивируется','restoring':'Восстанавливается'}.get(r.state,r.state) }}</span></td><td data-label="Время UTC"><span>{{ r.updated_at }}</span></td></tr>{% else %}<tr><td colspan="4">Нет записей</td></tr>{% endfor %}</tbody></table>
 </div></div>

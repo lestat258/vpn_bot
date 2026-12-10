@@ -185,5 +185,44 @@ class MobileNavigationTests(unittest.TestCase):
         self.assertIn("Изменения заблокированы",unavailable)
 
 
+
+    def test_desktop_styles_have_separate_breakpoints(self):
+        self.assertIn("/* Desktop polish: separate from accepted phone styles. */", self.html)
+        self.assertIn("@media(min-width:769px)",self.html)
+        self.assertIn(".main-content .admin-form{max-width:760px}",self.html)
+        self.assertIn(".sidebar .nav-link{padding-block:6px;min-height:30px}",self.html)
+        self.assertIn("request.url.path.startswith('/servers/')", self.html)
+
+    def test_sync_workspace_preserves_settings_and_reports_order(self):
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from types import SimpleNamespace
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        env.filters["sync_label"]=lambda value:value
+        html=env.get_template("synchronization.html").render(
+            request=SimpleNamespace(url=SimpleNamespace(path="/synchronization")),
+            data=dict(config={},reports={"sync":None,"archive":None},journal=[]),
+            csrf="fixture",confirmation=None)
+        class Workspace(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack=[]
+                self.children=[]
+            def handle_starttag(self,tag,attrs):
+                if tag!="div":return
+                classes=dict(attrs).get("class","").split()
+                if self.stack and "sync-workspace" in self.stack[-1]:
+                    self.children.append(classes)
+                self.stack.append(classes)
+            def handle_endtag(self,tag):
+                if tag=="div":self.stack.pop()
+        parsed=Workspace()
+        parsed.feed(html)
+        self.assertEqual(len(parsed.children),3)
+        self.assertIn("row",parsed.children[0])
+        self.assertTrue(all("card" in c for c in parsed.children[1:]))
+        self.assertIn('name="expected"',html)
+        self.assertIn("Журнал операций",html)
+
+
 if __name__ == "__main__":
     unittest.main()

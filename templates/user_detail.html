@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-<style>@media(max-width:768px){.user-info-grid{gap:8px}.user-info-grid>div{overflow-wrap:anywhere;line-height:1.45}}</style>
+<style>@media(min-width:769px){.user-info-grid{gap:12px}.user-info-grid>div{min-width:0;overflow-wrap:anywhere;line-height:1.5}}@media(max-width:768px){.user-info-grid{gap:8px}.user-info-grid>div{overflow-wrap:anywhere;line-height:1.45}}</style>
 <div class="page-header">
     <h2>👤 Карточка пользователя</h2>
     <a href="/users?{{ list_query }}" class="btn btn-secondary">🔙 Назад</a>

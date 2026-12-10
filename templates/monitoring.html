@@ -35,6 +35,12 @@
   .monitor-event{padding:10px 0}
  }
  @media(max-width:420px){.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.monitor-tile:last-child{grid-column:1/-1}}
+@media(min-width:769px){
+ .monitor-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .monitor-line>strong{flex:1 1 125px;min-width:0}
+ .monitor-line>span{flex:0 1 auto}
+}
+@media(min-width:1250px){.monitor-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 <div class="page-header">
     <h1><i class="fas fa-heart-pulse"></i> Мониторинг</h1>

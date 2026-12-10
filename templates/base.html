@@ -845,6 +845,64 @@
 .main-content .analytics-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .analytics-stats .stat-card{padding:12px 6px;min-width:0}
 }
+
+/* Desktop polish: separate from accepted phone styles. */
+@media(min-width:769px){
+ .main-content{min-width:0;padding:24px clamp(18px,2vw,32px)}
+ .main-content .card,.main-content .card-body,.main-content .row>*,.main-content fieldset{min-width:0}
+ .main-content .row{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .main-content .card-header{gap:10px;flex-wrap:wrap}
+ .main-content .page-header h2{font-size:24px;line-height:1.3}
+ .main-content .page-header h2 i{color:var(--accent);margin-right:8px}
+ .main-content .card-body ol,.main-content .card-body ul{padding-inline-start:22px}
+ .main-content .table-responsive{max-width:100%;overflow-x:auto}
+ .main-content .form-control{min-width:0;min-height:36px}
+ .main-content .btn{min-height:32px;justify-content:center;line-height:1.3}
+ .main-content .btn-sm{min-height:28px}
+ .main-content .stat-card{min-width:0;padding:14px 12px}
+ .main-content .stat-card .number{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+ .main-content .stat-card small{display:block;color:var(--text-secondary);font-size:12px;line-height:1.4;margin-top:6px}
+ .main-content .stat-card:hover{transform:none}
+ .main-content a:not(.btn){color:var(--accent);text-underline-offset:3px}
+ .main-content code{overflow-wrap:anywhere}
+ .main-content .admin-form{max-width:760px}
+ .main-content .admin-form .secret-row{max-width:760px}
+ .main-content .admin-form .form-check{max-width:760px}
+ .main-content .key-term-controls{flex-wrap:nowrap}
+ .main-content .key-term-controls .form-control{min-width:0;flex:1}
+ .main-content .key-term-default{min-width:0;min-height:36px;padding:8px 12px}
+ .main-content .key-term-controls .btn{flex-shrink:0}
+ .main-content .dashboard-analytics-link{gap:10px}
+ .main-content .users-filter label{flex:1 1 155px;min-width:0}
+ .main-content .users-filter label:nth-of-type(3){flex:2 1 210px}
+ .main-content .users-filter .btn{white-space:nowrap}
+ .main-content .payment-filter{align-items:center;gap:8px 12px}
+ .main-content .payment-filter>label{font-size:13px;font-weight:500;color:var(--text-secondary)}
+ .main-content .payment-filter>select,.main-content .payment-filter>input{flex:1 1 145px;width:auto;min-width:0}
+ .main-content .payment-filter>.btn{white-space:nowrap}
+ .main-content .campaign-form,.main-content .promo-form{max-width:960px}
+ .main-content #broadcast-create-form{max-width:960px}
+ .main-content #broadcast-message{min-height:180px}
+ .main-content #broadcast-filter,.main-content #broadcast-scheduled{max-width:460px}
+ .main-content form[action="/tariffs/price-schedule"],.main-content form[action="/tariffs/website-price"]{max-width:900px;margin-top:12px}
+ .main-content form[action="/tariffs/price-schedule"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .main-content form[action="/tariffs/price-schedule"] .form-group{margin-bottom:0}
+ .main-content form[action="/tariffs/price-schedule"] .form-group:first-of-type{grid-column:1/-1}
+ .main-content form[action="/tariffs/price-schedule"]>.btn{grid-column:1/-1;justify-self:start}
+ .main-content .audit-filter{align-items:end}
+ .main-content .audit-filter label{display:grid;gap:5px;font-size:13px}
+ .sidebar{padding:10px 0}
+ .sidebar .logo{padding-bottom:12px;margin-bottom:8px}
+ .sidebar .nav-section{padding:8px 12px 4px}
+ .sidebar .nav-link{padding-block:6px;min-height:30px}
+ .sidebar .sidebar-footer{padding:10px 8px;flex-shrink:0}
+}
+@media(min-width:769px) and (max-width:1050px){
+ .main-content form[action="/tariffs/price-schedule"]{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:769px) and (hover:hover) and (pointer:fine){
+ .main-content .table tbody tr:hover td{background:var(--bg-hover)}
+}
 </style>
 <style>
 @media(max-width:768px){
@@ -1010,7 +1068,7 @@
                 <i class="fas fa-gear"></i> Настройки
             </a>
             <div class="nav-section">Инфраструктура</div>
-            <a class="nav-link {% if request.url.path == '/servers' %}active{% endif %}" href="/servers">
+            <a class="nav-link {% if (request.url.path == '/servers' or request.url.path.startswith('/servers/')) %}active{% endif %}" href="/servers">
                 <i class="fas fa-server"></i> Серверы
             </a>
             <a class="nav-link {% if request.url.path == '/synchronization' %}active{% endif %}" href="/synchronization"><i class="fas fa-sync"></i><span>Синхронизация</span></a>
