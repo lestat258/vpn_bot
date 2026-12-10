@@ -81,7 +81,33 @@ def _source(db,code):
         WHERE s.code=?""",(code,)).fetchone()
 
 
-def _eligibility(db,row,owner):
+def _previous(db,owner):
+    return db.execute("""SELECT id,payment_id,tariff_id,amount_rub,status,telegram_id FROM payments
+        WHERE telegram_id=? AND tariff_id>0 AND amount_rub>0 AND status='pending'
+        ORDER BY id""",(owner,)).fetchall()
+
+
+def _ordinary_unpaid(db,p):
+    # Only independently bound ordinary invoices can coexist with a new-key
+    # campaign. Ambiguous creation, verified fulfillment and promo holds stay blocked.
+    from payment_origin import historical
+    from promo_reservations import registered as promo_registered
+    pid=p["payment_id"]
+    if historical(db,pid) or promo_registered(db,pid) or registered(db,pid):
+        return False
+    if not exists(db,"ordinary_checkout_attempts_v23") or not exists(db,"checkout_terms"):
+        return False
+    if exists(db,"payment_processing") and db.execute(
+            "SELECT 1 FROM payment_processing WHERE payment_id=?",(pid,)).fetchone():
+        return False
+    return bool(db.execute("""SELECT 1 FROM ordinary_checkout_attempts_v23 a JOIN checkout_terms t
+        USING(checkout_id) WHERE a.payment_id=? AND t.payment_id=a.payment_id
+        AND a.state='attached' AND a.telegram_id=? AND t.telegram_id=a.telegram_id
+        AND a.tariff_id=? AND t.tariff_id=a.tariff_id""",
+        (pid,p["telegram_id"],p["tariff_id"])).fetchone())
+
+
+def _eligibility(db,row,owner,previous):
     if not db.execute("SELECT 1 FROM users WHERE telegram_id=? AND is_blocked=0",(owner,)).fetchone():
         return "Акция недоступна для этой учётной записи."
     if open_for(db,owner):
@@ -95,10 +121,10 @@ def _eligibility(db,row,owner):
             return "Лимит участников исчерпан."
     from promo_reservations import has_open
     from promo_first_purchase import first_purchase_reason,exists as has_table
-    # Keep every ambiguous or competing paid checkout out of this offer.
-    if has_open(db,owner) or db.execute("""SELECT 1 FROM payments WHERE telegram_id=?
-        AND tariff_id>0 AND amount_rub>0 AND status='pending' LIMIT 1""",(owner,)).fetchone():
-        return "Сначала завершите или отмените предыдущий счёт."
+    if has_open(db,owner):
+        return "Сначала проверьте предыдущий счёт с промокодом."
+    if previous and (row["audience"]=="new" or not all(_ordinary_unpaid(db,p) for p in previous)):
+        return "Сначала проверьте предыдущий счёт."
     if has_table(db,"ordinary_checkout_attempts_v23") and db.execute("""SELECT 1 FROM ordinary_checkout_attempts_v23
         WHERE telegram_id=? AND state='started' LIMIT 1""",(owner,)).fetchone():
         return "Предыдущий счёт требует сверки."
@@ -124,8 +150,13 @@ def _quote(db,row,owner,now=None):
         _,_,name,days,traffic,ip=snapshot
     except (ValueError,TypeError):
         return {**result,"available":False,"reason":"Условия тарифа изменились. Акция временно недоступна."}
-    reason=_eligibility(db,row,owner)
-    tag=hashlib.sha256(json.dumps([revision(row),name,days,traffic,ip],
+    previous=_previous(db,owner)
+    from promo_reservations import has_open
+    result["previous_count"]=len(previous)
+    result["promo_open"]=has_open(db,owner)
+    reason=_eligibility(db,row,owner,previous)
+    tag=hashlib.sha256(json.dumps([revision(row),name,days,traffic,ip,
+         [p["payment_id"] for p in previous]],
          ensure_ascii=False,separators=(",",":")).encode()).hexdigest()[:16]
     return {**result,"name":name,"traffic_gb":traffic,"ip_limit":ip,
             "tag":tag,"available":reason is None,"reason":reason}
@@ -406,3 +437,41 @@ def completed_campaign(db,payment_id):
 def completed_campaign_for(path,payment_id):
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
         return completed_campaign(db,payment_id)
+
+
+def check_previous(path,owner,provider):
+    """Check at most five owner-bound pending invoices. Never create/cancel
+    a provider payment; synchronize only independently confirmed cancellation."""
+    _owner(owner)
+    from payment_mode import require_provider_mode
+    from promo_reservations import validate_binding
+    from refund_fulfillment import record_canceled
+    from payment_origin import historical
+    from payment_admin_check import provider_state
+    from promo_checkout import payment_link
+    result=[]
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        rows=[dict(p) for p in _previous(db,owner)[:5] if not historical(db,p["payment_id"])]
+    for p in rows:
+        try:
+            payment=provider.find_one(p["payment_id"])
+            require_provider_mode(getattr(payment,"test",None))
+            amount=getattr(payment,"amount",None)
+            data={"id":getattr(payment,"id",None),"status":getattr(payment,"status",None),
+                "paid":getattr(payment,"paid",None),"metadata":getattr(payment,"metadata",None),
+                "amount":{"currency":getattr(amount,"currency",None),"value":getattr(amount,"value",None)}}
+            refunded=getattr(payment,"refunded_amount",None)
+            if refunded is not None:
+                data["refunded_amount"]={"currency":refunded.currency,"value":refunded.value}
+            state,refund=provider_state(p,data)
+            validate_binding(path,p["payment_id"],data["metadata"],amount.value)
+            if state=="canceled" and refund in (None,0) and getattr(payment,"captured_at",None) is None:
+                status=record_canceled(path,p["payment_id"],metadata=data["metadata"],amount=amount.value)
+                state="canceled" if status=="done" else "review"
+            elif state=="succeeded":
+                state="paid"
+            result.append((p["id"],state))
+        except Exception:
+            result.append((p["id"],"review"))
+    return result

@@ -297,3 +297,47 @@ class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
         button=render.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertIn("30 + 30",button.text)
         self.assertEqual(button.callback_data,"campaign_buy_"+offer["source_code"]+"_"+offer["tag"])
+
+
+class PreviousOrdinaryCampaignTests(unittest.TestCase):
+    setUp=CampaignCheckoutTests.setUp
+    sql=CampaignCheckoutTests.sql
+    campaign=CampaignCheckoutTests.campaign
+    row=CampaignCheckoutTests.row
+    publish=CampaignCheckoutTests.publish
+    order=CampaignCheckoutTests.order
+    def previous(self):
+        from order_terms import ensure_schema,bind
+        from promo_first_purchase import begin_ordinary,finish_ordinary
+        begin_ordinary(self.path,"ordinary",1,1)
+        with sqlite3.connect(self.path) as db:
+            ensure_schema(db)
+            db.execute("INSERT INTO checkout_terms(checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit) VALUES('ordinary',1,1,'Месяц',30,0,3)")
+            db.execute("INSERT INTO payments(payment_id,telegram_id,tariff_id,amount_rub,status) VALUES('old-pending',1,1,120,'pending')")
+            bind(db,"ordinary","old-pending")
+            finish_ordinary(db,"ordinary","old-pending")
+
+    def test_existing_unpaid_order_no_longer_blocks_public_campaign(self):
+        self.previous()
+        _,code=self.publish()
+        q=visit(self.path,code,1)
+        self.assertTrue(q["available"],q)
+        self.assertEqual(q["previous_count"],1)
+        provider,row,pid,url=self.order(code)
+        self.assertEqual(self.sql("SELECT payment_id,status FROM payments ORDER BY id"),[("old-pending","pending"),(pid,"pending")])
+        self.assertEqual(self.sql("SELECT duration_days FROM checkout_terms ORDER BY checkout_id"),[(60,),(30,)])
+
+    def test_first_purchase_and_ambiguous_orders_stay_blocked(self):
+        self.previous()
+        _,code=self.publish(audience="new")
+        self.assertFalse(visit(self.path,code,1)["available"])
+        _,public=self.publish()
+        self.sql("INSERT INTO payment_processing(payment_id,payment_state,vpn_state) VALUES('old-pending','verified','processing')")
+        self.assertFalse(visit(self.path,public,1)["available"])
+
+    def test_previous_pending_added_after_offer_invalidates_quote(self):
+        _,code=self.publish()
+        before=visit(self.path,code,1)
+        self.previous()
+        with self.assertRaises(CampaignConflict):
+            reserve(self.path,"a"*64,1,code,before["tag"])
