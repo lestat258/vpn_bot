@@ -23,6 +23,13 @@
 .sync-page .sync-journal td span{min-width:0;text-align:right;overflow-wrap:anywhere}
 }
 @media(max-width:360px){.sync-page .sync-actions,.sync-page .sync-settings{grid-template-columns:minmax(0,1fr)}}
+ .sync-page .sync-state-list{display:grid;gap:0}
+ .sync-page .sync-state-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;border-bottom:1px solid var(--border-color);padding:7px 0}
+ .sync-page .sync-state-row:last-child{border-bottom:0}
+ .sync-page .sync-state-row .badge{white-space:normal;text-align:right}
+ .sync-page .sync-overview p{margin:0;line-height:1.45}
+ .sync-page .sync-counts:empty{display:none}
+ .sync-page .sync-journal td[data-label="Ключ"] span{font-weight:600}
 </style>
 <div class="sync-page">
 <div class="page-header"><h1>Синхронизация</h1></div>
@@ -37,8 +44,12 @@
 <a class="btn btn-secondary w-100 mt-2" href="/synchronization">Отмена</a>
 </div></div>{% endif %}
 <div class="card mb-3"><div class="card-body sync-overview">
-<p>Автоматическая сверка: <strong>{{ 'Включена' if data.config.lifecycle_sync_enabled=='true' else 'Выключена' }}</strong></p>
-<p>Автоисправление: {{ 'Включено' if data.repair_active else 'Выключено' }} · Восстановление: {{ 'Разрешено' if data.recovery_gate else 'Не активировано' }} · Автоочистка: {{ 'Включена' if data.archive_active else 'Выключена' }}</p>
+<div class="sync-state-list">
+<div class="sync-state-row">Автоматическая сверка <span class="badge {{ 'badge-success' if data.config.lifecycle_sync_enabled=='true' else 'badge-secondary' }}">{{ 'Включена' if data.config.lifecycle_sync_enabled=='true' else 'Выключена' }}</span></div>
+<div class="sync-state-row">Автоисправление <span class="badge {{ 'badge-success' if data.repair_active else 'badge-secondary' }}">{{ 'Включено' if data.repair_active else 'Выключено' }}</span></div>
+<div class="sync-state-row">Восстановление <span class="badge {{ 'badge-success' if data.recovery_gate else 'badge-secondary' }}">{{ 'Разрешено' if data.recovery_gate else 'Не активировано' }}</span></div>
+<div class="sync-state-row">Автоочистка <span class="badge {{ 'badge-success' if data.archive_active else 'badge-secondary' }}">{{ 'Включена' if data.archive_active else 'Выключена' }}</span></div>
+</div>
 {% if data.reports.sync %}<p>Последняя проверка: {{ data.reports.sync.created_at }} UTC · {{ data.reports.sync.status|sync_label }}</p>{% endif %}
 <p class="sync-note">Бот управляет своими ключами. Личные клиенты панели не импортируются и не удаляются.</p>
 <div class="sync-actions">
