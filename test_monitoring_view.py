@@ -98,6 +98,31 @@ class MonitorViewTests(unittest.TestCase):
     def test_synchronization_tables_use_mobile_records(self):
         from pathlib import Path
         html=Path("templates/synchronization.html").read_text(encoding="utf-8")
-        self.assertEqual(html.count('class="table mobile-records"'),2)
+        from html.parser import HTMLParser
+        class Tables(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.tables=[]
+            def handle_starttag(self,tag,attrs):
+                if tag=="table":
+                    self.tables.append(set(dict(attrs).get("class","").split()))
+        parsed=Tables()
+        parsed.feed(html)
+        self.assertEqual(len(parsed.tables),2)
+        for classes in parsed.tables:
+            self.assertTrue({"table","mobile-records"} <= classes)
+        self.assertEqual(sum("sync-journal" in classes for classes in parsed.tables),1)
         for label in ("Ключ","Статус","Операция","Время UTC"):
             self.assertIn(f'data-label="{label}"',html)
+
+    def test_synchronization_settings_keep_form_contract(self):
+        from pathlib import Path
+        html=Path("templates/synchronization.html").read_text(encoding="utf-8")
+        for action in ("scan_sync","push","settings"):
+            self.assertIn(f'name="action" value="{action}"',html)
+        self.assertIn('action="/synchronization/confirm"',html)
+        self.assertIn('name="expected"',html)
+        self.assertEqual(html.count('for="sync-{{ k }}"'),2)
+        self.assertIn('<select id="sync-{{ k }}" class="form-control" name="{{ k }}">',html)
+        self.assertIn('<input id="sync-{{ k }}" class="form-control" type="number" name="{{ k }}"',html)
+        self.assertIn('min="{{ lo }}" max="{{ hi }}"',html)
