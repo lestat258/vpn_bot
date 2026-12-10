@@ -163,3 +163,21 @@ class OtherIdleQueues(unittest.TestCase):
         self.assertFalse(monitor.event_work(self.path))
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT delivery FROM system_monitor_events").fetchone(),("attempted",))
+
+
+class RetiredEntrypoints(unittest.TestCase):
+    def test_retired_modules_have_no_import_or_worker_side_effects(self):
+        import ast
+        import runpy
+        root=Path(__file__).resolve().parent
+        for name in ("automation.py","notification_manager.py"):
+            with self.subTest(name=name):
+                path=root/name
+                tree=ast.parse(path.read_text(encoding="utf-8"))
+                self.assertEqual(len(tree.body),2)
+                self.assertIsInstance(tree.body[0],ast.Expr)
+                self.assertIsInstance(tree.body[1],ast.If)
+                self.assertFalse(any(isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) for n in ast.walk(tree)))
+                runpy.run_path(str(path),run_name="retired_import")
+                with self.assertRaisesRegex(SystemExit,"Retired entry point"):
+                    runpy.run_path(str(path),run_name="__main__")
