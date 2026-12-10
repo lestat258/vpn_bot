@@ -19,6 +19,19 @@
 .users-table td[data-label]::before{content:attr(data-label);color:var(--text-secondary);flex-shrink:0;font-size:13px}
 .users-table td code,.users-table td .badge{white-space:nowrap;overflow-wrap:normal}
 .users-table td .btn-group{justify-content:flex-end}
+.users-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-bottom:1px solid var(--border-color)}
+.users-filter label{min-width:0;font-size:13px}
+.users-filter label:nth-of-type(3){grid-column:1/-1}
+.users-filter .form-control{width:100%}
+.users-filter a,.users-filter button{min-width:0}
+.users-filter a[href="/users"]{grid-column:1/-1;justify-self:end}
+.users-table tr{padding:10px 14px}
+.users-table td{padding:4px 0;min-width:0}
+.users-table td[data-label]::before{flex-shrink:1}
+.users-table td code{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.users-table td .badge{white-space:normal;text-align:right}
+.users-pages{justify-content:center;border-top:1px solid var(--border-color)}
+@media(max-width:360px){.users-filter{grid-template-columns:minmax(0,1fr)}}
 }
 </style>
 <div class="page-header">
@@ -127,11 +140,11 @@
                         </td>
                         <td data-label="Действия">
                             <div class="btn-group">
-                                <a href="/users/{{ user[1] }}?{{ list_query }}" class="btn btn-primary btn-sm"><i class="fas fa-eye"></i></a>
+                                <a href="/users/{{ user[1] }}?{{ list_query }}" class="btn btn-primary btn-sm" aria-label="Открыть карточку пользователя"><i class="fas fa-eye"></i></a>
                                 <form method="POST" action="/users/toggle-block/{{ user[1] }}?{{ list_query }}" style="display:inline;">
                                     <input type="hidden" name="csrf" value="{{ block_csrf }}">
                                     <input type="hidden" name="expected" value="{{ 1 if user[6] else 0 }}">
-                                    <button type="submit" class="btn btn-sm {% if user[6] %}btn-success{% else %}btn-danger{% endif %}" onclick="return confirm('Изменить статус блокировки?')">
+                                    <button type="submit" class="btn btn-sm {% if user[6] %}btn-success{% else %}btn-danger{% endif %}" aria-label="{{ 'Разблокировать пользователя' if user[6] else 'Заблокировать пользователя' }}" onclick="return confirm('Изменить статус блокировки?')">
                                         {% if user[6] %}<i class="fas fa-unlock"></i>{% else %}<i class="fas fa-lock"></i>{% endif %}
                                     </button>
                                 </form>

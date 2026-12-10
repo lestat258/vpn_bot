@@ -8,6 +8,12 @@
     .resource-meter[data-level="danger"] > span { background: var(--danger); }
     .resource-meter[data-level="unknown"] > span { width: 0 !important; }
     .dashboard-chart-grid > .card { align-self: start; }
+    @media(max-width:768px){
+      .dashboard-detail-grid .card-body{padding:12px 14px!important}
+      .dashboard-detail-grid .dashboard-metric{padding:4px 0!important}
+      .dashboard-detail-grid .resource-meter{margin-bottom:8px}
+      .dashboard-analytics-link{display:flex;justify-content:space-between!important;width:100%}
+    }
 </style>
 {% macro resource_meter(key, label) %}
     {% set value = metrics.percent[key] %}
@@ -128,7 +134,7 @@
     </div>
 </div>
 
-<p><a href="/analytics">Аналитика оплат и тарифов</a></p>
+<a href="/analytics" class="btn btn-secondary dashboard-analytics-link"><i class="fas fa-chart-line" aria-hidden="true"></i> Аналитика оплат и тарифов <i class="fas fa-chevron-right" aria-hidden="true"></i></a>
 <script>
 (function(){
     let timer, running=false, panelRunning=false;

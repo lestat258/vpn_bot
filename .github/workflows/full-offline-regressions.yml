@@ -31,7 +31,7 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest \
-            test_admin_form_navigation test_promo_archive test_promo_checkout \
+            test_mobile_navigation_layout test_admin_user_list test_admin_focus_policy test_admin_form_navigation test_promo_archive test_promo_checkout \
             test_promo_reservations test_promo_form_navigation test_deposit_form_navigation \
             test_referral_schema test_persistent_navigation test_install_navigation \
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
