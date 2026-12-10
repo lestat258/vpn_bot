@@ -32,6 +32,16 @@
 .ref-program{display:grid;gap:8px}
 .ref-program .ref-line{align-items:center}
 .ref-explanation{margin:0 0 14px;padding:0 4px}
+@media(min-width:769px){
+ .ref-stats.stats-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+ .ref-program{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
+ .ref-program>strong{grid-column:1/-1}
+ .ref-values{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .ref-values>div{border-bottom:1px solid var(--border-color);padding:4px 0}
+}
+@media(min-width:1350px){
+ .ref-values{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
 </style>
 <div class="page-header"><h1>Рефералы</h1><a class="btn btn-secondary" href="/referral-settings">Настройки</a></div>
 <div class="card"><div class="card-body">
