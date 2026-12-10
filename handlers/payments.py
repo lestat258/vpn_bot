@@ -525,6 +525,10 @@ def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
         rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
     if pending:
         rows.append([types.InlineKeyboardButton(text="Проверить акционный счёт",callback_data="campaign_check")])
+    if offer and offer.get("promo_open"):
+        rows.append([types.InlineKeyboardButton(text="Проверить счёт с промокодом",callback_data="promo_pending")])
+    if offer and offer.get("previous_count"):
+        rows.append([types.InlineKeyboardButton(text="Проверить предыдущие счета",callback_data=f"campaign_previous_{offer['source_code']}")])
     rows.append([types.InlineKeyboardButton(text="⬅️ В главное меню",callback_data="back_to_main")])
     return types.InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -546,6 +550,8 @@ async def show_campaign_offer(message,code):
                   f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
                   "Акция на новый отдельный ключ, одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
                   "Для покупки по акции нажмите кнопку именно под этим сообщением. Кнопка «Купить ключ» в главном меню открывает обычные тарифы.")
+            if offer.get("previous_count"):
+                text+="\n\n⚠️ У вас есть неоплаченные обычные счета. Они не входят в акцию и не отменяются автоматически. Оплачивайте только выбранный счёт: если оплатить оба, будут исполнены обе покупки."
         else:
             text=escape(offer["reason"])
     except Exception as exc:
@@ -622,3 +628,32 @@ async def campaign_check(callback:types.CallbackQuery):
           "review":"Не удалось однозначно подтвердить состояние счёта. Обратитесь в поддержку."}[state]
     await render_screen(callback.message,text,
         reply_markup=_campaign_buttons(url=url,amount=amount,pending=state in ("pending","paid","review")))
+
+
+@router.callback_query(F.data.startswith("campaign_previous_"))
+async def campaign_previous(callback:types.CallbackQuery):
+    from marketing_checkout import check_previous
+    from payment_provider import get_yookassa_client
+    import re
+    code=callback.data.removeprefix("campaign_previous_")
+    if not _campaign_current(callback) or not re.fullmatch(r"m_[a-f0-9]{24}",code):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    await callback.answer("Проверяем предыдущие счета")
+    try:
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+        rows=await asyncio.to_thread(check_previous,DB_PATH,callback.from_user.id,provider)
+        labels={"pending":"Ожидает оплаты","canceled":"Отмена подтверждена",
+            "paid":"Оплачен, ожидает исполнения","waiting_for_capture":"Ожидает подтверждения",
+            "review":"Требуется сверка"}
+        text="Предыдущие счета:\n"+"\n".join(f"№{ident}: {labels.get(state,'Требуется сверка')}" for ident,state in rows) if rows else "Нет доступных для проверки неоплаченных счетов."
+        username=(await callback.bot.get_me()).username
+        if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username):
+            raise ValueError("Bot identity unavailable")
+        buttons=_campaign_buttons().inline_keyboard
+        buttons.insert(0,[types.InlineKeyboardButton(text="Вернуться к акции",url=f"https://t.me/{username}?start={code}")])
+    except Exception as exc:
+        logging.warning("Previous checkout lookup failed: %s",type(exc).__name__)
+        text="Не удалось проверить предыдущие счета. Обратитесь в поддержку."
+        buttons=_campaign_buttons().inline_keyboard
+    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
