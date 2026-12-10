@@ -101,5 +101,50 @@ class MobileNavigationTests(unittest.TestCase):
         self.assertNotIn('input.disabled=inherited', self.html)
 
 
+
+    def test_secret_status_does_not_render_saved_values(self):
+        from types import SimpleNamespace
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        env = Environment(loader=FileSystemLoader("templates"),
+                          autoescape=select_autoescape())
+        request = SimpleNamespace(url=SimpleNamespace(path="/settings"), query_params={})
+        fake = "DO_NOT_RENDER_SECRET_VALUE"
+        html = env.get_template("settings.html").render(
+            request=request, settings={"bot_token":fake,"yookassa_secret_key":fake},
+            saved_secrets={"bot_token","yookassa_secret_key"})
+        self.assertNotIn(fake, html)
+        self.assertEqual(html.count('class="secret-state">Сохранено'), 2)
+        for key in ("bot_token","yookassa_secret_key"):
+            self.assertIn(f'data-reveal-secret="secret-{key}"', html)
+            self.assertIn(f'<template id="secret-{key}"><input name="{key}" type="password"', html)
+        tax = env.get_template("tax_settings.html").render(
+            request=request, fiscal={"legacy_flag":False}, csrf="test-csrf",
+            settings={"tax_password":fake}, has_password=True)
+        self.assertNotIn(fake, tax)
+        self.assertIn('class="secret-state">Сохранён', tax)
+        self.assertIn('name="csrf" value="test-csrf"', tax)
+        self.assertIn('data-reveal-secret="secret-tax_password"', tax)
+
+    def test_two_factor_controls_remain_conditional(self):
+        from types import SimpleNamespace
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        env = Environment(loader=FileSystemLoader("templates"),
+                          autoescape=select_autoescape())
+        request = SimpleNamespace(url=SimpleNamespace(path="/2fa"), query_params={})
+        template = env.get_template("two_factor.html")
+        disabled = template.render(request=request, status={"enabled":False})
+        enabled = template.render(request=request, status={"enabled":True})
+        self.assertIn('id="setup-section"', disabled)
+        self.assertIn('id="rotate-password" type="password" autocomplete="current-password"', disabled)
+        self.assertIn('id="enable-btn" onclick="enable2FA()"', disabled)
+        self.assertNotIn('id="disable-section"', disabled)
+        self.assertIn('id="disable-section"', enabled)
+        self.assertIn('id="disable-btn" onclick="disable2FA()"', enabled)
+        self.assertNotIn('id="setup-section"', enabled)
+        self.assertNotIn('id="rotate-password"', enabled)
+        self.assertIn('pattern="[0-9]{6}"', disabled)
+        self.assertIn('pattern="[0-9]{6}"', enabled)
+
+
 if __name__ == "__main__":
     unittest.main()
