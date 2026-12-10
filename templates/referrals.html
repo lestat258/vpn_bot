@@ -15,12 +15,29 @@
 .ref-events{display:grid;gap:8px;padding:12px}
 .ref-event{border-bottom:1px solid var(--border-color);padding:8px 0;overflow-wrap:anywhere}
 @media(max-width:768px){.ref-values{grid-template-columns:repeat(2,minmax(0,1fr))}.ref-filters label{min-width:130px}.ref-stats.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ref-stats .stat-card{padding:10px 6px;min-width:0}}
+@media(max-width:768px){
+ .ref-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 14px}
+ .ref-filters label{min-width:0;font-size:13px}
+ .ref-filters .form-control{width:100%;min-width:0}
+ .ref-stats .stat-card:last-child:nth-child(odd){grid-column:1/-1}
+ .ref-values{gap:8px;margin:10px 0}
+ .ref-values small{font-size:12px;line-height:1.35}
+ .ref-card{padding:12px}
+ .ref-note{font-size:13px;line-height:1.45}
+ .ref-card details{margin-top:8px}
+ .ref-card details summary{padding:8px 0}
+ .ref-pager{justify-content:center}
+}
+@media(max-width:360px){.ref-filters{grid-template-columns:minmax(0,1fr)}}
+.ref-program{display:grid;gap:8px}
+.ref-program .ref-line{align-items:center}
+.ref-explanation{margin:0 0 14px;padding:0 4px}
 </style>
 <div class="page-header"><h1>Рефералы</h1><a class="btn btn-secondary" href="/referral-settings">Настройки</a></div>
 <div class="card"><div class="card-body">
-    <strong>Настройки программы в базе:</strong>
-    Начисление — {{ 'включено' if accrual_requested else 'выключено' }} ·
-    Применение — {{ 'включено' if redemption_requested else 'выключено' }}
+    <div class="ref-program"><strong>Настройки программы в базе</strong>
+    <div class="ref-line">Начисление <span class="badge {{ 'badge-success' if accrual_requested else 'badge-secondary' }}">{{ 'включено' if accrual_requested else 'выключено' }}</span></div>
+    <div class="ref-line">Применение <span class="badge {{ 'badge-success' if redemption_requested else 'badge-secondary' }}">{{ 'включено' if redemption_requested else 'выключено' }}</span></div></div>
     <small class="ref-note">Фактическая работа также зависит от защитных переключателей служб.</small>
 </div></div>
 <div class="card">
@@ -39,7 +56,7 @@
 <div class="stat-card"><div class="number">{{ n|ru_number }}</div><div class="label">{{ label }}</div></div>
 {% endfor %}
 </div>
-<p class="ref-note">Месяц фильтрует начисления и применения. Уровень и баланс отражают текущее состояние. Исторический статус не создаёт бонусные дни. {% if active_tiers %}Уровень зависит от действующих платных подписок; истечение срока не аннулирует ранее начисленные дни.{% endif %} Сводка рассчитана по всем найденным пользователям, не только текущей странице.</p>
+<details class="ref-explanation"><summary>Как считаются показатели</summary><p class="ref-note">Месяц фильтрует начисления и применения. Уровень и баланс отражают текущее состояние. Исторический статус не создаёт бонусные дни. {% if active_tiers %}Уровень зависит от действующих платных подписок; истечение срока не аннулирует ранее начисленные дни.{% endif %} Сводка рассчитана по всем найденным пользователям, не только текущей странице.</p></details>
 <div class="card"><div class="card-header">Пользователи с рефералами · {{ totals.owners|ru_number }}</div>
 <div class="ref-cards">
 {% for r in rows %}
@@ -56,7 +73,7 @@
 <details><summary>Приглашённые пользователи ({{ r.invited|ru_number }})</summary>
 {% for f in r.children %}<div class="ref-friend ref-line"><a href="/users/{{ f.id }}">{{ f.name or f.id }} {% if f.username %}@{{ f.username }}{% endif %}</a><span>{% if active_tiers %}{% if f.paid %}Действующий платящий{% elif f.historical %}Ранее платил · не учитывается в уровне{% else %}Без подтверждения оплаты{% endif %}{% else %}{% if f.legacy %}Исторически платящий{% elif f.paid %}Платящий{% else %}Без подтверждения оплаты{% endif %}{% endif %}</span></div>{% endfor %}
 </details>
-<a href="/referrals?owner={{ r.id }}{% if month %}&amp;month={{ month }}{% endif %}">История пользователя</a>
+<a class="btn btn-secondary btn-sm" href="/referrals?owner={{ r.id }}{% if month %}&amp;month={{ month }}{% endif %}">История пользователя</a>
 </article>
 {% else %}<p class="ref-note">Нет пользователей по выбранным фильтрам.</p>{% endfor %}
 </div>

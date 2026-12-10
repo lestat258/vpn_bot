@@ -5,10 +5,10 @@
     <h2>💬 Тексты бота</h2>
 </div>
 
-<div class="alert alert-info">
+<details class="alert alert-info editor-help"><summary>Правила редактирования сообщений</summary><div>
     <strong>ℹ️</strong> Одно поле = одно сообщение. Поддерживается HTML.
     Показаны действующие сообщения. Переменные в фигурных скобках заменяются актуальными данными. Не удаляйте обязательные переменные. Предпросмотр использует демонстрационные значения, ссылки неактивны. Пустые поля не перезаписывают текст.
-</div>
+</div></details>
 
 {% if validation_error %}<div class="alert alert-danger" role="alert">{{ validation_error }}. Ни одно изменение не сохранено.</div>{% endif %}
 {% if request.query_params.get("saved") == "1" %}<div class="alert alert-success">Тексты сохранены.</div>{% endif %}
@@ -28,12 +28,12 @@
             {% set key = item.key %}
             {% set label = item.label %}
             <details class="message-editor" data-group="{{ group }}" style="border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px">
-                <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div class="mode-switch" role="group" aria-label="Режим редактирования"><button type="button" class="btn visual-toggle" aria-pressed="false">Визуальный</button><button type="button" class="btn html-toggle" aria-pressed="true">HTML</button></div><div class="visual-editor form-control" contenteditable="true" role="textbox" aria-multiline="true" aria-label="{{ label }}" hidden style="white-space:pre-wrap;min-height:180px;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;font-size:16px"></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button><button type="button" class="btn btn-secondary" data-tag="u"><u>Ч</u></button><button type="button" class="btn btn-secondary" data-tag="s"><s>З</s></button><button type="button" class="btn btn-secondary insert-link">Ссылка</button></div>
+                <summary style="font-weight:600;cursor:pointer">{{ label }}</summary><div class="mode-switch" role="group" aria-label="Режим редактирования"><button type="button" class="btn visual-toggle" aria-pressed="false">Визуальный</button><button type="button" class="btn html-toggle" aria-pressed="true">HTML</button></div><div class="visual-editor form-control" contenteditable="true" role="textbox" aria-multiline="true" aria-label="{{ label }}" hidden style="white-space:pre-wrap;min-height:180px;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;font-size:16px"></div><div class="editor-format-tools" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0"><button type="button" class="btn btn-secondary" data-tag="b"><b>Ж</b></button><button type="button" class="btn btn-secondary" data-tag="i"><i>К</i></button><button type="button" class="btn btn-secondary" data-tag="u"><u>Ч</u></button><button type="button" class="btn btn-secondary" data-tag="s"><s>З</s></button><button type="button" class="btn btn-secondary insert-link">Ссылка</button></div>
                 {% if item.protected_header %}<p style="font-size:.9rem">Заголовок добавляется автоматически, чтобы сохранить работу кнопок.</p>{% endif %}
                 {% if item.variables %}<div class="template-vars" style="font-size:.9rem;overflow-wrap:anywhere;margin-bottom:8px">Обязательные переменные:
                     {% for variable in item.variables %}<code>{{ '{' ~ variable ~ '}' }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
                 </div>{% endif %}
-                <div class="btn-group" style="margin-bottom:8px"><button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button></div><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
+                <div class="btn-group editor-actions" style="margin-bottom:8px"><button type="button" class="btn btn-secondary reset-text" style="margin-bottom:8px">Стандартный текст</button><button type="button" class="btn btn-secondary preview-text" style="margin-bottom:8px">Предпросмотр</button></div><div class="message-preview" hidden style="white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin-bottom:8px;border:1px solid var(--border-color);border-radius:10px"></div><textarea name="{{ key }}" class="form-control form-control-lg"
                           rows="10" 
                           style="font-size:1rem; padding:12px;">{{ settings.get(key, '') }}</textarea>
                 
@@ -47,7 +47,21 @@
         </form>
     </div>
 </div>
-<style>.message-editor,.message-editor textarea,.message-editor .visual-editor{min-width:0;max-width:100%;box-sizing:border-box}.message-editor summary{overflow-wrap:anywhere}.message-editor [hidden]{display:none!important}.mode-switch{display:flex;gap:4px;margin:12px 0}.mode-switch .btn{flex:1;min-width:0}.mode-switch .btn[aria-pressed=true]{background:var(--accent);color:#fff;border-color:var(--accent)}</style>
+<style>.message-editor,.message-editor textarea,.message-editor .visual-editor{min-width:0;max-width:100%;box-sizing:border-box}.message-editor summary{overflow-wrap:anywhere}.message-editor [hidden]{display:none!important}.mode-switch{display:flex;gap:4px;margin:12px 0}.mode-switch .btn{flex:1;min-width:0}.mode-switch .btn[aria-pressed=true]{background:var(--accent);color:#fff;border-color:var(--accent)}.editor-help summary{font-weight:600;cursor:pointer}.editor-help div{margin-top:8px;line-height:1.45}
+@media(max-width:768px){
+ .editor-help{font-size:13px}
+ .message-group-heading{margin:16px 0 8px!important}
+ .message-editor{padding:10px!important;margin-bottom:8px!important}
+ .message-editor summary{min-height:44px;padding:8px 0;line-height:1.4}
+ .message-editor:not([open]) summary{padding:10px 0}
+ .editor-format-tools{gap:6px!important}
+ .editor-format-tools .btn{min-width:44px;padding:8px 10px}
+ .editor-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .editor-actions .btn{margin-bottom:0!important;min-width:0}
+ .message-editor .template-vars{font-size:13px!important}
+ form[action="/bot-texts"]>div.mt-4>.btn{width:100%}
+}
+</style>
 <script>
 const messageSearch=document.getElementById("message-search");
 messageSearch.addEventListener("input",()=>{
