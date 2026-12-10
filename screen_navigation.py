@@ -468,7 +468,7 @@ async def _render_command_locked(message,key,text,kwargs,*,force_new=False,check
     return result
 
 
-async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,clean_cancel=False,checkout_payment_id=None,**kwargs):
+async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,clean_cancel=False,checkout_payment_id=None,force_new=False,**kwargs):
     """Open a menu; optionally maintain its separate keyboard and clean the command."""
     key=_key(message,command=True)
     if key is None:
@@ -483,7 +483,7 @@ async def render_command(message,text,*,keyboard=None,refresh_keyboard=False,cle
         # key/receipt/renewal notices. Telegram does not scroll to edited old
         # messages. Keep inline navigation edits, and retire only the old UI.
         fresh_menu = keyboard is not None and getattr(message,"text",None) in MENU_COMMANDS
-        result=await _render_command_locked(message,key,text,kwargs,force_new=added or fresh_menu,checkout_payment_id=checkout_payment_id)
+        result=await _render_command_locked(message,key,text,kwargs,force_new=force_new or added or fresh_menu,checkout_payment_id=checkout_payment_id)
         if clean_cancel and getattr(message,"text",None)=="/cancel":
             try:
                 await message.delete()

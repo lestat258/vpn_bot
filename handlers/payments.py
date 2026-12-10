@@ -519,7 +519,7 @@ async def back_to_renew_select(callback: types.CallbackQuery):
 def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
     rows=[]
     if offer and offer.get("available"):
-        rows.append([types.InlineKeyboardButton(text=f"Купить новый ключ за {rubles(offer['price_kopecks']):.2f} ₽",
+        rows.append([types.InlineKeyboardButton(text=f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽",
             callback_data=f"campaign_buy_{offer['source_code']}_{offer['tag']}")])
     if url:
         rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
@@ -539,12 +539,13 @@ async def show_campaign_offer(message,code):
             text=(f"🎁 <b>{escape(offer['title'])}</b>\n\n"
                   f"{escape(offer['description'])}\n\n"
                   f"Тариф: {escape(offer['name'])}\n"
-                  f"Срок: <b>{offer['paid_days']} + {offer['bonus_days']} дн. в подарок</b>\n"
-                  f"Всего: {offer['paid_days']+offer['bonus_days']} дн.\n"
-                  f"Цена: <b>{rubles(offer['price_kopecks']):.2f} ₽</b>\n"
+                  f"Оплаченный период: {offer['paid_days']} дн.\n"
+                  f"Подарочный период: +{offer['bonus_days']} дн.\n"
+                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {rubles(offer['price_kopecks']):.2f} ₽</b>\n"
                   f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
                   f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
-                  "Акция на новый отдельный ключ, одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.")
+                  "Акция на новый отдельный ключ, одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
+                  "Для покупки по акции нажмите кнопку именно под этим сообщением. Кнопка «Купить ключ» в главном меню открывает обычные тарифы.")
         else:
             text=escape(offer["reason"])
     except Exception as exc:
@@ -553,7 +554,7 @@ async def show_campaign_offer(message,code):
         text="Не удалось проверить условия акции. Попробуйте позже."
     await render_command(message,text,keyboard=get_main_keyboard(message.from_user.id),
         reply_markup=_campaign_buttons(offer=offer,pending=offer.get("open",False)),parse_mode="HTML",
-        disable_web_page_preview=True)
+        disable_web_page_preview=True,force_new=True)
 
 
 def _campaign_current(callback):
@@ -582,8 +583,10 @@ async def campaign_buy(callback:types.CallbackQuery):
         row,pid,url=await asyncio.to_thread(create_campaign_checkout,DB_PATH,provider,
             request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username)
         text=(f"🎁 <b>Акционный счёт</b>\n\n"
-              f"Новый ключ: {row['paid_days']} + {row['bonus_days']} дней\n"
-              f"К оплате: <b>{rubles(row['price_kopecks']):.2f} ₽</b>\n\n"
+              f"Оплаченный период: {row['paid_days']} дн.\n"
+              f"Подарочный период: +{row['bonus_days']} дн.\n"
+              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {rubles(row['price_kopecks']):.2f} ₽</b>\n"
+              "Новый отдельный ключ.\n\n"
               "Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
               "Условия сохраняются, даже если акция завершится.")
         await render_screen(callback.message,text,

@@ -313,7 +313,7 @@ def create_checkout(path,provider,checkout_id,owner,code,tag,username):
         row,name=reserve(path,checkout_id,owner,code,tag)
         payload={"amount":{"value":f"{rubles(row['price_kopecks']):.2f}","currency":"RUB"},
             "confirmation":{"type":"redirect","return_url":f"https://t.me/{username}"},
-            "capture":True,"description":f"VPN {name}"[:128],
+            "capture":True,"description":f"VPN: {row['paid_days']} + {row['bonus_days']} дней (акция), всего {row['paid_days']+row['bonus_days']} дней"[:128],
             "metadata":{k:str(v) for k,v in metadata_for(row).items()}}
         payment=provider.create(payload,checkout_id)
         pid=_provider_fields(payment,row)
@@ -392,3 +392,17 @@ def check_open(path,provider,owner):
             state=record_canceled(path,pid,metadata=payment.metadata,amount=payment.amount.value)
             return ("canceled" if state=="done" else "review"),None,None
         return "review",None,None
+
+
+def completed_campaign(db,payment_id):
+    """Use only the frozen, consumed claim; no inference from tariff or source visits."""
+    if not exists(db,TABLE):
+        return None
+    row=db.execute("""SELECT campaign_id,paid_days,bonus_days FROM marketing_claims
+        WHERE payment_id=? AND state='consumed'""",(payment_id,)).fetchone()
+    return tuple(row) if row else None
+
+
+def completed_campaign_for(path,payment_id):
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        return completed_campaign(db,payment_id)

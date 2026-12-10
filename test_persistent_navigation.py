@@ -295,6 +295,16 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=7)
         user.delete.assert_awaited_once()
 
+    async def test_campaign_deep_link_forces_visible_new_screen(self):
+        nav._save_anchor(self.key,20)
+        nav._save(self.key,21,"text")
+        user=self.message(mid=24,command=True,text="/start m_"+"a"*24,result_id=25)
+        await nav.render_command(user,"Campaign",keyboard=self.keyboard(),force_new=True)
+        self.bot.edit_message_text.assert_not_awaited()
+        user.answer.assert_awaited_once_with("Campaign")
+        self.bot.delete_message.assert_awaited_once_with(chat_id=42,message_id=21)
+        self.assertEqual(nav._read(self.key),(25,"text"))
+
     async def test_switch_menu_opens_at_bottom_and_preserves_keyboard(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
