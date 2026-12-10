@@ -33,6 +33,25 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify release note rejection boundary
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from deploy.sign_test_release import require_release_notes
+          base = "a" * 40
+          def raw(note):
+              return json.dumps({"base": base, "version": "V3410", "changes": [note]}).encode()
+          require_release_notes(raw("я" * 180), base)
+          for note in ("я" * 181, "я" * 190, " bad", "bad\nline", "<bad>"):
+              try:
+                  require_release_notes(raw(note), base)
+              except ValueError:
+                  continue
+              raise SystemExit("Invalid release note accepted")
+          print("OK: 180 accepted; invalid notes rejected")
+          PY
       - name: Rehearse package without release secrets
         id: validate
         env:
