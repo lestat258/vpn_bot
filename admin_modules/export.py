@@ -22,7 +22,7 @@ async def export_excel(request:Request,kind:str):
     async with _lock:
         try:
             if kind=="payments":
-                data=await asyncio.to_thread(payment_report,DB_PATH,selected=p.get("filter","all"),month=p.get("month",""),query=p.get("q",""),period=p.get("period",""),start=p.get("start",""),end=p.get("end",""))
+                data=await asyncio.to_thread(payment_report,DB_PATH,section=p.get("section",""),selected=p.get("filter","all"),month=p.get("month",""),query=p.get("q",""),period=p.get("period",""),start=p.get("start",""),end=p.get("end",""))
             elif kind=="users":
                 data=await asyncio.to_thread(user_report,DB_PATH,status=p.get("status","all"),month=p.get("month",""),query=p.get("q",""))
             else:
