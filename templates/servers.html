@@ -71,7 +71,8 @@
 <p class="server-meta">Нет сохранённых данных телеметрии.</p>
 {% endfor %}
 {% if telemetry|default([]) %}
-<details class="server-meta server-help"><summary>Как учитываются показатели</summary><p>Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3x-ui. Ноды не суммируются. Доступность API не подтверждает работу VPN-туннеля.</p></details>
+<details class="server-meta server-help"><summary>Как учитываются показатели</summary><p>Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3x-ui. Ноды не суммируются.</p></details>
+<p class="server-meta">Доступность API не подтверждает работу VPN-туннеля.</p>
 {% endif %}
 <div class="card">
     <div class="card-header"><strong>Управление панелями · {{ servers|length }}</strong></div>
