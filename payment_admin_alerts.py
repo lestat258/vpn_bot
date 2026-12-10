@@ -68,27 +68,33 @@ def _pending_alerts(db):
                 yield order,category
 
 
-def alert_work(path):
+def _alert_probe(path):
     from purchase_admin_notifications import read_probe, exists
     with read_probe(path) as db:
-        if _recipient(db) is None:
-            return False
+        recipient = _recipient(db)
+        if recipient is None:
+            return None, False
         # Keep lazy schema initialization and earlier detailed-outbox claims.
         if not exists(db,"payment_admin_alerts"):
-            return True
+            return recipient, True
         if exists(db,"payment_review_outbox") and db.execute("""
             SELECT 1 FROM payment_review_outbox o JOIN payments p USING(payment_id)
             WHERE o.state<>'skipped' AND NOT EXISTS(
                 SELECT 1 FROM payment_admin_alerts a WHERE a.order_id=p.id AND a.category='vpn')
             LIMIT 1
         """).fetchone():
-            return True
-        return next(_pending_alerts(db), None) is not None
+            return recipient, True
+        return recipient, next(_pending_alerts(db), None) is not None
+
+
+def alert_work(path):
+    return _alert_probe(path)[1]
 
 
 def claim_alerts(path):
-    if not alert_work(path):
-        return None, []
+    recipient, work = _alert_probe(path)
+    if not work:
+        return recipient, []
     with transaction(path) as db:
         recipient = _recipient(db)
         if recipient is None:
