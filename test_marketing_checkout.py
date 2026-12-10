@@ -262,6 +262,12 @@ class CampaignCheckoutTests(unittest.TestCase):
             self.assertEqual(award.call_args.args[2],30)
         self.assertEqual(vpn.create_count,1)
         self.assertEqual(vpn.create_args["days"],60)
+        self.assertIn("30 + 30 дней = 60 дней",notice.await_args.args[1])
+        from purchase_admin_notifications import message
+        with sqlite3.connect(self.path) as db:
+            card=message(db,(pid,1,1,12000,7,"new_key",60,"sent"))
+        self.assertIn("Акция №",card)
+        self.assertIn("30 + 30 дней = 60 дней",card)
         self.assertEqual(self.sql("SELECT duration_days FROM purchase_admin_outbox"),[(60,)])
         self.assertEqual(self.row(cid)["stats"]["fulfilled"],1)
         self.assertEqual(self.row(cid)["stats"]["revenue_kopecks"],12000)
@@ -269,3 +275,25 @@ class CampaignCheckoutTests(unittest.TestCase):
         self.assertEqual(self.row(cid)["stats"]["refunded"],1)
         self.assertEqual(self.row(cid)["stats"]["revenue_kopecks"],0)
         self.assertFalse(visit(self.path,code,1)["available"])
+
+
+class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
+    async def test_offer_is_fresh_explicit_and_never_creates_payment(self):
+        from aiogram import types
+        from html import escape
+        from balance_ledger import rubles
+        from test_renewal_checkout import load_functions
+        import screen_navigation
+        offer={"available":True,"open":False,"title":"Test","description":"Bonus",
+            "name":"Месяц","paid_days":30,"bonus_days":30,"price_kopecks":12000,
+            "traffic_gb":0,"ip_limit":3,"source_code":"m_"+"a"*24,"tag":"b"*16}
+        env=load_functions("handlers/payments.py",{"_campaign_buttons","show_campaign_offer"},
+            dict(types=types,rubles=rubles,escape=escape,asyncio=asyncio,DB_PATH="unused",
+            get_main_keyboard=Mock(return_value=None)))
+        with patch("marketing_checkout.visit",return_value=offer),patch.object(screen_navigation,"render_command",new_callable=AsyncMock) as render:
+            await env["show_campaign_offer"](SimpleNamespace(from_user=SimpleNamespace(id=1)),offer["source_code"])
+        self.assertTrue(render.await_args.kwargs["force_new"])
+        self.assertIn("Итого: 60 дней за 120.00 ₽",render.await_args.args[1])
+        button=render.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertIn("30 + 30",button.text)
+        self.assertEqual(button.callback_data,"campaign_buy_"+offer["source_code"]+"_"+offer["tag"])

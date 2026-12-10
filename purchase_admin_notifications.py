@@ -94,9 +94,15 @@ def message(db,row):
     money=f"{rubles(amount):.2f}".replace(".",",")
     status="Ключ выдан" if action=="new_key" else "Ключ продлён"
     delivered="Карточка отправлена клиенту" if card=="sent" else "Отправка карточки клиенту не подтверждена"
+    from marketing_checkout import completed_campaign
+    campaign=completed_campaign(db,pid)
+    campaign_line=""
+    if campaign:
+        cid,paid,bonus=campaign
+        campaign_line=f"Акция №{cid}: {paid} + {bonus} дней = {paid+bonus} дней (подарок {bonus} дн.)\n"
     return (f"{heading(title,'success')}\n\nПользователь: {escape(name)}\n"
             f"Оплата: <b>{money} ₽</b>\nТариф: {escape(tariff_name)} · {days} дн.\n"
-            f"Заказ: №{escape(str(order)[:100])}\nКлюч: {key_name}\n\n"
+            f"{campaign_line}Заказ: №{escape(str(order)[:100])}\nКлюч: {key_name}\n\n"
             f"{status}. {delivered}.")
 
 
