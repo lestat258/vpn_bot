@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vpn4us-test-signing
+  group: ${{ github.event_name == 'pull_request' && format('vpn4us-test-preflight-pr-{0}', github.event.pull_request.number) || 'vpn4us-test-signing' }}
   cancel-in-progress: false
 jobs:
   preflight:
@@ -37,7 +37,7 @@ jobs:
         id: validate
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: python3 deploy/release_preflight.py test
+        run: python3 deploy/release_preflight.py test --rehearse-published
   sign:
     needs: preflight
     if: github.event_name == 'push' && needs.preflight.outputs.publish == 'true' && github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
