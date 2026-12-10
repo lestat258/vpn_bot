@@ -184,6 +184,45 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(report["subscriptions"],[])
         self.assertFalse(self.posts())
 
+    def test_hold_classification_uses_one_connection(self):
+        from lifecycle_sync import local_hold_status
+        from expired_key_restore import ensure_schema as ensure_archive
+        with sqlite3.connect(self.path) as db:
+            ensure_archive(db)
+            db.execute("""INSERT INTO expired_key_archives
+                (subscription_id,telegram_id,server_id,original_end,client_json,inbound_ids_json,used_bytes,state)
+                VALUES(1,10,2,?,'{}','[]',0,'archived')""",(self.end,))
+        with patch("lifecycle_sync.sqlite3.connect",wraps=sqlite3.connect) as connect:
+            self.assertEqual(local_hold_status(self.path,1,"MATCH_MANAGED"),"EXPIRED_ARCHIVED")
+            self.assertEqual(connect.call_count,1)
+        for state,expected in (("archiving","ARCHIVE_IN_PROGRESS"),("restoring","RESTORE_IN_PROGRESS"),
+                               ("review","ARCHIVE_REVIEW"),("restored","MATCH_MANAGED")):
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE expired_key_archives SET state=?",(state,))
+            self.assertEqual(local_hold_status(self.path,1,"MATCH_MANAGED"),expected)
+
+    def test_refund_hold_precedes_archive_and_blocks_cycle(self):
+        from lifecycle_sync import local_hold_status
+        from expired_key_restore import ensure_schema as ensure_archive
+        from refund_access import DDL
+        with sqlite3.connect(self.path) as db:
+            ensure_archive(db)
+            db.execute("""INSERT INTO expired_key_archives
+                (subscription_id,telegram_id,server_id,original_end,client_json,inbound_ids_json,used_bytes,state)
+                VALUES(1,10,2,?,'{}','[]',0,'archived')""",(self.end,))
+            db.execute(DDL)
+            db.execute("INSERT INTO refunded_subscription_access VALUES('refund',1,?,'done')",(self.end,))
+        self.assertEqual(local_hold_status(self.path,1,"MATCH_MANAGED"),"REFUND_HELD")
+        report=run_cycle(self.path,self.factory)
+        self.assertEqual(report["counts"],{"REFUND_HELD":1})
+        self.assertFalse(self.posts())
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM refunded_subscription_access")
+            db.execute("ALTER TABLE payment_processing ADD COLUMN subscription_id INTEGER")
+            db.execute("ALTER TABLE payment_processing ADD COLUMN refund_state TEXT")
+            db.execute("INSERT INTO payment_processing(payment_id,vpn_state,subscription_id,refund_state) VALUES('refund','done',1,'full_done')")
+        self.assertEqual(local_hold_status(self.path,1,"MATCH_MANAGED"),"REFUND_HELD")
+
     def test_pending_payment_blocks(self):
         with sqlite3.connect(self.path) as db:db.execute("INSERT INTO payments VALUES('p',10,1,'pending')")
         with self.assertRaises(ValueError):self.one(True)

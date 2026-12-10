@@ -263,3 +263,58 @@ class VisibilityTests(unittest.TestCase):
             self.assertTrue(next(i for i in self.view()["inbounds"] if i["id"]==3)["eligible"])
 
 
+
+
+class WebInboundRefreshTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from urllib.parse import urlencode
+        from fastapi import HTTPException
+        from fastapi.responses import RedirectResponse
+        from test_renewal_checkout import load_functions
+        self.HTTPException=HTTPException
+        self.view={"revision":"current","dynamic":True,"inbounds":[{"id":5,"eligible":True},{"id":6,"eligible":False}]}
+        self.inventory=Mock(return_value=self.view)
+        self.cycle=Mock(return_value=dict(status="OK",added=2,already=3,skipped=1,review=0))
+        self.audit=Mock()
+        self.auth=Mock(return_value=True)
+        for path,mock in (("inbound_visibility.inventory",self.inventory),("lifecycle_sync.run_cycle",self.cycle)):
+            p=patch(path,mock)
+            p.start()
+            self.addCleanup(p.stop)
+        self.env=load_functions("admin_modules/servers.py",{"refresh_selected_inbound"},dict(
+            Request=object,Form=lambda value:value,asyncio=asyncio,RedirectResponse=RedirectResponse,
+            DB_PATH="isolated-test",check_auth=self.auth,log_admin_action=self.audit,urlencode=urlencode))
+        self.request=SimpleNamespace(cookies={"vpn_bot_inbound_csrf":"token"})
+
+    async def invoke(self,iid=5,csrf="token",revision="current"):
+        return await self.env["refresh_selected_inbound"](self.request,2,csrf=csrf,inbound_id=iid,revision=revision)
+
+    async def test_only_selected_inbound_is_synchronized(self):
+        from urllib.parse import parse_qs,urlsplit
+        response=await self.invoke()
+        self.assertEqual(response.status_code,303)
+        self.cycle.assert_called_once_with("isolated-test",membership_target=(2,5))
+        self.inventory.assert_called_once_with("isolated-test",2)
+        query=parse_qs(urlsplit(response.headers["location"]).query)
+        self.assertIn("добавлено 2",query["refresh_result"][0])
+        self.assertIn("уже подключено 3",query["refresh_result"][0])
+
+    async def test_stale_hidden_missing_and_disabled_never_write(self):
+        for iid,revision in ((5,"old"),(6,"current"),(99,"current")):
+            await self.invoke(iid=iid,revision=revision)
+        self.view["dynamic"]=False
+        await self.invoke()
+        self.cycle.assert_not_called()
+
+    async def test_auth_and_csrf_required(self):
+        with self.assertRaises(self.HTTPException) as error:
+            await self.invoke(csrf="wrong")
+        self.assertEqual(error.exception.status_code,403)
+        self.auth.return_value=False
+        response=await self.invoke()
+        self.assertEqual(response.status_code,303)
+        self.inventory.assert_not_called()
+        self.cycle.assert_not_called()

@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from tax_fulfillment import transaction
 from payment_origin import native_sql
+from admin_notice_format import heading
 
 LOG = logging.getLogger(__name__)
 LABELS = {
@@ -90,7 +91,7 @@ async def drain_alerts(path, *, sender=None):
     for order_id,category in alerts:
         try:
             await asyncio.wait_for((sender or send)(recipient,
-                f"⚠️ VPN4US Admin\nЗаказ №{order_id}\n{LABELS[category]}: требуется внимание.\nОткройте раздел «Оплаты»."),30)
+                f"{heading('Оплата требует внимания','warning')}\n\nЗаказ №{order_id}\n{LABELS[category]}: требуется внимание.\nОткройте раздел «Оплаты»."),30)
         except Exception as exc:
             LOG.warning("Admin alert delivery not confirmed: %s",type(exc).__name__)
             state = "unconfirmed"
