@@ -216,6 +216,8 @@ def change_state(path,campaign_id,expected,target,*,now=None):
             from tariff_schedule import check_checkout
             check_checkout(db,row["tariff_id"],row["price_kopecks"])
             catalog_snapshot(db,row)
+            if not bot_username(db):
+                raise ValueError("Имя запущенного Telegram-бота не подтверждено")
             if not db.execute("SELECT 1 FROM marketing_sources WHERE campaign_id=? LIMIT 1",(campaign_id,)).fetchone():
                 raise ValueError("Добавьте хотя бы один источник")
         db.execute("UPDATE marketing_campaigns SET state=? WHERE id=?",(target,campaign_id))
@@ -332,3 +334,32 @@ def campaign_stats(db,campaign_id,code=None):
         JOIN payment_processing j USING(payment_id) WHERE """+scope,params).fetchone()
     result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue)
     return result
+
+
+def broadcast_prefill(path,code):
+    """Read-only handoff to the normal broadcast composer, not a send."""
+    if not isinstance(code,str) or not re.fullmatch(r"m_[a-f0-9]{24}",code):
+        raise ValueError("Некорректный источник акции")
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        if not exists(db):
+            raise ValueError("Акция не найдена")
+        row=db.execute("""SELECT c.*,s.code FROM marketing_campaigns c JOIN marketing_sources s
+            ON s.campaign_id=c.id WHERE s.code=?""",(code,)).fetchone()
+        username=bot_username(db)
+        if not row or effective_state(row) not in ("active","scheduled") or not username:
+            raise ValueError("Акция или ссылка недоступна")
+        from tariff_schedule import check_checkout
+        check_checkout(db,row["tariff_id"],row["price_kopecks"])
+        catalog_snapshot(db,row)
+        from html import escape
+        from balance_ledger import rubles
+        start=datetime.fromisoformat(row["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
+        end=(datetime.fromisoformat(row["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
+        message=(f"🎁 <b>{escape(row['title'])}</b>\n\n"
+                 f"{escape(row['description'])}\n\n"
+                 f"{row['paid_days']} + {row['bonus_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b>.\n"
+                 f"Новый ключ. Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
+        return {"message":message,"button":("Участвовать в акции",f"https://t.me/{username}?start={code}"),
+                "kind":{"all":"all","new":"never","existing":"paid"}[row["audience"]],
+                "notice":"Черновик рассылки по акции. Проверьте получателей и время отправки. Отправка только после подтверждения; условия проверяются при открытии ссылки."}
