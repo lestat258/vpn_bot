@@ -519,7 +519,9 @@ async def back_to_renew_select(callback: types.CallbackQuery):
 def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
     rows=[]
     if offer and offer.get("available"):
-        rows.append([types.InlineKeyboardButton(text=f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽",
+        label=(f"🎁 −{offer['discount_percent']}% · {offer['paid_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽"
+               if offer.get("discount_percent") else f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽")
+        rows.append([types.InlineKeyboardButton(text=label,
             callback_data=f"campaign_buy_{offer['source_code']}_{offer['tag']}")])
     if url:
         rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
@@ -540,11 +542,15 @@ async def show_campaign_offer(message,code):
     try:
         offer=await asyncio.to_thread(visit,DB_PATH,code,message.from_user.id)
         if offer["available"]:
+            from marketing_schema import percent,list_price
+            discount=percent(offer)
+            terms=(f"Срок: {offer['paid_days']} дн.\nОбычная цена: {rubles(list_price(offer)):.2f} ₽\n"
+                   f"Скидка: {discount}% · Экономия: {rubles(list_price(offer)-offer['price_kopecks']):.2f} ₽\n"
+                   if discount else f"Оплаченный период: {offer['paid_days']} дн.\nПодарочный период: +{offer['bonus_days']} дн.\n")
             text=(f"🎁 <b>{escape(offer['title'])}</b>\n\n"
                   f"{escape(offer['description'])}\n\n"
                   f"Тариф: {escape(offer['name'])}\n"
-                  f"Оплаченный период: {offer['paid_days']} дн.\n"
-                  f"Подарочный период: +{offer['bonus_days']} дн.\n"
+                  f"{terms}"
                   f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {rubles(offer['price_kopecks']):.2f} ₽</b>\n"
                   f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
                   f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
@@ -588,9 +594,13 @@ async def campaign_buy(callback:types.CallbackQuery):
         provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
         row,pid,url=await asyncio.to_thread(create_campaign_checkout,DB_PATH,provider,
             request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username)
+        from marketing_schema import percent,list_price
+        discount=percent(row)
+        terms=(f"Срок: {row['paid_days']} дн.\nОбычная цена: {rubles(list_price(row)):.2f} ₽\n"
+               f"Скидка: {discount}% · Экономия: {rubles(list_price(row)-row['price_kopecks']):.2f} ₽\n"
+               if discount else f"Оплаченный период: {row['paid_days']} дн.\nПодарочный период: +{row['bonus_days']} дн.\n")
         text=(f"🎁 <b>Акционный счёт</b>\n\n"
-              f"Оплаченный период: {row['paid_days']} дн.\n"
-              f"Подарочный период: +{row['bonus_days']} дн.\n"
+              f"{terms}"
               f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {rubles(row['price_kopecks']):.2f} ₽</b>\n"
               "Новый отдельный ключ.\n\n"
               "Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "

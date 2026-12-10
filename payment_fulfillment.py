@@ -165,8 +165,13 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
         from marketing_checkout import completed_campaign_for
         campaign=await asyncio.to_thread(completed_campaign_for,db_path,payment_id)
         if campaign:
-            _,paid,bonus=campaign
-            text+=f"\n\n🎁 <b>Акция: {paid} + {bonus} дней = {paid+bonus} дней</b>\nОплачено: {paid} дн. · В подарок: {bonus} дн."
+            from marketing_schema import percent,list_price
+            from balance_ledger import rubles
+            paid,bonus=campaign["paid_days"],campaign["bonus_days"]
+            if percent(campaign):
+                text+=f"\n\n🎁 <b>Акция: скидка {percent(campaign)}%</b>\n{paid} дн. за {rubles(campaign['price_kopecks']):.2f} ₽ вместо {rubles(list_price(campaign)):.2f} ₽"
+            else:
+                text+=f"\n\n🎁 <b>Акция: {paid} + {bonus} дней = {paid+bonus} дней</b>\nОплачено: {paid} дн. · В подарок: {bonus} дн."
         if notifier is None:
             await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
         else:

@@ -2,6 +2,7 @@
 {% block content %}
 <style>
 .campaign-form .form-group label{display:block}
+.campaign-form [hidden]{display:none!important}
 .campaign-form .form-control{min-width:0;width:100%}
 .campaign-form .campaign-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .campaign-form .campaign-note{font-size:.875rem;line-height:1.45;margin:4px 0 12px}
@@ -24,9 +25,9 @@
 </style>
 <div class="page-header"><h1><i class="fas fa-gift"></i> Маркетинговые акции</h1></div>
 <details class="text-muted" style="margin-bottom:16px"><summary>Как работают акции</summary>
-<p>Создайте черновик, добавьте источники и опубликуйте. Участник открывает индивидуальную ссылку источника и явно подтверждает покупку нового ключа. Подарочные дни включаются в срок после подтверждённой оплаты; они не увеличивают реферальное вознаграждение. Сохранённые промокоды не расходуются. Обычные тарифы и автопродление не меняются. Подтверждённо созданные обычные неоплаченные счета не блокируют акции для всех или ранее плативших пользователей; клиент предупреждается о независимых счетах. Для первой покупки и незавершённых промокодов защита сохраняется.</p>
+<p>Создайте черновик, добавьте источники и опубликуйте. Участник открывает индивидуальную ссылку источника и явно подтверждает покупку нового ключа. Подарочные дни включаются в срок после подтверждённой оплаты; они не увеличивают реферальное вознаграждение. Скидка уменьшает стоимость, но не срок выбранного тарифа. Сохранённые промокоды не расходуются. Обычные тарифы и автопродление не меняются. Подтверждённо созданные обычные неоплаченные счета не блокируют акции для всех или ранее плативших пользователей; клиент предупреждается о независимых счетах. Для первой покупки и незавершённых промокодов защита сохраняется.</p>
 <p>Один участник на акцию. Лимит включает зарезервированные счета. Место освобождается только после подтверждённой отмены. Приостановка, завершение или изменение цены не отменяют уже выставленные счета. Новые счета не создаются при изменении условий тарифа; подготовьте актуальную копию акции. Даты — МСК.</p>
-<p>В этом выпуске доступны акции с подарочными днями на новый ключ. Скидки по-прежнему оформляются в разделе промокодов.</p></details>
+<p>Выберите один вид акции: подарочные дни или скидка от цены тарифа (1–90%). Они не суммируются друг с другом и с промокодами. В этом выпуске — новый ключ, не продление.</p></details>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 {% if request.query_params.get("saved")=="1" %}<div class="alert alert-info">Черновик сохранён.</div>{% endif %}
 {% if request.query_params.get("source")=="1" %}<div class="alert alert-info">Источник сохранён. Код ещё не активен.</div>{% endif %}
@@ -42,7 +43,12 @@
 <div class="form-group"><label for="end">Последний день включительно (МСК)</label><input id="end" type="date" name="end" class="form-control" required value="{{ form.get('end','') }}"></div></div>
 <div class="form-group"><label for="tariff">Оплачиваемый тариф</label><select id="tariff" name="tariff_id" class="form-control" required><option value="">Выберите тариф</option>
 {% for t in tariffs %}<option value="{{ t.id }}" data-days="{{ t.duration_days }}" data-price="{{ t.price_rub }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
-<div class="campaign-pair"><div class="form-group"><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" required value="{{ form.get('bonus_days','30') }}"></div>
+{% set discount_mode=form.get('offer_type')=='discount' or (not form.get('offer_type') and form.get('discount_percent','0') not in ('','0')) %}
+<div class="form-group"><label for="offer-type">Вид акции</label><select id="offer-type" name="offer_type" class="form-control">
+<option value="bonus"{% if not discount_mode %} selected{% endif %}>Подарочные дни</option>
+<option value="discount"{% if discount_mode %} selected{% endif %}>Скидка на тариф</option></select></div>
+<div class="campaign-pair"><div class="form-group" id="bonus-field"{% if discount_mode %} hidden{% endif %}><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" {% if discount_mode %}disabled{% else %}required{% endif %} value="{{ form.get('bonus_days','30') if form.get('bonus_days','30') not in ('','0') else '30' }}"></div>
+<div class="form-group" id="discount-field"{% if not discount_mode %} hidden{% endif %}><label for="discount">Скидка, %</label><input id="discount" type="number" min="1" max="90" name="discount_percent" class="form-control" {% if discount_mode %}required{% else %}disabled{% endif %} value="{{ form.get('discount_percent','20') if form.get('discount_percent','20') not in ('','0') else '20' }}"></div>
 <div class="form-group"><label for="audience">Аудитория</label><select id="audience" name="audience" class="form-control">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if form.get('audience','all')==value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
 <div class="form-group"><label for="max-uses">Общий лимит участников (необязательно)</label><input id="max-uses" type="number" min="1" max="100000" name="max_uses" class="form-control" placeholder="Без лимита" value="{{ form.get('max_uses','') }}"></div>
@@ -57,7 +63,7 @@
 <p><span class="badge badge-{{ 'success' if c.effective_state=='active' else 'secondary' if c.effective_state in ('ended','expired') else 'warning' }}">{{ {'draft':'Черновик','active':'Активна','scheduled':'Запланирована','paused':'Приостановлена','ended':'Завершена','expired':'Срок истёк'}.get(c.effective_state,'Неизвестно') }}</span></p>
 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>
 <p>{{ c.start_display }} – {{ c.end_display }} (МСК)</p>
-<p><strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong> · тариф #{{ c.tariff_id }}</p>
+<p>{% if c.discount_percent %}<strong>Скидка {{ c.discount_percent }}% · {{ c.paid_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong><br><span class="text-muted">Обычная цена: {{ "%.2f"|format(c.list_price_kopecks/100) }} ₽ · экономия {{ "%.2f"|format((c.list_price_kopecks-c.price_kopecks)/100) }} ₽</span>{% else %}<strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong>{% endif %} · тариф #{{ c.tariff_id }}</p>
 <p>{{ audiences[c.audience] }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
 <div class="campaign-stats">
 {% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Ключи выданы'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
@@ -100,14 +106,27 @@
 {% else %}<div class="card"><div class="card-body">Черновиков пока нет.</div></div>{% endfor %}
 <script>
 (function(){
- const tariff=document.getElementById("tariff"),bonus=document.getElementById("bonus"),preview=document.getElementById("campaign-preview");
+ const tariff=document.getElementById("tariff"),bonus=document.getElementById("bonus"),discount=document.getElementById("discount"),kind=document.getElementById("offer-type"),preview=document.getElementById("campaign-preview");
  function refresh(){
-  const item=tariff.options[tariff.selectedIndex],days=Number(item&&item.dataset.days),extra=Number(bonus.value);
-  preview.textContent=days>0&&Number.isInteger(extra)&&extra>0&&extra<=365
-   ? "Предложение: "+days+" + "+extra+" дней в подарок = "+(days+extra)+" дней за "+item.dataset.price+" ₽. Новый ключ."
-   : "Выберите тариф и подарочные дни для предпросмотра.";
+  const discounted=kind.value==="discount";
+  document.getElementById("bonus-field").hidden=discounted;
+  document.getElementById("discount-field").hidden=!discounted;
+  bonus.disabled=discounted;bonus.required=!discounted;
+  discount.disabled=!discounted;discount.required=discounted;
+  const item=tariff.options[tariff.selectedIndex],days=Number(item&&item.dataset.days),extra=Number(bonus.value),pct=Number(discount.value);
+  const base=Math.round(Number(item&&item.dataset.price)*100);
+  if(discounted){
+   const payable=Math.floor((base*(100-pct)+50)/100);
+   preview.textContent=days>0&&Number.isInteger(pct)&&pct>=1&&pct<=90&&payable>0&&payable<base
+    ? "Предложение: "+days+" дней за "+(payable/100).toFixed(2)+" ₽ вместо "+(base/100).toFixed(2)+" ₽. Скидка "+pct+"%, экономия "+((base-payable)/100).toFixed(2)+" ₽. Новый ключ."
+    : "Выберите тариф и скидку для предпросмотра.";
+  }else{
+   preview.textContent=days>0&&Number.isInteger(extra)&&extra>0&&extra<=365&&days+extra<=3660
+    ? "Предложение: "+days+" + "+extra+" дней в подарок = "+(days+extra)+" дней за "+item.dataset.price+" ₽. Новый ключ."
+    : "Выберите тариф и подарочные дни для предпросмотра.";
+  }
  }
- tariff.addEventListener("change",refresh);bonus.addEventListener("input",refresh);refresh();
+ tariff.addEventListener("change",refresh);bonus.addEventListener("input",refresh);discount.addEventListener("input",refresh);kind.addEventListener("change",refresh);refresh();
  for(const button of document.querySelectorAll(".campaign-copy")){
   button.addEventListener("click",async()=>{
    try{await navigator.clipboard.writeText(button.dataset.link);button.textContent="Скопировано";}
