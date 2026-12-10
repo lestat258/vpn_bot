@@ -146,5 +146,44 @@ class MobileNavigationTests(unittest.TestCase):
         self.assertIn('pattern="[0-9]{6}"', enabled)
 
 
+
+    def test_inbound_cards_keep_visibility_and_refresh_safety(self):
+        from types import SimpleNamespace
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        env = Environment(loader=FileSystemLoader("templates"),
+                          autoescape=select_autoescape())
+        request = SimpleNamespace(url=SimpleNamespace(path="/servers/inbounds/7"), query_params={})
+        node = dict(remark="<fixture>", tag="lab", enabled=True, hidden=False,
+                    clients_total=0, id=1, protocol="vless", port=443,
+                    eligible=True, confirmation="Fixture confirmation", reason=None)
+        hidden = dict(node, id=2, remark="Hidden", hidden=True, eligible=False,
+                      clients_total=None)
+        blocked = dict(node, id=3, remark="Blocked", enabled=False, eligible=False,
+                       reason="Fixture reason")
+        template = env.get_template("server_inbounds.html")
+        args = dict(request=request, server={"id":7,"name":"Fixture panel"},
+                    csrf="fixture-csrf")
+        html = template.render(**args, visibility=dict(dynamic=True,revision="fixture-rev",
+                              inbounds=[node,hidden,blocked]))
+        self.assertIn('id="mobileMenuBar"', html)
+        self.assertEqual(html.count('<details class="inbound-item">'),3)
+        self.assertIn("&lt;fixture&gt;",html)
+        self.assertIn("Клиентов: 0",html)
+        self.assertIn("Клиентов: не подтверждено",html)
+        self.assertEqual(html.count('action="/servers/inbounds/7/refresh"'),1)
+        self.assertEqual(html.count('action="/servers/inbounds/7/visibility"'),2)
+        self.assertEqual(html.count('name="csrf" value="fixture-csrf"'),3)
+        self.assertEqual(html.count('name="revision" value="fixture-rev"'),3)
+        self.assertIn('name="target" value="hide"',html)
+        self.assertIn('name="target" value="show"',html)
+        self.assertIn('data-confirm="Fixture confirmation"',html)
+        self.assertIn("Fixture reason",html)
+        inactive = template.render(**args, visibility=dict(dynamic=False,revision="fixture-rev",inbounds=[node]))
+        self.assertNotIn('action="/servers/inbounds/7/refresh"',inactive)
+        unavailable = template.render(**args, visibility=None)
+        self.assertNotIn('action="/servers/inbounds/7/',unavailable)
+        self.assertIn("Изменения заблокированы",unavailable)
+
+
 if __name__ == "__main__":
     unittest.main()
