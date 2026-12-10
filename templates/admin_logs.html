@@ -2,16 +2,16 @@
 
 {% block content %}
 <div class="page-header">
-    <h2>📋 Логи администраторов</h2>
+    <h2>📋 Журнал действий</h2>
 </div>
 
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
         <span>📋 История действий</span>
-        <span class="badge bg-secondary">{{ logs|length|ru_number }} записей</span>
+        <span class="badge badge-secondary">{{ logs|length|ru_number }} записей</span>
     </div>
     <div class="card-body p-0">
-<form method="get" action="/admin-logs" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px" data-auto-filter>
+<form method="get" action="/admin-logs" class="audit-filter" style="display:flex;flex-wrap:wrap;gap:12px;padding:14px" data-auto-filter>
 <label>Действие <select name="action" class="form-control"><option value="">Все</option>{% for item in actions %}<option value="{{ item }}" {% if item == action %}selected{% endif %}>{{ {'login':'Вход','logout':'Выход','create_backup':'Создание копии','settings':'Настройки','edit_texts':'Тексты бота','change_credentials':'Логин и пароль'}.get(item,item) }}</option>{% endfor %}</select></label>
 <label>С даты (МСК) <input name="start" type="date" value="{{ start }}" class="form-control"></label>
 <label>По дату (МСК) <input name="end" type="date" value="{{ end }}" class="form-control"></label>
@@ -38,17 +38,17 @@
                         <td data-label="Админ"><strong>{{ log[1] }}</strong></td>
                         <td data-label="Действие">
                             {% if 'login' in log[2] %}
-                                <span class="badge bg-success">Вход</span>
+                                <span class="badge badge-success">Вход</span>
                             {% elif 'logout' in log[2] %}
-                                <span class="badge bg-secondary">Выход</span>
+                                <span class="badge badge-secondary">Выход</span>
                             {% elif 'delete' in log[2] %}
-                                <span class="badge bg-danger">Удаление</span>
+                                <span class="badge badge-danger">Удаление</span>
                             {% elif 'add' in log[2] %}
-                                <span class="badge bg-primary">Добавление</span>
+                                <span class="badge badge-info">Добавление</span>
                             {% elif 'change' in log[2] or 'edit' in log[2] or 'save' in log[2] %}
-                                <span class="badge bg-warning text-dark">Изменение</span>
+                                <span class="badge badge-warning">Изменение</span>
                             {% else %}
-                                <span class="badge bg-info text-dark">{{ {'create_backup':'Создание копии','settings':'Настройки'}.get(log[2],log[2]) }}</span>
+                                <span class="badge badge-info">{{ {'create_backup':'Создание копии','settings':'Настройки'}.get(log[2],log[2]) }}</span>
                             {% endif %}
                         </td>
                         <td data-label="Детали">
@@ -71,7 +71,7 @@
         </div>
     </div>
 </div>
-<style>@media(max-width:768px){.audit-row td{padding-top:5px!important;padding-bottom:5px!important}} .audit-row[hidden]{display:none!important}</style>
+<style>@media(max-width:768px){.audit-filter{display:grid!important;grid-template-columns:minmax(0,1fr);gap:8px!important}.audit-filter label{display:grid;gap:5px;min-width:0;font-size:13px}.audit-filter .form-control{width:100%;min-width:0}.audit-row td{padding-top:5px!important;padding-bottom:5px!important}.audit-row td[data-label="Детали"]{align-items:flex-start}.audit-row td[data-label="Детали"] span{min-width:0;overflow-wrap:anywhere;text-align:right}.audit-row td[data-label="IP"] code{min-width:0;overflow-wrap:anywhere}} .audit-row[hidden]{display:none!important}</style>
 <div class="btn-group" style="padding:14px">
 {% if page > 1 %}<a class="btn" href="?action={{ action|urlencode }}&amp;start={{ start }}&amp;end={{ end }}&amp;page={{ page-1 }}">Назад</a>{% endif %}
 {% if page < pages %}<a class="btn" href="?action={{ action|urlencode }}&amp;start={{ start }}&amp;end={{ end }}&amp;page={{ page+1 }}">Далее</a>{% endif %}
