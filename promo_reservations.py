@@ -182,6 +182,9 @@ def reserve(path,checkout_id,owner,tariff_id,price,*,action="new_key",subscripti
                     or (action=="renew" and _positive_id(subscription_id)))):
         raise ValueError("Invalid checkout identity")
     with transaction(path) as db:
+        from marketing_checkout import open_for, CampaignBusy
+        if open_for(db,owner):
+            raise CampaignBusy("У вас есть незавершённый акционный счёт.")
         ensure_schema(db)
         existing=db.execute("SELECT * FROM promo_reservations WHERE checkout_id=?",(checkout_id,)).fetchone()
         if existing:
@@ -331,6 +334,11 @@ def open_reservation(path,owner):
 def validate_binding(path,payment_id,metadata,amount):
     with closing(sqlite3.connect(path,timeout=15)) as db:
         db.row_factory=sqlite3.Row
+        from marketing_checkout import validate_binding_db
+        if validate_binding_db(db,payment_id,metadata,amount):
+            if registered(db,payment_id):
+                raise ReservationConflict("Overlapping payment bindings")
+            return True
         if not registered(db,payment_id):
             if metadata.get("promo_reservation_id"):
                 raise ReservationConflict("Unregistered discount order")
@@ -344,6 +352,11 @@ def settle_verified_success(path,payment_id,obj):
     """Called only after independent verification of provider success."""
     with transaction(path) as db:
         metadata=obj["metadata"]
+        from marketing_checkout import validate_binding_db,settle as settle_campaign
+        if validate_binding_db(db,payment_id,metadata,obj.get("amount_rub")):
+            if obj.get("id")!=payment_id or registered(db,payment_id):
+                raise ReservationConflict("Campaign payment identity mismatch")
+            return settle_campaign(db,payment_id,metadata,obj["amount_rub"],"succeeded")
         if not registered(db,payment_id):
             if metadata.get("promo_reservation_id"):
                 raise ReservationConflict("Unregistered discount order")
@@ -366,13 +379,17 @@ def unbound_reservation(path,checkout_id):
 
 def has_unbound(path):
     with closing(sqlite3.connect(path,timeout=15)) as db:
-        return has_schema(db) and bool(db.execute("SELECT 1 FROM promo_reservations WHERE state='reserved' LIMIT 1").fetchone())
+        from marketing_checkout import has_unbound_db
+        return has_unbound_db(db) or (has_schema(db) and bool(db.execute("SELECT 1 FROM promo_reservations WHERE state='reserved' LIMIT 1").fetchone()))
 
 
 def recover_verified_binding(path,payment_id,metadata,amount):
     """Only from authenticated provider response, never raw webhook data."""
     if not isinstance(metadata,dict):
         return False
+    from marketing_checkout import has_marker,recover_verified_binding as recover_campaign
+    if has_marker(metadata):
+        return recover_campaign(path,payment_id,metadata,amount)
     row=unbound_reservation(path,metadata.get("promo_reservation_id"))
     if row is None:
         return False

@@ -57,6 +57,9 @@ def first_purchase_reason(db,owner):
         if db.execute("""SELECT 1 FROM promo_first_purchase_checkouts c JOIN promo_reservations r
              USING(checkout_id) WHERE c.telegram_id=? AND r.state IN ('reserved','attached') LIMIT 1""",(owner,)).fetchone():
             return "pending"
+    from marketing_checkout import open_for
+    if open_for(db,owner):
+        return "pending"
     return None
 
 def first_paid_eligible(db,owner):

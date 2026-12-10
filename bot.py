@@ -234,6 +234,15 @@ async def on_startup(release_restart_requested=False):
     except Exception as exc:
         logger.warning("Telegram command registration failed: %s",type(exc).__name__)
     
+    # Resolve the username from this actual Telegram bot, never from a
+    # hardcoded production/test URL or an administrator's arbitrary input.
+    try:
+        from marketing_campaigns import remember_bot
+        me=await bot.get_me()
+        await asyncio.to_thread(remember_bot,DB_PATH,me.username,me.id,BOT_TOKEN)
+    except Exception as exc:
+        logger.warning("Marketing links unavailable: %s",type(exc).__name__)
+
     # Routine lifecycle notices are redundant during a locally requested release.
     from release_screen import planned_restart
     if release_restart_requested or planned_restart(bot.id,ADMIN_ID):

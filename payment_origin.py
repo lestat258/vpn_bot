@@ -13,6 +13,8 @@ def registered_sql(db,alias="p"):
         clauses.append(f"({alias}.tariff_id=0 AND EXISTS(SELECT 1 FROM balance_deposit_orders d WHERE d.payment_id={alias}.payment_id))")
     if columns(db,"promo_reservations"):
         clauses.append(f"({alias}.tariff_id>0 AND EXISTS(SELECT 1 FROM promo_reservations r WHERE r.payment_id={alias}.payment_id))")
+    if columns(db,"marketing_claims"):
+        clauses.append(f"({alias}.tariff_id>0 AND EXISTS(SELECT 1 FROM marketing_claims m WHERE m.payment_id={alias}.payment_id))")
     return "("+" OR ".join(clauses)+")" if clauses else "0"
 
 
