@@ -1,7 +1,7 @@
 name: vpn4us full offline regressions
 on:
   push:
-    branches: [automation/v22-key-lifecycle-audit, automation/v344-unified-managed-keys, 'automation/v345-*']
+    branches: [automation/v22-key-lifecycle-audit, automation/v344-unified-managed-keys, 'automation/v345-*', 'automation/v346-*']
   pull_request:
     branches:
       - feature/installer-https
@@ -36,7 +36,7 @@ jobs:
             test_referral_schema test_persistent_navigation test_install_navigation \
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
             test_renewal_checkout test_subscription_renewal test_credential_formats \
-            test_system_monitor test_dashboard_metrics test_admin_pwa_alerts \
+            test_system_monitor test_runtime_watchdog test_dashboard_metrics test_admin_pwa_alerts \
             test_payment_receipt_resend test_payment_receipt_link test_payment_admin_check test_payment_admin_view \
             test_refund_fulfillment test_tax_fulfillment test_payment_ledger \
             test_payment_fulfillment test_release_invariants test_callback_navigation \

@@ -8,7 +8,7 @@ import logging
 import math
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from html import escape
 from pathlib import Path
 
@@ -40,6 +40,8 @@ def init_tables(db):
 
 
 def classify(key, value):
+    if key.startswith("watchdog:"):
+        return {"Работает":"good","Не работает":"bad","Просрочено":"bad"}.get(value,"unknown")
     if key.startswith("panel:"):
         if value == "API доступен":
             return "good"
@@ -57,7 +59,7 @@ def classify(key, value):
     return "neutral"
 
 
-def record_cycle(path, observations, *, now, checked_keys=None):
+def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat=True):
     """A transaction records state and event atomically. Unknown never recovers."""
     with transaction(path) as db:
         init_tables(db)
@@ -76,10 +78,14 @@ def record_cycle(path, observations, *, now, checked_keys=None):
                 bad_count += 1
                 good_count = 0
                 metric = key.rsplit(":", 1)[-1]
-                threshold = (bad_count >= 3 if key.startswith("panel:") else
+                threshold = (bad_count >= 3 if key.startswith(("panel:","watchdog:")) else
                              True if metric == "disk" else now-bad_since >= 300)
                 if not active and threshold:
                     active,kind = True,"opened"
+                elif active and threshold and key.startswith("watchdog:"):
+                    last=db.execute("SELECT MAX(occurred_at) FROM system_monitor_events WHERE key=? AND kind IN ('opened','reminder')",(key,)).fetchone()[0]
+                    if last is not None and now-last>=3600:
+                        kind="reminder"
             elif status == "good":
                 bad_since,bad_count = None,0
                 good_count += 1
@@ -87,7 +93,7 @@ def record_cycle(path, observations, *, now, checked_keys=None):
                     active,kind = False,"recovered"
             else:
                 bad_since,bad_count,good_count = None,0,0
-            display = (str(value) if key.startswith("panel:") else
+            display = (str(value) if key.startswith(("panel:","watchdog:")) else
                        f"{value:.1f}%" if status != "unknown" else "Нет данных")
             db.execute("""INSERT INTO system_monitor_state(key,label,active,bad_since,bad_count,good_count,checked_at,value)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
@@ -106,7 +112,8 @@ def record_cycle(path, observations, *, now, checked_keys=None):
                         db.execute("INSERT INTO system_monitor_events(key,label,kind,value,occurred_at,delivery) VALUES (?,?,?,?,?,'not_required')",
                                    (row["key"],row["label"],"removed","Исключён из мониторинга",now))
                     db.execute("DELETE FROM system_monitor_state WHERE key=?",(row["key"],))
-        db.execute("INSERT INTO system_monitor_heartbeat(id,checked_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at",(now,))
+        if update_heartbeat:
+            db.execute("INSERT INTO system_monitor_heartbeat(id,checked_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at",(now,))
 
 
 def claim_event(path):
@@ -127,16 +134,18 @@ def finish_event(path, event_id, state):
         db.execute("UPDATE system_monitor_events SET delivery=? WHERE id=? AND delivery='attempted'",(state,event_id))
 
 
-async def deliver(path, *, sender=None):
+async def deliver(path, *, sender=None, max_events=10):
     # Bound the batch; a claimed send is never replayed even after a restart.
-    for _ in range(10):
+    for _ in range(max_events):
         claimed=await asyncio.to_thread(claim_event,path)
         if claimed is None:
             break
         recipient,event=claimed
-        headline="⚠️ Проблема" if event["kind"]=="opened" else "✅ Восстановление"
+        headline={"opened":"⚠️ Проблема","recovered":"✅ Восстановление","reminder":"⚠️ Проблема сохраняется","restarted":"⚠️ Автоматический перезапуск"}.get(event["kind"],"Событие")
+        stamp=datetime.fromtimestamp(event["occurred_at"],timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M:%S")
         message=(f"<b>VPN4US Admin — {headline}</b>\n"
                  f"{escape(event['label'])}: {escape(event['value'])}\n"
+                 f"Время: {stamp} МСК\n"
                  "Подробности: раздел «Мониторинг» в админке.")
         try:
             await asyncio.wait_for((sender or send)(recipient,message),20)
