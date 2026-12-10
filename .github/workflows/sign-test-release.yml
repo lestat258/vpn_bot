@@ -5,15 +5,61 @@ on:
     paths:
       - deploy/release-request-test.json
       - deploy/sign_test_release.py
+      - deploy/release_preflight.py
+      - .github/workflows/sign-test-release.yml
+  pull_request:
+    branches: [automation/release-signing]
+    paths:
+      - deploy/release-request-test.json
+      - deploy/sign_test_release.py
+      - deploy/release_preflight.py
       - .github/workflows/sign-test-release.yml
 permissions:
   contents: read
 concurrency:
-  group: vpn4us-test-signing
+  group: ${{ github.event_name == 'pull_request' && format('vpn4us-test-preflight-pr-{0}', github.event.pull_request.number) || 'vpn4us-test-signing' }}
   cancel-in-progress: false
 jobs:
+  preflight:
+    if: github.repository == 'lestat258/vpn_bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.validate.outputs.publish }}
+    steps:
+      - name: Fetch exact workflow revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release note rejection boundary
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from deploy.sign_test_release import require_release_notes
+          base = "a" * 40
+          def raw(note):
+              return json.dumps({"base": base, "version": "V3410", "changes": [note]}).encode()
+          require_release_notes(raw("я" * 180), base)
+          for note in ("я" * 181, "я" * 190, " bad", "bad\nline", "<bad>"):
+              try:
+                  require_release_notes(raw(note), base)
+              except ValueError:
+                  continue
+              raise SystemExit("Invalid release note accepted")
+          print("OK: 180 accepted; invalid notes rejected")
+          PY
+      - name: Rehearse package without release secrets
+        id: validate
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python3 deploy/release_preflight.py test --rehearse-published
   sign:
-    if: github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
+    needs: preflight
+    if: github.event_name == 'push' && needs.preflight.outputs.publish == 'true' && github.repository == 'lestat258/vpn_bot' && github.ref == 'refs/heads/automation/release-signing'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release-test
