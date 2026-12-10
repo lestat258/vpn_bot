@@ -13,6 +13,30 @@
 .server-actions .btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;white-space:normal}
 .server-config{padding:12px 0;border-top:1px solid var(--border-color);overflow-wrap:anywhere}
 @media(max-width:480px){.server-grid{grid-template-columns:minmax(0,1fr)}.server-actions>*{flex:1 1 44%}.server-actions form .btn{width:100%}}
+ .server-line{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+ .server-line strong{font-weight:600}
+ .server-node .server-meta{line-height:1.45}
+ .server-traffic{margin-top:8px;border-top:1px solid var(--border-color);padding-top:8px}
+ .server-measurement{margin-bottom:10px}
+ .server-config:first-child{border-top:0;padding-top:0}
+ .server-help{margin:0 0 14px;padding-inline:4px}
+ @media(max-width:768px){
+  .server-grid{gap:10px}
+  .server-node{padding:12px}
+  .server-metric{margin:6px 0}
+  .server-metric progress{height:6px}
+  .server-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+  .server-actions>*{min-width:0}
+  .server-actions .btn{width:100%;height:100%;text-align:center}
+ }
+ @media(max-width:360px){.server-actions{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:769px){
+ .server-node{align-self:start}
+ .server-metric progress{height:7px;appearance:none;-webkit-appearance:none;border:0;border-radius:6px;overflow:hidden;background:var(--border-color);color:var(--success)}
+ .server-metric progress::-webkit-progress-bar{background:var(--border-color)}
+ .server-metric progress::-webkit-progress-value{background:var(--success);border-radius:6px}
+ .server-metric progress::-moz-progress-bar{background:var(--success);border-radius:6px}
+}
 </style>
 <div class="page-header">
     <h1><i class="fas fa-server"></i> Серверы</h1>
@@ -29,7 +53,7 @@
 <div class="card">
     <div class="card-header"><strong>{{ panel.name }}</strong></div>
     <div class="card-body">
-        <p class="server-meta">Последний замер: {{ panel.checked_at|telemetry_time }}{% if panel.fresh is defined and not panel.fresh %} · Нет свежих данных{% endif %}</p>
+        <p class="server-meta server-measurement">Последний замер: {{ panel.checked_at|telemetry_time }}{% if panel.fresh is defined and not panel.fresh %} · Нет свежих данных{% endif %}</p>
         <div class="server-grid">
         {% for node in panel.cards %}
             <section class="server-node">
@@ -38,11 +62,12 @@
                 <p class="server-status" style="color:{{ 'var(--success)' if node.state in ('API доступен','Нода доступна') else 'var(--warning)' }};">{{ node.state }}</p>
                 {% if node.reason %}<p class="server-meta">{{ node.reason }}</p>{% endif %}
                 {% for k,label in [('cpu','CPU'),('memory','RAM'),('disk','Диск')] %}
-                <div class="server-metric">{{ label }}: {{ node[k]|telemetry_metric('%') }}
+                <div class="server-metric"><div class="server-line"><span>{{ label }}</span><strong>{{ node[k]|telemetry_metric('%') }}</strong></div>
                 {% if node[k] is not none %}<progress value="{{ node[k] }}" max="100" aria-label="{{ label }}"></progress>{% endif %}</div>
                 {% endfor %}
-                <p>Онлайн: {{ node.online|telemetry_metric }} · Зарегистрировано: {{ node.registered|telemetry_metric }}</p>
-                <p class="server-meta">Трафик inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
+                <div class="server-line"><span>Онлайн</span><strong>{{ node.online|telemetry_metric }}</strong></div>
+                <div class="server-line"><span>Зарегистрировано</span><strong>{{ node.registered|telemetry_metric }}</strong></div>
+                <p class="server-meta server-traffic">Трафик inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
             </section>
         {% endfor %}
         </div>
@@ -53,7 +78,8 @@
 <p class="server-meta">Нет сохранённых данных телеметрии.</p>
 {% endfor %}
 {% if telemetry|default([]) %}
-<p class="server-meta">Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3x-ui. Ноды не суммируются. Доступность API не подтверждает работу VPN-туннеля.</p>
+<details class="server-meta server-help"><summary>Как учитываются показатели</summary><p>Трафик накоплен с момента сброса счётчиков, не за месяц. Онлайн — оценка 3x-ui. Ноды не суммируются.</p></details>
+<p class="server-meta">Доступность API не подтверждает работу VPN-туннеля.</p>
 {% endif %}
 <div class="card">
     <div class="card-header"><strong>Управление панелями · {{ servers|length }}</strong></div>

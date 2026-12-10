@@ -10,7 +10,7 @@
         ⚙️ Конфигурация
     </div>
     <div class="card-body">
-        <form method="POST" action="/tax-settings">
+        <form method="POST" action="/tax-settings" class="admin-form">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             {% if fiscal.legacy_flag %}<div class="alert alert-warning">Некорректная старая настройка. Интеграция выключена до явного сохранения.</div>{% endif %}
             <div class="mb-3 form-check">
@@ -31,7 +31,7 @@
             </div>
 
             <div class="mb-3">
-                <label class="form-label fw-semibold">Пароль от «Мой налог»</label>
+                <label class="form-label fw-semibold">Пароль от «Мой налог» <small class="secret-state">{{ 'Сохранён' if has_password else 'Не задан' }}</small></label>
                 <button type="button" class="btn btn-secondary" data-reveal-secret="secret-tax_password">Изменить</button><template id="secret-tax_password"><input type="password" name="tax_password" class="form-control form-control-lg" 
                        autocomplete="new-password"
                        placeholder="{{ 'Пароль сохранён' if has_password else 'Пароль от личного кабинета' }}"></template>

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>@media(min-width:769px){.user-info-grid{gap:12px}.user-info-grid>div{min-width:0;overflow-wrap:anywhere;line-height:1.5}}@media(max-width:768px){.user-info-grid{gap:8px}.user-info-grid>div{overflow-wrap:anywhere;line-height:1.45}}</style>
 <div class="page-header">
     <h2>👤 Карточка пользователя</h2>
     <a href="/users?{{ list_query }}" class="btn btn-secondary">🔙 Назад</a>
@@ -20,13 +21,13 @@
         📋 Информация
     </div>
     <div class="card-body">
-        <div class="row">
+        <div class="row user-info-grid">
             <div class="col-md-3"><strong>ID:</strong> {{ user[1] }}</div>
             <div class="col-md-3"><strong>Имя:</strong> {{ user[3] or 'Не указано' }}</div>
             <div class="col-md-3"><strong>Username:</strong> @{{ user[2] or 'Нет' }}</div>
             <div class="col-md-3"><strong>Баланс:</strong> {{ (user[6] or 0)|ru_money }} ₽</div>
         </div>
-        <div class="row mt-2">
+        <div class="row mt-2 user-info-grid">
             <div class="col-md-6"><strong>Регистрация:</strong> {{ user[4]|display_date('Неизвестно', with_time=true) }}</div>
             <div class="col-md-6"><strong>Статус:</strong> {% if user[5] %}🔴 Заблокирован{% else %}🟢 Не заблокирован{% endif %}</div>
         </div>
@@ -70,11 +71,11 @@
                         <td data-label="Действует до">{% if sub[3] == '' %}Без срока{% else %}{{ sub[3]|display_date('Неизвестно', with_time=true) }}{% endif %}</td>
                         <td data-label="Статус">
                             {% if sub[8] == 'active' %}
-                                <span class="badge bg-success">✅ Активна</span>
+                                <span class="badge badge-success">✅ Активна</span>
                             {% elif sub[8] == 'expired' %}
-                                <span class="badge bg-warning">⏳ Истекла</span>
+                                <span class="badge badge-warning">⏳ Истекла</span>
                             {% else %}
-                                <span class="badge bg-danger">❌ Неактивна</span>
+                                <span class="badge badge-danger">❌ Неактивна</span>
                             {% endif %}
                         </td>
                         <td data-label="Действия"><a class="btn btn-sm btn-outline-primary" href="/users/{{ user[1] }}/keys/{{ sub[0] }}/edit">Изменить параметры</a> <a class="btn btn-sm btn-outline-danger" href="/users/{{ user[1] }}/delete-key/{{ sub[0] }}">Удалить ключ</a></td>

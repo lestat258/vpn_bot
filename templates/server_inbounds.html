@@ -1,43 +1,78 @@
-<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="same-origin">
-<title>Правила inbound — VPN Admin</title>
-{% include "admin_theme.html" %}
-{% include "admin_focus_policy.html" %}
+{% extends "base.html" %}
+{% block content %}
 <style>
-body{font:16px system-ui,-apple-system,sans-serif;margin:0;background:var(--bg-body);color:var(--text-primary);padding:1.5rem}
-main{max-width:850px;margin:auto;background:var(--bg-card);border:1px solid var(--border-color);border-radius:15px;padding:1.6rem}
-fieldset{border:1px solid var(--border-color);border-radius:10px;margin:1rem 0;padding:1rem}legend{font-weight:650}
-label{display:block;margin:.65rem 0}input,select{font:inherit;padding:.5rem;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-input);color:var(--text-primary)}
-input[type=checkbox],input[type=radio]{width:auto}button{background:#225fc3;color:white;border:0;border-radius:8px;padding:.8rem 1.2rem;font:inherit}
-small,.hint{color:var(--text-secondary)}code{background:var(--bg-hover);padding:.1rem .25rem} .err{color:var(--danger)}.row{padding:.55rem 0;border-bottom:1px solid var(--border-color)}
-a{color:var(--accent)}
-</style></head><body><main>
-<div style="text-align:right">{% include "admin_theme_control.html" %}</div>
-<p><a href="/servers/edit/{{ server.id }}">← Назад к серверу</a></p>
-<h1>Подключения в подписках: {{ server.name | e }}</h1>
-<p>Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
-{% if visibility and not visibility.dynamic %}<p class="hint">Динамическая синхронизация пока не активирована на сервере.</p>{% endif %}
-{% if refresh_result %}<p role="status">{{ refresh_result }}</p>{% endif %}
-{% if visibility_error %}<p class="err" role="alert">{{ visibility_error }}</p>{% endif %}
-{% if visibility_saved %}<p role="status">Изменение видимости подтверждено. При включённой автоматической синхронизации подтверждённые действующие ключи будут добавлены в доступные VLESS-подключения в очередном цикле.</p>{% endif %}
+.inbound-page{min-width:0;overflow-wrap:anywhere}
+.inbound-panel-name{font-size:14px;color:var(--text-secondary);margin:0 0 14px}
+.inbound-intro{font-size:13px;line-height:1.5;margin:0 0 12px;color:var(--text-secondary)}
+.inbound-list{display:grid;gap:12px}
+.inbound-item{border:1px solid var(--border-color);border-radius:12px;background:var(--bg-card);min-width:0}
+.inbound-item summary{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:8px;cursor:pointer;padding:14px;min-height:44px;list-style:none}
+.inbound-item summary::-webkit-details-marker{display:none}
+.inbound-chevron{color:var(--text-secondary);transition:transform .15s}
+.inbound-item[open] .inbound-chevron{transform:rotate(90deg)}
+.inbound-heading{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.inbound-heading strong{font-size:16px;line-height:1.35;overflow-wrap:anywhere}
+.inbound-summary-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--text-secondary)}
+.inbound-body{border-top:1px solid var(--border-color);padding:14px}
+.inbound-meta{font-size:13px;color:var(--text-secondary);margin-bottom:10px}
+.inbound-detail{font-size:14px;line-height:1.5;margin:0 0 12px}
+.inbound-actions{display:flex;flex-wrap:wrap;gap:8px}
+.inbound-actions form{margin:0;min-width:0}
+.inbound-actions .btn{min-height:44px;white-space:normal}
+.inbound-reason{font-size:13px;color:var(--text-secondary)}
+.inbound-page .alert{line-height:1.45;font-size:14px}
+@media(max-width:768px){
+ .inbound-item summary,.inbound-body{padding:12px}
+ .inbound-actions{flex-direction:column;align-items:stretch}
+ .inbound-actions .btn{width:100%}
+}
+@media(min-width:1100px){
+ .inbound-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .inbound-item[open]{grid-column:auto}
+}
+</style>
+<div class="inbound-page">
+<div class="page-header">
+    <h1><i class="fas fa-network-wired" aria-hidden="true"></i> Подключения в подписках</h1>
+    <a class="btn btn-secondary" href="/servers/edit/{{ server.id }}"><i class="fas fa-arrow-left" aria-hidden="true"></i> Назад к серверу</a>
+</div>
+<p class="inbound-panel-name">{{ server.name | e }}</p>
+<p class="inbound-intro">Видимость берётся напрямую из 3X-UI. Скрытие не удаляет ключи и не отключает inbound.</p>
+{% if visibility and not visibility.dynamic %}<p class="alert alert-info">Динамическая синхронизация пока не активирована на сервере.</p>{% endif %}
+{% if refresh_result %}<div class="alert alert-info" role="status">{{ refresh_result }}</div>{% endif %}
+{% if visibility_error %}<div class="alert alert-danger" role="alert">{{ visibility_error }}</div>{% endif %}
+{% if visibility_saved %}<div class="alert alert-success" role="status"><strong>Изменение видимости подтверждено.</strong><p style="margin-top:6px">При включённой автоматической синхронизации подтверждённые действующие ключи будут добавлены в доступные VLESS-подключения в очередном цикле.</p></div>{% endif %}
 {% if visibility %}
+<div class="card">
+<div class="card-header">Подключения · {{ visibility.inbounds|length }}</div>
+<div class="card-body inbound-list">
 {% for i in visibility.inbounds %}
-<details class="row">
-    <summary><strong>{{ i.remark or i.tag }}</strong> · {{ "Отключён" if not i.enabled else ("Скрыт" if i.hidden else "Виден") }} · Клиентов: {{ i.clients_total if i.clients_total is not none else "не подтверждено" }}</summary>
-    <small>ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</small>
-    <p>{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Доступен для выдачи' if i.eligible else 'Недоступен для выдачи' }}</p>
+<details class="inbound-item">
+    <summary>
+        <i class="fas fa-chevron-right inbound-chevron" aria-hidden="true"></i>
+        <div class="inbound-heading">
+            <strong>{{ i.remark or i.tag }}</strong>
+            <div class="inbound-summary-meta">
+                <span class="badge {{ 'badge-secondary' if not i.enabled or i.hidden else 'badge-success' }}">{{ "Отключён" if not i.enabled else ("Скрыт" if i.hidden else "Виден") }}</span>
+                <span>Клиентов: {{ i.clients_total if i.clients_total is not none else "не подтверждено" }}</span>
+            </div>
+        </div>
+    </summary>
+    <div class="inbound-body">
+    <p class="inbound-meta">ID {{ i.id }} · {{ i.protocol }} · {{ i.port }}</p>
+    <p class="inbound-detail">{{ 'Активен' if i.enabled else 'Отключён' }} · {{ 'Скрыт из подписок' if i.hidden else 'Разрешён в подписках' }} · {{ 'Доступен для выдачи' if i.eligible else 'Недоступен для выдачи' }}</p>
+    <div class="inbound-actions">
     {% if visibility.dynamic and i.eligible %}
     <form method="post" action="/servers/inbounds/{{ server.id }}/refresh"
           onsubmit="return confirm('Синхронизировать только выбранный inbound?');">
         <input type="hidden" name="csrf" value="{{ csrf | e }}">
         <input type="hidden" name="revision" value="{{ visibility.revision }}">
         <input type="hidden" name="inbound_id" value="{{ i.id }}">
-        <button type="submit">Синхронизировать ключи</button>
+        <button type="submit" class="btn btn-primary">Синхронизировать ключи</button>
     </form>
     {% endif %}
     {% if i.reason %}
-    <small>{{ i.reason }}</small>
+    <small class="inbound-reason">{{ i.reason }}</small>
     {% else %}
     <form method="post" action="/servers/inbounds/{{ server.id }}/visibility"
           data-confirm="{{ i.confirmation }}" onsubmit="return confirm(this.dataset.confirm);">
@@ -45,12 +80,17 @@ a{color:var(--accent)}
         <input type="hidden" name="revision" value="{{ visibility.revision }}">
         <input type="hidden" name="inbound_id" value="{{ i.id }}">
         <input type="hidden" name="target" value="{{ 'show' if i.hidden else 'hide' }}">
-        <button type="submit">{{ 'Показать в подписках' if i.hidden else 'Скрыть из подписок' }}</button>
+        <button type="submit" class="btn btn-secondary">{{ 'Показать в подписках' if i.hidden else 'Скрыть из подписок' }}</button>
     </form>
     {% endif %}
+    </div>
+    </div>
 </details>
+{% else %}<p class="inbound-intro">Панель не вернула подключений.</p>
 {% endfor %}
+</div></div>
 {% else %}
-<p class="err">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>
+<p class="alert alert-danger">Видимость недоступна: панель не подтвердила необходимый состав данных. Изменения заблокированы.</p>
 {% endif %}
-</main></body></html>
+</div>
+{% endblock %}
