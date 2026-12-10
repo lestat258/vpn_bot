@@ -26,20 +26,75 @@ def ensure_alert_schema(db):
     )""")
 
 
+def _recipient(db):
+    row = db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
+    if not row or not str(row[0]).isdigit() or int(row[0]) <= 0:
+        return None
+    return int(row[0])
+
+
+# Both the read probe and the write-side claim use the same eligibility
+# rules. The read result never authorizes a send or reserves an order.
+def _pending_alerts(db):
+    from purchase_admin_notifications import _review_scope
+    scope = _review_scope(db)
+    detailed = {r[0] for r in db.execute("""SELECT p.id FROM payments p
+        JOIN payment_processing j USING(payment_id) WHERE """+scope)} if scope else set()
+    rows = db.execute("""
+        SELECT p.id, j.payment_state, j.vpn_state, j.tax_state, j.refund_state,
+               COALESCE(datetime(j.updated_at)<=datetime('now','-15 minutes'),0) AS stale
+          FROM payments p JOIN payment_processing j USING(payment_id)
+         WHERE """+native_sql(db)+"""
+           AND p.amount_rub>0 AND j.is_legacy=0
+           AND (j.payment_state='needs_review'
+             OR j.vpn_state IN ('needs_review','processing')
+             OR j.tax_state IN ('needs_review','queued','processing')
+             OR j.refund_state IN ('partial_review','full_review','full_queued','full_processing'))
+         ORDER BY p.id
+    """)
+    for order, payment, vpn, tax, refund, stale in rows:
+        categories = []
+        if payment == "needs_review":
+            categories.append("payment")
+        if order not in detailed and (vpn == "needs_review" or (stale and vpn == "processing")):
+            categories.append("vpn")
+        if tax == "needs_review" or (stale and tax in ("queued","processing")):
+            categories.append("tax")
+        if refund in ("partial_review","full_review") or (stale and refund in ("full_queued","full_processing")):
+            categories.append("refund")
+        for category in categories:
+            if not db.execute("SELECT 1 FROM payment_admin_alerts WHERE order_id=? AND category=?",
+                              (order,category)).fetchone():
+                yield order,category
+
+
+def alert_work(path):
+    from purchase_admin_notifications import read_probe, exists
+    with read_probe(path) as db:
+        if _recipient(db) is None:
+            return False
+        # Keep lazy schema initialization and earlier detailed-outbox claims.
+        if not exists(db,"payment_admin_alerts"):
+            return True
+        if exists(db,"payment_review_outbox") and db.execute("""
+            SELECT 1 FROM payment_review_outbox o JOIN payments p USING(payment_id)
+            WHERE o.state<>'skipped' AND NOT EXISTS(
+                SELECT 1 FROM payment_admin_alerts a WHERE a.order_id=p.id AND a.category='vpn')
+            LIMIT 1
+        """).fetchone():
+            return True
+        return next(_pending_alerts(db), None) is not None
+
+
 def claim_alerts(path):
-    # Explicit recipient only; no hard-coded fallback.
+    if not alert_work(path):
+        return None, []
     with transaction(path) as db:
-        row = db.execute("SELECT value FROM settings WHERE key='admin_id'").fetchone()
-        if not row or not str(row[0]).isdigit() or int(row[0]) <= 0:
+        recipient = _recipient(db)
+        if recipient is None:
             return None, []
-        recipient = int(row[0])
         ensure_alert_schema(db)
-        from purchase_admin_notifications import _review_scope,exists
-        scope=_review_scope(db)
-        # Detailed notices own the verified, unfulfilled subscription subset.
-        # All other VPN incidents retain the existing generic alert path.
-        detailed={r[0] for r in db.execute("""SELECT p.id FROM payments p
-            JOIN payment_processing j USING(payment_id) WHERE """+scope)} if scope else set()
+        from purchase_admin_notifications import exists
         if exists(db,"payment_review_outbox"):
             # Preserve claims recorded by the earlier candidate, even if its
             # detailed outbox is already sent or delivery is uncertain.
@@ -48,30 +103,12 @@ def claim_alerts(path):
                    WHEN 'attempting' THEN 'attempted' ELSE 'unconfirmed' END
                 FROM payment_review_outbox o JOIN payments p USING(payment_id)
                 WHERE o.state<>'skipped'""")
-        rows = db.execute("""
-            SELECT p.id, j.payment_state, j.vpn_state, j.tax_state, j.refund_state,
-                   COALESCE(datetime(j.updated_at)<=datetime('now','-15 minutes'),0) AS stale
-              FROM payments p JOIN payment_processing j USING(payment_id)
-             WHERE """+native_sql(db)+"""
-               AND p.amount_rub>0 AND j.is_legacy=0
-             ORDER BY p.id
-        """).fetchall()
         alerts = []
-        for row in rows:
-            categories = []
-            if row["payment_state"] == "needs_review":
-                categories.append("payment")
-            if row["id"] not in detailed and (row["vpn_state"] == "needs_review" or
-                    (row["stale"] and row["vpn_state"] == "processing")):
-                categories.append("vpn")
-            if row["tax_state"] == "needs_review" or (row["stale"] and row["tax_state"] in ("queued","processing")):
-                categories.append("tax")
-            if row["refund_state"] in ("partial_review","full_review") or (row["stale"] and row["refund_state"] in ("full_queued","full_processing")):
-                categories.append("refund")
-            for category in categories:
-                cur = db.execute("INSERT OR IGNORE INTO payment_admin_alerts(order_id,category) VALUES (?,?)",(row["id"],category))
-                if cur.rowcount:
-                    alerts.append((row["id"],category))
+        for order,category in list(_pending_alerts(db)):
+            cur = db.execute("INSERT OR IGNORE INTO payment_admin_alerts(order_id,category) VALUES (?,?)",
+                             (order,category))
+            if cur.rowcount:
+                alerts.append((order,category))
         return recipient, alerts
 
 
