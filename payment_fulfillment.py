@@ -238,6 +238,8 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         if str(metadata.get('telegram_id')) != str(telegram_id) or str(metadata.get('tariff_id')) != str(tariff_id):
             LOG.error('Verified payment metadata does not match local order')
             return False
+        from marketing_checkout import validate_fulfillment
+        await asyncio.to_thread(validate_fulfillment,db_path,payment_id,metadata,obj.get('amount_rub'),details['duration_days'])
     except (KeyError, TypeError, ValueError, sqlite3.Error) as exc:
         LOG.error('Invalid verified payment: %s', type(exc).__name__)
         return False
