@@ -463,7 +463,7 @@ def expiry_presentation(end_date, *, now=None,path=None,subscription_id=None):
         return True, "Бессрочно", "Без ограничения срока"
     from date_display import subscription_display_end
     normalized=subscription_display_end(path,subscription_id,end_date)
-    end=datetime.fromisoformat(normalized) if isinstance(normalized,str) else normalized
+    end=datetime.fromisoformat(normalized)
     if now is not None and end.tzinfo is not None and now.tzinfo is None:
         now=now.astimezone(end.tzinfo)
     if now is None:
