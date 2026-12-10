@@ -181,3 +181,88 @@ class RetiredEntrypoints(unittest.TestCase):
                 runpy.run_path(str(path),run_name="retired_import")
                 with self.assertRaisesRegex(SystemExit,"Retired entry point"):
                     runpy.run_path(str(path),run_name="__main__")
+
+
+class PaymentAlertIdleTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"alerts.db"
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('admin_id','42');
+                CREATE TABLE payments(id INTEGER PRIMARY KEY,payment_id TEXT UNIQUE,
+                    telegram_id INTEGER,tariff_id INTEGER,amount_rub REAL,status TEXT,origin TEXT);
+                CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,payment_state TEXT,
+                    vpn_state TEXT,tax_state TEXT,refund_state TEXT,is_legacy INTEGER,updated_at TEXT);
+                INSERT INTO payments VALUES(1,'order',10,1,120,'paid','native');
+                INSERT INTO payment_processing VALUES('order','verified','done','done','none',0,CURRENT_TIMESTAMP);
+            """)
+        from payment_admin_alerts import claim_alerts
+        self.assertEqual(claim_alerts(self.path),(42,[]))
+
+    def test_idle_alerts_do_not_acquire_write_lock(self):
+        import payment_admin_alerts as alerts
+        with sqlite3.connect(self.path) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with patch.object(alerts,"transaction",side_effect=AssertionError("writer acquired")):
+                self.assertFalse(alerts.alert_work(self.path))
+                self.assertEqual(alerts.claim_alerts(self.path)[1],[])
+            writer.rollback()
+
+    def test_categories_and_existing_claims(self):
+        import payment_admin_alerts as alerts
+        with sqlite3.connect(self.path) as db:
+            db.execute("""UPDATE payment_processing SET payment_state='needs_review',
+                vpn_state='processing',tax_state='queued',refund_state='full_processing',
+                updated_at=datetime('now','-16 minutes')""")
+        self.assertTrue(alerts.alert_work(self.path))
+        self.assertEqual(alerts.claim_alerts(self.path),(42,[(1,"payment"),(1,"vpn"),(1,"tax"),(1,"refund")]))
+        with patch.object(alerts,"transaction",side_effect=AssertionError("writer acquired")):
+            self.assertEqual(alerts.claim_alerts(self.path)[1],[])
+
+    def test_claim_rechecks_after_read_probe(self):
+        import payment_admin_alerts as alerts
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET tax_state='needs_review'")
+        original=alerts.transaction
+        @contextmanager
+        def intervening_claim(path):
+            with original(path) as db:
+                db.execute("INSERT INTO payment_admin_alerts(order_id,category,state) VALUES(1,'tax','sent')")
+            with original(path) as db:
+                yield db
+        with patch.object(alerts,"transaction",intervening_claim):
+            self.assertEqual(alerts.claim_alerts(self.path),(42,[]))
+        self.assertFalse(alerts.alert_work(self.path))
+
+    def test_old_detailed_claim_backfill_and_skipped(self):
+        import payment_admin_alerts as alerts
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE payment_review_outbox(payment_id TEXT PRIMARY KEY,state TEXT)")
+            db.execute("INSERT INTO payment_review_outbox VALUES('order','unconfirmed')")
+        self.assertTrue(alerts.alert_work(self.path))
+        self.assertEqual(alerts.claim_alerts(self.path),(42,[]))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT category,state FROM payment_admin_alerts").fetchall(),[("vpn","unconfirmed")])
+            db.execute("DELETE FROM payment_admin_alerts")
+            db.execute("UPDATE payment_review_outbox SET state='skipped'")
+        self.assertFalse(alerts.alert_work(self.path))
+
+    def test_fresh_processing_and_missing_admin(self):
+        import payment_admin_alerts as alerts
+        with sqlite3.connect(self.path) as db:
+            db.execute("""UPDATE payment_processing SET vpn_state='processing',tax_state='queued',
+                refund_state='full_processing',updated_at=CURRENT_TIMESTAMP""")
+        self.assertFalse(alerts.alert_work(self.path))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE payment_processing SET tax_state='needs_review'")
+            db.execute("DELETE FROM settings")
+        with patch.object(alerts,"transaction",side_effect=AssertionError("writer acquired")):
+            self.assertEqual(alerts.claim_alerts(self.path),(None,[]))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO settings VALUES('admin_id','42')")
+        self.assertEqual(alerts.claim_alerts(self.path),(42,[(1,"tax")]))
+
