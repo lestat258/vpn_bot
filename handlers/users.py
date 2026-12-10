@@ -102,6 +102,13 @@ async def cmd_start(message: types.Message):
             except Exception as exc:
                 logging.info("Referral notification was not delivered: %s", exc)
 
+    # A marketing start payload is separate from referral registration.
+    parts=(message.text or "").split()
+    if len(parts)==2 and parts[1].startswith("m_") and getattr(getattr(message,"chat",None),"type",None)=="private":
+        from handlers.payments import show_campaign_offer
+        await show_campaign_offer(message,parts[1])
+        return
+
     from bot_emoji_style import normalize_template
     welcome_text = normalize_template(get_setting('text_welcome') or DEFAULT_TEXTS['text_welcome'])
 

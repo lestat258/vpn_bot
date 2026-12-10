@@ -295,6 +295,7 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
     """Обрабатывает создание платежа"""
     from tariff_schedule import PriceChanged
     from promo_checkout import DeferredRenewalCheckout, RenewalUnavailable
+    from marketing_checkout import CampaignBusy
     from payment_ledger import waiting_renewal, WAITING_RENEWAL_TEXT
     target_text = ""
     if action == "renew":
@@ -347,6 +348,11 @@ async def process_payment(callback, tariff_id, name, price, days, traffic_gb, ip
     except RenewalUnavailable:
         await callback.answer("Продление временно недоступно. Счёт не создан. Попробуйте позже или обратитесь в поддержку.",show_alert=True)
         return
+    except CampaignBusy:
+        await render_screen(callback.message,"У вас есть незавершённый акционный счёт. Проверьте его перед новой покупкой.",
+            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[
+                [types.InlineKeyboardButton(text="Проверить акционный счёт",callback_data="campaign_check")],
+                [types.InlineKeyboardButton(text="⬅️ Назад",callback_data=back_to)]]))
     except ReservationBusy:
         token=await asyncio.to_thread(prepare_full_price,DB_PATH,callback.from_user.id,
                                       tariff_id,price,action,subscription_id)
@@ -506,3 +512,148 @@ async def back_to_renew_select(callback: types.CallbackQuery):
         parse_mode="HTML"
     )
     await callback.answer()
+
+
+# Campaign purchase is explicit: ordinary tariff buttons and automatic
+# renewal never apply marketing terms or consume a user's saved promo code.
+def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
+    rows=[]
+    if offer and offer.get("available"):
+        rows.append([types.InlineKeyboardButton(text=f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽",
+            callback_data=f"campaign_buy_{offer['source_code']}_{offer['tag']}")])
+    if url:
+        rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
+    if pending:
+        rows.append([types.InlineKeyboardButton(text="Проверить акционный счёт",callback_data="campaign_check")])
+    if offer and offer.get("promo_open"):
+        rows.append([types.InlineKeyboardButton(text="Проверить счёт с промокодом",callback_data="promo_pending")])
+    if offer and offer.get("previous_count"):
+        rows.append([types.InlineKeyboardButton(text="Проверить предыдущие счета",callback_data=f"campaign_previous_{offer['source_code']}")])
+    rows.append([types.InlineKeyboardButton(text="⬅️ В главное меню",callback_data="back_to_main")])
+    return types.InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def show_campaign_offer(message,code):
+    from marketing_checkout import visit
+    from screen_navigation import render_command
+    from manual_key_terms import limit_label,ip_limit_label
+    try:
+        offer=await asyncio.to_thread(visit,DB_PATH,code,message.from_user.id)
+        if offer["available"]:
+            text=(f"🎁 <b>{escape(offer['title'])}</b>\n\n"
+                  f"{escape(offer['description'])}\n\n"
+                  f"Тариф: {escape(offer['name'])}\n"
+                  f"Оплаченный период: {offer['paid_days']} дн.\n"
+                  f"Подарочный период: +{offer['bonus_days']} дн.\n"
+                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {rubles(offer['price_kopecks']):.2f} ₽</b>\n"
+                  f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
+                  f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
+                  "Акция на новый отдельный ключ, одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
+                  "Для покупки по акции нажмите кнопку именно под этим сообщением. Кнопка «Купить ключ» в главном меню открывает обычные тарифы.")
+            if offer.get("previous_count"):
+                text+="\n\n⚠️ У вас есть неоплаченные обычные счета. Они не входят в акцию и не отменяются автоматически. Оплачивайте только выбранный счёт: если оплатить оба, будут исполнены обе покупки."
+        else:
+            text=escape(offer["reason"])
+    except Exception as exc:
+        logging.warning("Campaign offer unavailable: %s",type(exc).__name__)
+        offer={"available":False,"open":False}
+        text="Не удалось проверить условия акции. Попробуйте позже."
+    await render_command(message,text,keyboard=get_main_keyboard(message.from_user.id),
+        reply_markup=_campaign_buttons(offer=offer,pending=offer.get("open",False)),parse_mode="HTML",
+        disable_web_page_preview=True,force_new=True)
+
+
+def _campaign_current(callback):
+    message=callback.message
+    chat=getattr(message,"chat",None)
+    return (getattr(chat,"type",None)=="private" and getattr(chat,"id",None)==callback.from_user.id
+            and is_current_screen(message,getattr(message,"message_id",None)))
+
+
+@router.callback_query(F.data.startswith("campaign_buy_"))
+async def campaign_buy(callback:types.CallbackQuery):
+    from marketing_checkout import create_checkout as create_campaign_checkout,CampaignBusy,CampaignConflict
+    from payment_provider import get_yookassa_client
+    if not _campaign_current(callback):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    try:
+        code,tag=callback.data.removeprefix("campaign_buy_").rsplit("_",1)
+    except ValueError:
+        await callback.answer("Некорректная ссылка.",show_alert=True)
+        return
+    await callback.answer("Проверяем условия акции")
+    try:
+        username=(await callback.bot.get_me()).username
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+        row,pid,url=await asyncio.to_thread(create_campaign_checkout,DB_PATH,provider,
+            request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username)
+        text=(f"🎁 <b>Акционный счёт</b>\n\n"
+              f"Оплаченный период: {row['paid_days']} дн.\n"
+              f"Подарочный период: +{row['bonus_days']} дн.\n"
+              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {rubles(row['price_kopecks']):.2f} ₽</b>\n"
+              "Новый отдельный ключ.\n\n"
+              "Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
+              "Условия сохраняются, даже если акция завершится.")
+        await render_screen(callback.message,text,
+            reply_markup=_campaign_buttons(url=url,amount=row["price_kopecks"],pending=True),
+            parse_mode="HTML",checkout_payment_id=pid if url else None)
+    except (CampaignBusy,CampaignConflict) as exc:
+        await render_screen(callback.message,escape(str(exc)),
+            reply_markup=_campaign_buttons(pending=True),parse_mode="HTML")
+    except Exception as exc:
+        logging.warning("Campaign checkout requires review: %s",type(exc).__name__)
+        await render_screen(callback.message,"Не удалось подтвердить создание счёта. Проверьте его; повторная выдача не выполняется.",
+            reply_markup=_campaign_buttons(pending=True))
+
+
+@router.callback_query(F.data == "campaign_check")
+async def campaign_check(callback:types.CallbackQuery):
+    from marketing_checkout import check_open
+    from payment_provider import get_yookassa_client
+    if not _campaign_current(callback):
+        await callback.answer("Откройте актуальный раздел.",show_alert=True)
+        return
+    await callback.answer("Проверяем счёт")
+    try:
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+        state,amount,url=await asyncio.to_thread(check_open,DB_PATH,provider,callback.from_user.id)
+    except Exception as exc:
+        logging.warning("Campaign payment check unavailable: %s",type(exc).__name__)
+        state,amount,url="review",None,None
+    text={"none":"Незавершённых акционных счетов нет. Для нового участия откройте ссылку акции.",
+          "pending":"Счёт ожидает оплаты.",
+          "paid":"ЮKassa подтвердила оплату. Повторно платить не нужно. Дождитесь выдачи ключа.",
+          "canceled":"Отмена счёта подтверждена. Если акция ещё действует, откройте её ссылку заново.",
+          "review":"Не удалось однозначно подтвердить состояние счёта. Обратитесь в поддержку."}[state]
+    await render_screen(callback.message,text,
+        reply_markup=_campaign_buttons(url=url,amount=amount,pending=state in ("pending","paid","review")))
+
+
+@router.callback_query(F.data.startswith("campaign_previous_"))
+async def campaign_previous(callback:types.CallbackQuery):
+    from marketing_checkout import check_previous
+    from payment_provider import get_yookassa_client
+    import re
+    code=callback.data.removeprefix("campaign_previous_")
+    if not _campaign_current(callback) or not re.fullmatch(r"m_[a-f0-9]{24}",code):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    await callback.answer("Проверяем предыдущие счета")
+    try:
+        provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
+        rows=await asyncio.to_thread(check_previous,DB_PATH,callback.from_user.id,provider)
+        labels={"pending":"Ожидает оплаты","canceled":"Отмена подтверждена",
+            "paid":"Оплачен, ожидает исполнения","waiting_for_capture":"Ожидает подтверждения",
+            "review":"Требуется сверка"}
+        text="Предыдущие счета:\n"+"\n".join(f"№{ident}: {labels.get(state,'Требуется сверка')}" for ident,state in rows) if rows else "Нет доступных для проверки неоплаченных счетов."
+        username=(await callback.bot.get_me()).username
+        if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username):
+            raise ValueError("Bot identity unavailable")
+        buttons=_campaign_buttons().inline_keyboard
+        buttons.insert(0,[types.InlineKeyboardButton(text="Вернуться к акции",url=f"https://t.me/{username}?start={code}")])
+    except Exception as exc:
+        logging.warning("Previous checkout lookup failed: %s",type(exc).__name__)
+        text="Не удалось проверить предыдущие счета. Обратитесь в поддержку."
+        buttons=_campaign_buttons().inline_keyboard
+    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))

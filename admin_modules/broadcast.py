@@ -53,6 +53,14 @@ def recipients(kind,ids):
 async def broadcast_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
+    code=request.query_params.get("campaign_source","")
+    if code:
+        from marketing_campaigns import broadcast_prefill
+        try:
+            initial=await asyncio.to_thread(broadcast_prefill,DB_PATH,code)
+        except ValueError as exc:
+            return page(request,error=str(exc),status=400)
+        return page(request,**initial)
     return page(request)
 
 async def bounded_form_request(request,limit=None):

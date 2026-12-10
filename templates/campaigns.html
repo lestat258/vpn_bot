@@ -5,6 +5,15 @@
 .campaign-form .form-control{min-width:0;width:100%}
 .campaign-form .campaign-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .campaign-form .campaign-note{font-size:.875rem;line-height:1.45;margin:4px 0 12px}
+.campaign-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.campaign-actions form{margin:0}
+.campaign-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:12px 0}
+.campaign-stats>div{border:1px solid var(--border-color);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.campaign-stats strong{display:block;font-size:1.2rem}
+.campaign-source{padding:10px 0;border-top:1px solid var(--border-color);overflow-wrap:anywhere}
+.campaign-source .form-control{width:100%;min-width:0}
+.campaign-source .campaign-actions{margin:8px 0}
+@media(min-width:769px){.campaign-form{max-width:780px}}
 @media(max-width:768px){
  .campaign-form .campaign-pair{gap:10px}
  .campaign-form .campaign-pair.date-pair{grid-template-columns:minmax(0,1fr)}
@@ -14,37 +23,72 @@
 @media(max-width:360px){.campaign-form .campaign-pair{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="page-header"><h1><i class="fas fa-gift"></i> Маркетинговые акции</h1></div>
-<div class="alert alert-info" role="status">Подготовка черновиков. Начисление подарочных дней, активация ссылок и статистика покупок пока не подключены. Черновики не видны клиентам.</div>
+<details class="text-muted" style="margin-bottom:16px"><summary>Как работают акции</summary>
+<p>Создайте черновик, добавьте источники и опубликуйте. Участник открывает индивидуальную ссылку источника и явно подтверждает покупку нового ключа. Подарочные дни включаются в срок после подтверждённой оплаты; они не увеличивают реферальное вознаграждение. Сохранённые промокоды не расходуются. Обычные тарифы и автопродление не меняются. Подтверждённо созданные обычные неоплаченные счета не блокируют акции для всех или ранее плативших пользователей; клиент предупреждается о независимых счетах. Для первой покупки и незавершённых промокодов защита сохраняется.</p>
+<p>Один участник на акцию. Лимит включает зарезервированные счета. Место освобождается только после подтверждённой отмены. Приостановка, завершение или изменение цены не отменяют уже выставленные счета. Новые счета не создаются при изменении условий тарифа; подготовьте актуальную копию акции. Даты — МСК.</p>
+<p>В этом выпуске доступны акции с подарочными днями на новый ключ. Скидки по-прежнему оформляются в разделе промокодов.</p></details>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 {% if request.query_params.get("saved")=="1" %}<div class="alert alert-info">Черновик сохранён.</div>{% endif %}
 {% if request.query_params.get("source")=="1" %}<div class="alert alert-info">Источник сохранён. Код ещё не активен.</div>{% endif %}
-<div class="card"><div class="card-header">Новая акция</div><div class="card-body">
-<form method="post" action="/campaigns/create" class="campaign-form">
+{% if request.query_params.get("changed")=="1" %}<div class="alert alert-info">Изменения сохранены.</div>{% endif %}
+{% set editing=editing|default(none) %}
+<div class="card"><div class="card-header">{{ "Редактирование черновика #" ~ editing.id if editing else "Новая акция" }}</div><div class="card-body">
+<form method="post" action="{{ '/campaigns/' ~ editing.id ~ '/action' if editing else '/campaigns/create' }}" class="campaign-form">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+{% if editing %}<input type="hidden" name="action" value="edit"><input type="hidden" name="revision" value="{{ editing.revision }}">{% endif %}
 <div class="form-group"><label for="title">Название</label><input id="title" name="title" class="form-control" maxlength="80" required value="{{ form.get('title','') }}" placeholder="Месяц в подарок"></div>
 <div class="form-group"><label for="description">Описание</label><textarea id="description" name="description" class="form-control" maxlength="1000" rows="3">{{ form.get('description','') }}</textarea></div>
 <div class="campaign-pair date-pair"><div class="form-group"><label for="start">Начало (МСК)</label><input id="start" type="date" name="start" class="form-control" required value="{{ form.get('start','') }}"></div>
 <div class="form-group"><label for="end">Последний день включительно (МСК)</label><input id="end" type="date" name="end" class="form-control" required value="{{ form.get('end','') }}"></div></div>
 <div class="form-group"><label for="tariff">Оплачиваемый тариф</label><select id="tariff" name="tariff_id" class="form-control" required><option value="">Выберите тариф</option>
-{% for t in tariffs %}<option value="{{ t.id }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
+{% for t in tariffs %}<option value="{{ t.id }}" data-days="{{ t.duration_days }}" data-price="{{ t.price_rub }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
 <div class="campaign-pair"><div class="form-group"><label for="bonus">Подарочные дни</label><input id="bonus" type="number" min="1" max="365" name="bonus_days" class="form-control" required value="{{ form.get('bonus_days','30') }}"></div>
 <div class="form-group"><label for="audience">Аудитория</label><select id="audience" name="audience" class="form-control">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if form.get('audience','all')==value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
 <div class="form-group"><label for="max-uses">Общий лимит участников (необязательно)</label><input id="max-uses" type="number" min="1" max="100000" name="max_uses" class="form-control" placeholder="Без лимита" value="{{ form.get('max_uses','') }}"></div>
 <p class="text-muted campaign-note">Одно участие на пользователя. Обычный тариф остаётся неизменным.</p>
+<div id="campaign-preview" class="card" style="padding:12px;margin:12px 0" role="status" aria-live="polite">Выберите тариф для предпросмотра условий.</div>
 <button type="submit" class="btn btn-primary" {% if not tariffs %}disabled{% endif %}>Сохранить черновик</button>
+{% if editing %}<a class="btn btn-secondary" href="/campaigns">Отмена</a>{% endif %}
 </form>
 </div></div>
 {% for c in campaigns %}
 <div class="card"><div class="card-header">{{ c.title }} · #{{ c.id }}</div><div class="card-body">
-<p><span class="badge badge-warning">{{ {'draft':'Черновик','active':'Активна','paused':'Приостановлена','ended':'Завершена'}.get(c.state,'Неизвестно') }}</span></p>
+<p><span class="badge badge-{{ 'success' if c.effective_state=='active' else 'secondary' if c.effective_state in ('ended','expired') else 'warning' }}">{{ {'draft':'Черновик','active':'Активна','scheduled':'Запланирована','paused':'Приостановлена','ended':'Завершена','expired':'Срок истёк'}.get(c.effective_state,'Неизвестно') }}</span></p>
 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>
 <p>{{ c.start_display }} – {{ c.end_display }} (МСК)</p>
 <p><strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong> · тариф #{{ c.tariff_id }}</p>
 <p>{{ audiences[c.audience] }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
-<p>Статистика: не подключена.</p>
+<div class="campaign-stats">
+{% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Ключи выданы'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
+<div><strong>{{ n }}</strong><small>{{ label }}</small></div>{% endfor %}
+</div>
+<small class="text-muted">Учитываются запуски ссылки в боте, а не все клики. Выручка — завершённые подтверждённые покупки без зарегистрированных возвратов. Частичные возвраты не включаются в сумму.</small>
+<div class="campaign-actions">
+{% if c.state=="draft" %}<a class="btn btn-secondary btn-sm" href="/campaigns?edit={{ c.id }}">Редактировать</a>{% endif %}
+<form method="post" action="/campaigns/{{ c.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><button type="submit" class="btn btn-secondary btn-sm" name="action" value="duplicate">Создать копию</button></form>
+{% if c.state=="draft" %}
+<form method="post" action="/campaigns/{{ c.id }}/action" onsubmit="return confirm('Удалить неопубликованный черновик и его источники?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><input type="hidden" name="confirm" value="yes"><button type="submit" class="btn btn-secondary btn-sm" name="action" value="delete">Удалить</button></form>
+{% endif %}
+{% if c.state in ("draft","paused") %}
+<form method="post" action="/campaigns/{{ c.id }}/action" onsubmit="return confirm('Опубликовать акцию с указанными условиями? Счета будут доступны в заданный период.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><input type="hidden" name="confirm" value="yes"><button type="submit" class="btn btn-primary btn-sm" name="action" value="active" {% if not c.sources or not c.link_ready %}disabled{% endif %}>{{ "Опубликовать" if c.state=="draft" else "Возобновить" }}</button></form>
+{% endif %}
+{% if c.state in ("active","paused") %}
+<form method="post" action="/campaigns/{{ c.id }}/action" onsubmit="return confirm('Изменить статус? Уже выставленные счета сохраняются.')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><input type="hidden" name="confirm" value="yes">
+{% if c.state=="active" and c.effective_state!="expired" %}<button type="submit" class="btn btn-secondary btn-sm" name="action" value="paused">Приостановить</button>{% endif %}
+<button type="submit" class="btn btn-secondary btn-sm" name="action" value="ended">Завершить</button></form>
+{% endif %}
+</div>
+{% if c.state=="draft" and not c.link_ready %}<p class="text-muted">Для публикации требуется подтверждённое имя запущенного Telegram-бота.</p>{% endif %}
 <h3>Источники</h3>
-{% for s in c.sources %}<p style="overflow-wrap:anywhere">{{ s.label }} ({{ sources[s.kind] }}) — <code>{{ s.code }}</code> · не активирован</p>{% else %}<p>Источников пока нет.</p>{% endfor %}
+{% for s in c.sources %}<div class="campaign-source"><strong>{{ s.label }}</strong> · {{ sources[s.kind] }}
+{% if s.link %}<input class="form-control" readonly aria-label="Ссылка {{ s.label }}" value="{{ s.link }}">
+<div class="campaign-actions"><button type="button" class="btn btn-secondary btn-sm campaign-copy" data-link="{{ s.link }}">Копировать ссылку</button>
+<a class="btn btn-secondary btn-sm" href="/broadcast?campaign_source={{ s.code }}">Подготовить рассылку</a></div>
+{% else %}<p><code>{{ s.code }}</code> · не активирован</p>{% endif %}
+<small>Запуски: {{ s.stats.visitors }} · счета: {{ s.stats.invoices }} · выдачи: {{ s.stats.fulfilled }} · оплаты без возвратов: {{ "%.2f"|format(s.stats.revenue_kopecks/100) }} ₽</small>
+{% if c.state=="draft" %}<form method="post" action="/campaigns/{{ c.id }}/action" onsubmit="return confirm('Удалить этот источник?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><input type="hidden" name="source_code" value="{{ s.code }}"><input type="hidden" name="confirm" value="yes"><button type="submit" class="btn btn-secondary btn-sm" name="action" value="remove_source">Удалить источник</button></form>{% endif %}
+</div>{% else %}<p>Источников пока нет.</p>{% endfor %}
 {% if c.state=="draft" %}
 <form method="post" action="/campaigns/{{ c.id }}/sources">
 <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -54,4 +98,22 @@
 </form>{% endif %}
 </div></div>
 {% else %}<div class="card"><div class="card-body">Черновиков пока нет.</div></div>{% endfor %}
+<script>
+(function(){
+ const tariff=document.getElementById("tariff"),bonus=document.getElementById("bonus"),preview=document.getElementById("campaign-preview");
+ function refresh(){
+  const item=tariff.options[tariff.selectedIndex],days=Number(item&&item.dataset.days),extra=Number(bonus.value);
+  preview.textContent=days>0&&Number.isInteger(extra)&&extra>0&&extra<=365
+   ? "Предложение: "+days+" + "+extra+" дней в подарок = "+(days+extra)+" дней за "+item.dataset.price+" ₽. Новый ключ."
+   : "Выберите тариф и подарочные дни для предпросмотра.";
+ }
+ tariff.addEventListener("change",refresh);bonus.addEventListener("input",refresh);refresh();
+ for(const button of document.querySelectorAll(".campaign-copy")){
+  button.addEventListener("click",async()=>{
+   try{await navigator.clipboard.writeText(button.dataset.link);button.textContent="Скопировано";}
+   catch(error){const field=button.closest(".campaign-source").querySelector("input[readonly]");field.focus();field.select();button.textContent="Скопируйте выделенную ссылку";}
+  });
+ }
+})();
+</script>
 {% endblock %}

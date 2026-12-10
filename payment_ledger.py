@@ -196,7 +196,9 @@ class PaymentLedger:
             from refund_access import remember_purchase
             remember_purchase(db, payment_id, subscription_id)
         from referral_accrual import record_completed_purchase, record_safely
-        record_safely(db,payment_id,"accrual",record_completed_purchase,duration_days,action)
+        from marketing_checkout import paid_days_for
+        referral_duration=paid_days_for(db,payment_id,duration_days)
+        record_safely(db,payment_id,"accrual",record_completed_purchase,referral_duration,action)
 
     def mark_review(self, payment_id, reason):
         """Retain uncertain outcome for manual reconciliation. No auto-retry."""

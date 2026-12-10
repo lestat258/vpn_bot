@@ -37,6 +37,16 @@ def scope(path, payment_id):
         ).fetchone() else "unknown"
 
 
+def _settle_canceled_discount(db,payment_id,metadata,amount):
+    from marketing_checkout import registered as campaign_registered,settle as settle_campaign
+    if campaign_registered(db,payment_id):
+        if promo_registered(db,payment_id):
+            raise ValueError("Overlapping payment bindings")
+        settle_campaign(db,payment_id,metadata,amount,"canceled")
+    elif promo_registered(db,payment_id):
+        settle_promo(db,payment_id,metadata,amount,"canceled")
+
+
 def record_canceled(path, payment_id, *, metadata=None, amount=None):
     """Caller has independently verified canceled, unpaid and matching payment."""
     with transaction(path) as db:
@@ -44,15 +54,13 @@ def record_canceled(path, payment_id, *, metadata=None, amount=None):
         if not p:
             return "ignored"
         if p["status"] == "canceled":
-            if promo_registered(db,payment_id):
-                settle_promo(db,payment_id,metadata,amount,"canceled")
+            _settle_canceled_discount(db,payment_id,metadata,amount)
             return "done"
         if p["status"] != "pending" or db.execute(
             "SELECT 1 FROM payment_processing WHERE payment_id=?", (payment_id,)
         ).fetchone():
             return "needs_review"
-        if promo_registered(db,payment_id):
-            settle_promo(db,payment_id,metadata,amount,"canceled")
+        _settle_canceled_discount(db,payment_id,metadata,amount)
         db.execute("UPDATE payments SET status='canceled' WHERE payment_id=?", (payment_id,))
         db.execute("""
             INSERT INTO payment_processing(payment_id,payment_state,vpn_state,tax_state)

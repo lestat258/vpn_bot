@@ -162,6 +162,11 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
         except (ValueError,TypeError):
             LOG.warning('Custom key card cannot be rendered; use all standard parts')
             text = card(use_default=True)
+        from marketing_checkout import completed_campaign_for
+        campaign=await asyncio.to_thread(completed_campaign_for,db_path,payment_id)
+        if campaign:
+            _,paid,bonus=campaign
+            text+=f"\n\n🎁 <b>Акция: {paid} + {bonus} дней = {paid+bonus} дней</b>\nОплачено: {paid} дн. · В подарок: {bonus} дн."
         if notifier is None:
             await _telegram_notify(telegram_id, text, link, subscription_id=sub_id)
         else:
@@ -238,6 +243,8 @@ async def process_verified_payment(payment_id, verified_data, *, db_path=DEFAULT
         if str(metadata.get('telegram_id')) != str(telegram_id) or str(metadata.get('tariff_id')) != str(tariff_id):
             LOG.error('Verified payment metadata does not match local order')
             return False
+        from marketing_checkout import validate_fulfillment
+        await asyncio.to_thread(validate_fulfillment,db_path,payment_id,metadata,obj.get('amount_rub'),details['duration_days'])
     except (KeyError, TypeError, ValueError, sqlite3.Error) as exc:
         LOG.error('Invalid verified payment: %s', type(exc).__name__)
         return False
