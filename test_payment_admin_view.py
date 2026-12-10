@@ -167,6 +167,52 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(data["stats"]["completed_refunds"],1)
         self.assertEqual(load_journal(self.path,query="not-found")["paid_without_refunds"],0)
 
+    def test_sections_exclude_other_states_even_with_wrong_filter(self):
+        for section, ids in {"payments":[11,1],"invoices":[10,8],"refunds":[9]}.items():
+            for selected in ("all","trial","bad"):
+                data=load_journal(self.path,selected,section=section)
+                self.assertEqual([p["id"] for p in data["payments"]],ids)
+                self.assertEqual(data["count"],len(ids))
+                self.assertIn("section="+section,data["export_query"])
+                self.assertEqual([p["id"] for p in load_journal(self.path,section=section,all_rows=True)["payments"]],ids)
+        self.assertEqual(load_journal(self.path,section="payments")["paid_without_refunds"],121)
+        self.assertEqual(load_journal(self.path,section="refunds")["stats"]["completed_refunds"],1)
+        self.assertEqual(load_journal(self.path,"trial")["count"],1)
+        with self.assertRaises(ValueError):
+            load_journal(self.path,section="invalid")
+
+    def test_verified_pending_and_partial_refund_are_not_unpaid(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO payment_processing VALUES ('pending','verified','needs_review','queued','none',NULL,NULL,NULL)")
+            db.execute("UPDATE payment_processing SET refund_state='partial_review' WHERE payment_id='review'")
+        data=load_journal(self.path,section="payments")
+        self.assertEqual([p["id"] for p in data["payments"]],[8,1])
+        self.assertEqual(data["section_stats"]["confirmed_pending"],1)
+        self.assertEqual(data["paid_without_refunds"],1)
+        self.assertEqual(load_journal(self.path,section="invoices")["count"],1)
+        refunds=load_journal(self.path,section="refunds")
+        self.assertEqual([p["id"] for p in refunds["payments"]],[11,9])
+        self.assertEqual(refunds["section_stats"]["partial"],1)
+        self.assertEqual(refunds["stats"]["completed_refunds"],1)
+
+    def test_section_templates_preserve_actions_and_filter_paths(self):
+        from types import SimpleNamespace
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from admin_number_format import register_number_filters
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        for section,path,title in (("payments","/payments","Оплаты"),("invoices","/invoices","Неоплаченные счета"),("refunds","/refunds","Возвраты")):
+            data=load_journal(self.path,section=section)
+            html=env.get_template("payments.html").render(**data,request=SimpleNamespace(url=SimpleNamespace(path=path),query_params={}),csrf="token",payment_mode="live")
+            self.assertIn(title+"</h1>",html)
+            self.assertIn('action="'+path+'" class="payment-filter"',html)
+            self.assertIn('name="section" value="'+section+'"',html)
+            self.assertIn('/export/payments?section='+section,html)
+            self.assertIn('href="/payments/history"',html)
+            self.assertIn('name="csrf" value="token"',html)
+            self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;',html)
+            self.assertNotIn('<script>alert(1)</script>',html)
+
     def test_links_allowlist(self):
         good="https://lknpd.nalog.ru/api/v1/receipt/123456789012/receipt1/print"
         self.assertEqual(safe_receipt_link(good,"receipt1"),good)
@@ -210,8 +256,8 @@ class JournalPagePeriodTests(unittest.IsolatedAsyncioTestCase):
             check_auth=lambda request:True,
             templates=SimpleNamespace(TemplateResponse=lambda name,context:SimpleNamespace(context=context,headers={}))
         ))
-        async def open_page(**query):
-            request=SimpleNamespace(query_params=query)
+        async def open_page(path="/payments/history",**query):
+            request=SimpleNamespace(query_params=query,url=SimpleNamespace(path=path))
             return (await env["payments_page"](request)).context
 
         def fixed_range(*args,**kwargs):
@@ -243,5 +289,10 @@ class JournalPagePeriodTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(archive["stats"]["gross"],2)
             custom=await open_page(period="custom",start="2026-12-03",end="2026-12-03")
             self.assertEqual([p["id"] for p in custom["payments"]],[8])
+        with patch("payment_admin_view.date_range",side_effect=fixed_range):
+            for path,ids in (("/payments",[11,1]),("/invoices",[10,8]),("/refunds",[9])):
+                data=await open_page(path,period="all")
+                self.assertEqual([p["id"] for p in data["payments"]],ids)
+                self.assertEqual(data["page_path"],path)
         # Preserve the data-layer default for full exports.
         self.assertEqual(load_journal(self.path,all_rows=True)["stats"]["total"],6)

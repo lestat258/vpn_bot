@@ -60,6 +60,12 @@ class ExcelAndPeriods(unittest.TestCase):
         self.assertEqual(book["Оплаты"]["C2"].value,"9000000000000000001")
         self.assertEqual(book["Оплаты"]["D2"].data_type,"s")
         self.assertEqual(book["Оплаты"]["D2"].value,"=1+2")
+    def test_separate_section_exports(self):
+        for section,title,ids in (("payments","Оплаты",[7,6,5,1]),("invoices","Неоплаченные счета",[9]),("refunds","Возвраты",[4,3,2])):
+            book=load_workbook(BytesIO(payment_report(self.path,section=section)))
+            self.assertEqual([row[0] for row in book[title].iter_rows(min_row=2,values_only=True)],ids)
+            self.assertEqual(book["Сводка"]["B2"].value,title)
+
     def test_export_all_not_current_page(self):
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO payments VALUES(?,?,9000000000000000001,1,120,'paid','2026-11-02','historical')",[(i,str(i)) for i in range(10,80)])

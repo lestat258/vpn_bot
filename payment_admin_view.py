@@ -31,6 +31,14 @@ WHERE = {
     "canceled": "status='canceled'", "refund": "has_refund=1",
     "review": "is_new=1 AND needs_review=1",
 }
+# Section boundaries are independent of user-supplied filters. Refunds take
+# precedence; a provider-confirmed pending order belongs to payments, not debt.
+SECTIONS = {
+    "journal": ("Полный журнал", "/payments/history", "1", tuple(FILTERS)),
+    "payments": ("Оплаты", "/payments", "has_refund=0 AND amount_rub>0 AND (status='paid' OR (status='pending' AND payment_state='verified'))", ("all","new","historical","paid","review")),
+    "invoices": ("Неоплаченные счета", "/invoices", "has_refund=0 AND (status='canceled' OR (status='pending' AND COALESCE(payment_state,'')<>'verified'))", ("all","pending","canceled","new","historical","review")),
+    "refunds": ("Возвраты", "/refunds", "has_refund=1", ("all","returned","review","new","historical")),
+}
 LABELS = {
     "payment": {"returned":"Возвращён", "paid":"Оплачен", "pending":"Ожидает", "canceled":"Отменён"},
     "provider": {"verified":"Подтверждён", "pending":"Ожидает", "canceled":"Отменён"},
@@ -76,8 +84,12 @@ def display_date(value, is_new):
         return str(value) + " (из базы)"
 
 
-def load_journal(path, selected="all", page=1, *, month="", query="", period="", start="", end="", all_rows=False):
-    selected = selected if isinstance(selected, str) and selected in FILTERS else "all"
+def load_journal(path, selected="all", page=1, *, month="", query="", period="", start="", end="", all_rows=False, section="journal"):
+    if not isinstance(section,str) or section not in SECTIONS:
+        raise ValueError("Неизвестный раздел платежей")
+    section_title, page_path, scope, allowed = SECTIONS[section]
+    filters = {key:FILTERS[key] for key in allowed}
+    selected = selected if isinstance(selected, str) and selected in filters else "all"
     page, month, query = normalize_page(page), normalize_month(month), normalize_search(query)
     period,month,start,end=date_range(period,month,start,end)
     cte = """WITH journal AS (
@@ -107,7 +119,7 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
             CASE WHEN is_new=1 OR is_trial=1 THEN date(created_at,'+3 hours') ELSE date(created_at) END AS order_day
         FROM journal
     ) """
-    predicates, args = [WHERE[selected]], []
+    predicates, args = ["("+scope+")", "("+WHERE[selected]+")"], []
     if start:
         predicates.append("order_day BETWEEN ? AND ?")
         args.extend((start,end))
@@ -161,6 +173,20 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
               COUNT(CASE WHEN is_new=1 AND needs_review=1 THEN 1 END) AS review
             FROM dated WHERE """ + predicate, args).fetchone())
         paid_without_refunds = stats.pop("paid_without_refunds")
+        section_stats = {}
+        if section == "payments":
+            section_stats = dict(db.execute(cte + """SELECT
+                COUNT(CASE WHEN status='paid' AND operation_action='new_key' THEN 1 END) AS purchases,
+                COUNT(CASE WHEN status='paid' AND operation_action='renew' THEN 1 END) AS renewals,
+                COUNT(CASE WHEN status='paid' AND tariff_id=0 THEN 1 END) AS deposits,
+                COUNT(CASE WHEN status='pending' AND payment_state='verified' THEN 1 END) AS confirmed_pending
+                FROM dated WHERE """ + predicate,args).fetchone())
+        elif section == "refunds":
+            section_stats = dict(db.execute(cte + """SELECT
+                COUNT(CASE WHEN refund_state='full_done' THEN 1 END) AS completed,
+                COUNT(CASE WHEN refund_state='partial_review' THEN 1 END) AS partial,
+                COUNT(CASE WHEN refund_state IN ('full_queued','full_processing','full_review') THEN 1 END) AS incomplete
+                FROM dated WHERE """ + predicate,args).fetchone())
         months = [row[0] for row in db.execute(cte +
             "SELECT DISTINCT month FROM dated WHERE month IS NOT NULL ORDER BY month DESC")]
         if month and month not in months:
@@ -190,6 +216,8 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
                 row["vpn_display"] = {"label":"Зачислено","style":"success"}
             if row["refund_state"] == "full_done":
                 row["payment_display"] = status_display("payment", "returned")
+            elif row["status"]=="pending" and row["payment_state"]=="verified":
+                row["payment_display"]={"label":"Оплата подтверждена · заказ не завершён","style":"warning"}
             if row["is_trial"]:
                 row["payment_display"] = {"label":"Бесплатно","style":"secondary"}
                 row["vpn_display"] = {"label":"Выдан","style":"success"}
@@ -201,7 +229,10 @@ def load_journal(path, selected="all", page=1, *, month="", query="", period="",
             row["display_date"] = display_date(row["created_at"], row["is_new"] or row["is_trial"])
             items.append(row)
     navigation = {"filter": selected, "month": month, "q": query,"period":period,"start":start,"end":end}
-    return {"payments":items,"stats":stats,"paid_without_refunds":paid_without_refunds,"filters":FILTERS,"selected":selected,
+    if section != "journal":
+        navigation["section"]=section
+    return {"payments":items,"stats":stats,"paid_without_refunds":paid_without_refunds,"filters":filters,"selected":selected,
+            "section":section,"section_title":section_title,"page_path":page_path,"section_stats":section_stats,
             "page":page,"pages":pages,"count":count,"month":month,"months":months,"q":query,
             "period":period,"periods":PERIODS,"start":start,"end":end,"export_query":urlencode(navigation),
             "previous_query":urlencode({**navigation,"page":max(1,page-1)}),

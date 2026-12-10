@@ -48,7 +48,7 @@ class MobileNavigationTests(unittest.TestCase):
 
     def test_all_navigation_routes_remain_available(self):
         self.assertEqual(self.nav.links, [
-            "/dashboard", "/analytics", "/users", "/tariffs", "/payments",
+            "/dashboard", "/analytics", "/users", "/tariffs", "/payments", "/invoices", "/refunds",
             "/tax-settings", "/campaigns", "/promocodes", "/referrals",
             "/broadcast", "/bot-texts", "/settings", "/servers",
             "/synchronization", "/monitoring", "/backup",

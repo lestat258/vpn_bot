@@ -35,12 +35,12 @@ def csrf_token(request):
     return hmac.new(_csrf_key, session.encode(), hashlib.sha256).hexdigest()
 
 
-async def render_journal(request, selected="all", page="1", result=None, *, month="", query="", period="", start="", end=""):
+async def render_journal(request, selected="all", page="1", result=None, *, month="", query="", period="", start="", end="", section="journal"):
     # Default only the interactive journal. Explicit filters and legacy
     # month links retain their meaning; full Excel export stays unfiltered.
     period = period or ("archive" if month else "month")
     try:
-        context = await asyncio.to_thread(load_journal, DB, selected, page, month=month, query=query,period=period,start=start,end=end)
+        context = await asyncio.to_thread(load_journal, DB, selected, page, month=month, query=query,period=period,start=start,end=end,section=section)
     except ValueError as exc:
         raise HTTPException(status_code=400,detail=str(exc)) from None
     try:
@@ -56,15 +56,36 @@ async def render_journal(request, selected="all", page="1", result=None, *, mont
     return response
 
 
+@payments_router.get("/payments/history", response_class=HTMLResponse)
+@payments_router.get("/refunds", response_class=HTMLResponse)
+@payments_router.get("/invoices", response_class=HTMLResponse)
 @payments_router.get("/payments", response_class=HTMLResponse)
 async def payments_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
-    return await render_journal(request, request.query_params.get("filter","all"),
+    section={"/payments":"payments","/invoices":"invoices","/refunds":"refunds","/payments/history":"journal"}[request.url.path]
+    # Preserve old explicit deep links to trial/refund/unpaid history without
+    # allowing the new section filters to bypass their fixed boundaries.
+    selected=request.query_params.get("filter","all")
+    if section=="payments":
+        if selected in ("pending","canceled"):
+            section="invoices"
+        elif selected in ("refund","returned"):
+            section="refunds"
+        elif selected=="trial":
+            section="journal"
+        if section!="payments":
+            from urllib.parse import urlencode
+            path={"invoices":"/invoices","refunds":"/refunds","journal":"/payments/history"}[section]
+            params=dict(request.query_params)
+            if selected=="refund":
+                params["filter"]="all"
+            return RedirectResponse(path+"?"+urlencode(params),status_code=303)
+    return await render_journal(request, selected,
                                 request.query_params.get("page","1"),
                                 month=request.query_params.get("month",""),
                                 query=request.query_params.get("q",""),period=request.query_params.get("period",""),
-                                start=request.query_params.get("start",""),end=request.query_params.get("end",""))
+                                start=request.query_params.get("start",""),end=request.query_params.get("end",""),section=section)
 
 
 @payments_router.get("/payments/{order_id}/check", include_in_schema=False)
@@ -91,7 +112,7 @@ async def check_payment(request: Request, order_id: int):
     async with _check_lock:
         result = await check_order(DB,order_id)
     return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
-                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""))
+                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 
 @payments_router.post("/payments/{order_id}/resend", response_class=HTMLResponse)
@@ -114,7 +135,7 @@ async def resend_payment(request: Request, order_id: int):
         finally:
             _resend_until = time.monotonic() + 60
     return await render_journal(request, form.get("filter","all"), form.get("page","1"), result,
-                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""))
+                                month=form.get("month",""), query=form.get("q",""),period=form.get("period",""),start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 
 def _reconciliation_signature(request,payload):
@@ -168,7 +189,7 @@ async def reconcile_payment(request: Request, order_id: int):
             result["summary"]="Завершение не подтверждено. Заказ требует ручной проверки."
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
-        start=form.get("start",""),end=form.get("end",""))
+        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
 
 @payments_router.post("/payments/{order_id}/link-receipt", response_class=HTMLResponse)
 async def link_payment_receipt(request: Request, order_id: int):
@@ -186,4 +207,4 @@ async def link_payment_receipt(request: Request, order_id: int):
         result=await link_order(DB,order_id,form.get("receipt_id"),form.get("description"))
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
-        start=form.get("start",""),end=form.get("end",""))
+        start=form.get("start",""),end=form.get("end",""),section=form.get("section","journal") if form.get("section","journal") in ("journal","payments","invoices","refunds") else "journal")
