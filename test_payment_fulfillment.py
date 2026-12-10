@@ -135,6 +135,25 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Действует до: 24.12.2026', self.messages[0][1])
         self.assertIn('<code>https://example.invalid/sub/test</code>', self.messages[0][1])
 
+    async def test_paid_card_uses_verified_moscow_expiry(self):
+        from datetime import datetime,timezone
+        from subscription_expiry_evidence import record
+        end="2027-01-09T21:22:33.376377"
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO subscriptions VALUES (8,1001,1,?,'panel-key-8')",(end,))
+            record(db,8,end,int(datetime.fromisoformat(end).replace(tzinfo=timezone.utc).timestamp()*1000),"issue")
+        class MoscowVpn(FakeVpn):
+            async def create_subscription(self,**kwargs):
+                result=await super().create_subscription(**kwargs)
+                result["end_date"]=end
+                return result
+        vpn=MoscowVpn(existing_id=8)
+        self.assertTrue(await self.run_payment("new1",self.payload("new1"),vpn))
+        self.assertIn("10.01.2027 00:22 МСК",self.messages[0][1])
+        self.assertEqual(vpn.create_count,1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT end_date FROM subscriptions WHERE id=8").fetchone()[0],end)
+
     async def test_admin_purchase_notice_is_queued_once_after_card(self):
         from purchase_admin_notifications import drain
         with sqlite3.connect(self.path) as db:

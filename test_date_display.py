@@ -74,6 +74,7 @@ class SubscriptionExpiryDisplayTests(unittest.TestCase):
             self.assertEqual(expiry_presentation(raw,now=now+timedelta(hours=1),path=self.path,subscription_id=sid),(False,"10.01.2027","Срок действия истёк"))
             self.assertIn("10.01.2027",key_button_label("key",raw,path=self.path,subscription_id=sid))
         self.assertEqual(expiry_presentation("",path=self.path,subscription_id=1)[1],"Бессрочно")
+        self.assertIn("срок неизвестен",key_button_label("key",None,path=self.path,subscription_id=1))
 
     def test_read_only_no_file_creation_or_database_changes(self):
         from date_display import display_subscription_expiry
