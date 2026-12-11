@@ -88,6 +88,9 @@ def record_refund(path, payment_id, aggregate, *, purchase_verified=False):
         state = j["refund_state"]
         if j["is_legacy"] or j["payment_state"] != "verified":
             return "needs_review"
+        if p["tariff_id"]>0:
+            from refund_evidence import record
+            record(db,payment_id,aggregate,amount)
         if j['tax_state'] == 'queued':
             db.execute("UPDATE payment_processing SET tax_state='needs_review',updated_at=CURRENT_TIMESTAMP WHERE payment_id=?", (payment_id,))
         if (purchase_verified and aggregate == amount and state == 'none'
