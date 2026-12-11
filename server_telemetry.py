@@ -141,8 +141,15 @@ def make_cards(row,inbounds,metrics,nodes,online_by_node,online_union,now):
 
 async def collect(client,row,key,*,monitor=False):
     diagnostics={}
+    elapsed=None
+    async def inventory():
+        nonlocal elapsed
+        started=time.monotonic()
+        value=await fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics)
+        elapsed=round((time.monotonic()-started)*1000,1)
+        return value
     inbound,metrics,nodes,by_node=await asyncio.gather(
-        fetch(client,row,key,"GET","inbounds/list",diagnostics=diagnostics),
+        inventory(),
         probe_panel_metrics(client,row,key),
         probe_linked_nodes(client,row,key),
         fetch(client,row,key,"POST","clients/onlinesByNode"))
@@ -155,6 +162,10 @@ async def collect(client,row,key,*,monitor=False):
     result=make_cards(row,inbound,metrics,nodes,by_node,union,int(time.time()))
     if not isinstance(inbound,list):
         result["cards"][0]["reason"]=diagnostics.get("inbounds/list","Не подтверждён формат ответа API")
+    reason=diagnostics.get("inbounds/list")
+    result["api_quality"]={"state":"ok" if isinstance(inbound,list) else
+        "unknown" if reason in ("Недопустимый адрес API","Не удалось прочитать токен API","HTTP 401","HTTP 403") else "failed",
+        "elapsed_ms":elapsed if isinstance(inbound,list) else None}
     if not monitor:
         return result
     state=("Не проверен" if not panel_url_allowed(row["url"]) else
@@ -165,7 +176,7 @@ async def collect(client,row,key,*,monitor=False):
                    "metrics":metrics,"linked_nodes":nodes}
 
 
-def save(path,row,result,now):
+def save(path,row,result,now,*,record_quality=False):
     with closing(sqlite3.connect(path,timeout=10)) as db,db:
         db.execute("BEGIN IMMEDIATE")
         current=db.execute("SELECT url,api_token,is_active FROM servers WHERE id=?",(row["id"],)).fetchone()
@@ -177,10 +188,20 @@ def save(path,row,result,now):
             DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,payload=excluded.payload
             WHERE excluded.checked_at>=server_telemetry_v23.checked_at""",
             (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False))).rowcount
+        if changed and record_quality and "api_quality" in result:
+            db.execute("SAVEPOINT quality_history")
+            try:
+                from panel_quality import record
+                record(db,row["id"],fingerprint(row),now,result["api_quality"])
+            except Exception as exc:
+                db.execute("ROLLBACK TO quality_history")
+                LOG.warning("API quality history unavailable: %s",type(exc).__name__)
+            finally:
+                db.execute("RELEASE quality_history")
         return changed==1
 
 
-async def refresh(path,server_id=None):
+async def refresh(path,server_id=None,*,record_quality=False):
     import httpx
     async with LOCK:
         rows,key=await asyncio.to_thread(server_targets,path)
@@ -190,11 +211,15 @@ async def refresh(path,server_id=None):
             async def one(row):
                 async with limit:
                     result,observation=await collect(client,row,key,monitor=True)
-                    saved=await asyncio.to_thread(save,path,row,result,int(time.time()))
+                    saved=await asyncio.to_thread(save,path,row,result,int(time.time()),record_quality=record_quality)
                     return observation if saved else None
             observations=await asyncio.gather(*(one(row) for row in rows))
         return {"panels":[item for item in observations if item is not None],
                 "truncated":any(item is None for item in observations)}
+
+
+async def refresh_monitor(path):
+    return await refresh(path,record_quality=True)
 
 
 def snapshot(path,server_id=None,*,now=None,active_only=False):

@@ -54,3 +54,12 @@ async def monitoring(request: Request):
     now=time.time()
     data=await asyncio.to_thread(history,DB,now=now)
     return templates.TemplateResponse("monitoring.html",{"request":request,**project(data,now)},headers=HEADERS)
+
+
+@dashboard_router.get("/monitoring/quality",response_class=HTMLResponse)
+async def monitoring_quality(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303,headers=HEADERS)
+    from panel_quality import report
+    rows=await asyncio.to_thread(report,DB)
+    return templates.TemplateResponse("panel_quality.html",{"request":request,"panels":rows},headers=HEADERS)

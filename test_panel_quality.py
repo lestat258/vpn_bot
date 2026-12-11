@@ -1,0 +1,54 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from server_telemetry import save
+from panel_quality import report
+
+
+class QualityTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/"data.db"
+        self.row=dict(id=1,name="panel",url="https://panel.example",api_token="secret")
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE servers(id INTEGER PRIMARY KEY,name TEXT,url TEXT,api_token TEXT,is_active INTEGER)")
+            db.execute("INSERT INTO servers VALUES(1,'panel','https://panel.example','secret',1)")
+
+    def sample(self,now,state,elapsed=None,scheduled=True):
+        return save(self.path,self.row,dict(cards=[],nodes_known=False,api_quality=dict(state=state,elapsed_ms=elapsed)),now,record_quality=scheduled)
+
+    def test_scheduled_history_manual_excluded_and_minute_dedup(self):
+        self.sample(6000,"ok",10)
+        self.sample(6001,"failed")
+        self.sample(6060,"ok",30)
+        self.sample(6120,"failed")
+        self.sample(6180,"unknown")
+        self.sample(6240,"ok",1000,scheduled=False)
+        row=report(self.path,now=6240)[0]
+        self.assertEqual((row["hour"]["ok"],row["hour"]["failed"],row["hour"]["unknown"]),(2,1,1))
+        self.assertEqual(row["hour"]["median_ms"],20)
+        self.assertEqual(row["hour"]["p95_ms"],30)
+        self.assertEqual(row["hour"]["success"],66.7)
+        self.assertEqual(row["hour"]["observed"],4)
+        self.assertNotIn("secret",str(row))
+        self.assertTrue(row["fresh"])
+
+    def test_missing_stale_identity_and_retention(self):
+        self.assertIsNone(report(self.path,now=6000)[0]["hour"]["success"])
+        self.sample(6000,"ok",0)
+        self.assertFalse(report(self.path,now=6200)[0]["fresh"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE servers SET api_token='new'")
+        self.assertEqual(report(self.path,now=6001)[0]["hour"]["observed"],0)
+        self.row["api_token"]="new"
+        self.sample(6000+8*86400,"ok",1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM panel_quality_samples").fetchone()[0],1)
+
+    def test_report_read_only(self):
+        self.sample(6000,"unknown")
+        before=self.path.read_bytes()
+        self.assertIsNone(report(self.path,now=6001)[0]["hour"]["success"])
+        self.assertEqual(before,self.path.read_bytes())
