@@ -10,6 +10,7 @@ from .auth import check_auth
 from date_display import display_date
 from admin_number_format import register_number_filters
 from marketing_analytics import acquisition
+from business_control import sales,control
 
 analytics_router = APIRouter(tags=["analytics"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
@@ -49,7 +50,9 @@ def analytics_data(path, period="month", *, today=None):
         active_keys=db.execute("""SELECT COUNT(*) FROM subscriptions
             WHERE is_active=1 AND (end_date='' OR datetime(end_date)>datetime('now'))""").fetchone()[0]
         marketing=acquisition(db,first,today)
-    return dict(marketing=marketing,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
+        sales_summary=sales(db,first,today)
+        financial_control=control(db)
+    return dict(marketing=marketing,sales_summary=sales_summary,financial_control=financial_control,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
         top_tariffs=tariffs,total_users=users[0],unblocked_users=users[1],active_users=users[2],
         total_payments=payments[0],free_activations=payments[2],total_revenue=payments[1])
 
