@@ -18,6 +18,7 @@ CAMPAIGNS="""CREATE TABLE IF NOT EXISTS marketing_campaigns (
         discount_percent INTEGER NOT NULL DEFAULT 0 CHECK(discount_percent BETWEEN 0 AND 90),
         list_price_kopecks INTEGER,
         audience TEXT NOT NULL CHECK(audience IN ('all','new','existing')),
+        allow_renewals INTEGER NOT NULL DEFAULT 0 CHECK(allow_renewals IN (0,1)),
         max_uses INTEGER CHECK(max_uses IS NULL OR max_uses BETWEEN 1 AND 100000),
         state TEXT NOT NULL DEFAULT 'draft' CHECK(state IN ('draft','active','paused','ended')),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -95,6 +96,9 @@ def upgrade(path):
                 if columns and not {"discount_percent","list_price_kopecks"}<=columns:
                     _rebuild(db,name,ddl,old,indexes)
                     changed=True
+            columns=_columns(db,"marketing_campaigns")
+            if columns and "allow_renewals" not in columns:
+                db.execute("ALTER TABLE marketing_campaigns ADD COLUMN allow_renewals INTEGER NOT NULL DEFAULT 0 CHECK(allow_renewals IN (0,1))")
             if changed:
                 if _columns(db,"marketing_claims"):
                     for sql in CLAIM_INDEXES:
@@ -131,3 +135,8 @@ def validate_offer(row):
         raise ValueError("Некорректные подарочные дни")
     if type(row["paid_days"]) is not int or not 1<=row["paid_days"]<=3650 or row["paid_days"]+row["bonus_days"]>3660:
         raise ValueError("Некорректный срок акции")
+
+
+def allows_renewals(row):
+    """Legacy campaigns remain new-key only; enabling renewals is explicit."""
+    return "allow_renewals" in row.keys() and row["allow_renewals"]==1
