@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+{% set labels={'running':'Выполняется','complete':'Область проверена','partial':'Есть непроверенные записи','interrupted':'Прервано'} %}
+{% set states={'pending':'Ожидает','candidate':'На повторную проверку','match':'Совпало','review':'Ручная проверка','mismatch':'Расхождение подтверждено','unavailable':'Нет ответа','changed':'Запись изменилась'} %}
+{% set fiscal={'recorded':'Записан локально','canceled':'Отменён локально','skipped':'Не требовался по журналу','review':'Ручная проверка','unconfirmed':'Не подтверждён','not_applicable':'Не применимо'} %}
+<div class="page-header"><h1>Ежедневный финансовый контроль</h1><a href="/payment-reconciliation" class="btn btn-secondary">Ручная сверка</a></div>
+<div class="card"><div class="card-body">
+<p>Автоматическая проверка один раз за календарные сутки (МСК), до пяти заказов за цикл, не более 2 000 новейших платных заказов нового контура. Аудит проверяет локальные заказы в ЮKassa, но не ищет платежи, отсутствующие в локальной базе. История — 30 дней.</p>
+<p class="text-muted">Чеки проверяются только по локальным записям. Налоговая служба не опрашивается автоматически. Проверка не создаёт платежи, чеки, возвраты или ключи и не меняет финансовые записи. Уведомления — только о новых расхождениях, подтверждённых повторным наблюдением не ранее чем через пять минут.</p>
+{% if not audit.configured %}
+<p>Автоматическая сверка недоступна: конфигурация магазина или режим окружения не подтверждены.</p>
+{% elif not audit.latest %}
+<p>Первый автоматический цикл ещё не зафиксирован.</p>
+{% else %}
+<p><strong>{{ audit.latest.day_label }} · {{ labels.get(audit.latest.status,audit.latest.status) }}</strong>{% if audit.latest.day!=audit.day %} · Нет прогона за текущие сутки{% endif %}</p>
+<p>Заказов в области: {{ audit.latest.total|ru_number }} · Исключено исторических/неподтверждённых платных записей: {{ audit.latest.excluded|ru_number }} · За пределами лимита: {{ audit.omitted|ru_number }}</p>
+<div class="stats-grid">
+{% for s,label in states.items() %}<div class="stat-card"><div class="number">{{ audit.counts.get(s,0)|ru_number }}</div><div class="label">{{ label }}</div></div>{% endfor %}
+</div>
+<h3>Локальные сведения о чеках</h3>
+{% for s,label in fiscal.items() %}<p>{{ label }}: {{ audit.fiscal.get(s,0)|ru_number }}</p>{% endfor %}
+<h3>Требуют внимания · до 100 записей</h3>
+{% for r in audit.rows %}
+<div style="padding:10px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere">
+<strong>Заказ №{{ r.order_id }} · {{ states.get(r.state,r.state) }}</strong>
+<div>{{ r.reason or 'Нет данных' }}</div>
+<div class="text-muted">Чек: {{ fiscal.get(r.fiscal,'Нет данных') }} · {{ r.checked_label }}</div></div>
+{% else %}<p>Нет записей в этой выборке. Незавершённый или ограниченный прогон не подтверждает отсутствие проблем.</p>{% endfor %}
+{% endif %}
+</div></div>
+{% if audit.runs %}
+<div class="card"><div class="card-header">История проверок</div><div class="card-body">
+{% for r in audit.runs %}
+<div style="padding:10px 0;border-bottom:1px solid var(--border-color)">
+<strong>{{ r.day_label }} · {{ labels.get(r.status,r.status) }}</strong>
+<div>Совпали: {{ r.counts.get('match',0) }} / {{ r.total }} · Расхождения: {{ r.counts.get('mismatch',0) }} · Ручная проверка: {{ r.counts.get('review',0) }} · Не проверено: {{ r.total-r.counts.get('match',0)-r.counts.get('mismatch',0)-r.counts.get('review',0) }}</div>
+<small>Завершение: {{ r.completed_label }}</small></div>
+{% endfor %}
+</div></div>
+{% endif %}
+{% endblock %}

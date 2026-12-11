@@ -377,6 +377,7 @@ async def tax_worker_context(app):
     from referral_notifications import notification_worker
     from referral_application import application_worker
     from worker_observation import Workers
+    from financial_daily import worker as financial_worker
     workers=Workers()
 
     async def worker():
@@ -434,11 +435,12 @@ async def tax_worker_context(app):
     expiry_archive = asyncio.create_task(archive_worker(DB_PATH))
     referral_delivery = asyncio.create_task(notification_worker(DB_PATH))
     referral_application = asyncio.create_task(application_worker(DB_PATH))
+    finance = asyncio.create_task(financial_worker(DB_PATH))
     for name,pending in (("fiscal",task),("access",access),("payment_alerts",alerts),
             ("purchase_notices",purchase_notices),("tariff_prices",tariff_prices),
             ("monitor_delivery",monitor_delivery),("renewal",renewal),("lifecycle",lifecycle),
             ("archive",expiry_archive),("referral_delivery",referral_delivery),
-            ("referral_application",referral_application)):
+            ("referral_application",referral_application),("financial_daily",finance)):
         workers.attach(name,pending)
     monitoring = asyncio.create_task(monitor_worker(DB_PATH,panel_probe=refresh_telemetry,worker_probe=workers.observe))
     try:
@@ -456,7 +458,8 @@ async def tax_worker_context(app):
         expiry_archive.cancel()
         referral_delivery.cancel()
         referral_application.cancel()
-        for pending in (task, access, alerts, purchase_notices, tariff_prices, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application):
+        finance.cancel()
+        for pending in (task, access, alerts, purchase_notices, tariff_prices, monitoring, monitor_delivery, renewal, lifecycle, expiry_archive, referral_delivery, referral_application, finance):
             with suppress(asyncio.CancelledError):
                 await pending
 

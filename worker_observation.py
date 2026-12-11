@@ -8,6 +8,7 @@ LABELS={
     "renewal":"Автопродление","lifecycle":"Синхронизация ключей",
     "archive":"Архивирование ключей","referral_delivery":"Реферальные уведомления",
     "referral_application":"Реферальные начисления",
+    "financial_daily":"Ежедневная финансовая сверка",
 }
 CRITICAL={"fiscal":600,"access":600}
 

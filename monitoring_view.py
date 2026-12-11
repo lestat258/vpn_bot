@@ -34,6 +34,8 @@ def identity(key,label):
     parts=key.split(":")
     if key in METRICS:
         return "local","Сервер админки",METRICS[key],0
+    if key.startswith("financial:"):
+        return "financial","Финансовый контроль",label,4
     if key.startswith("opsworker:"):
         return "workers","Фоновые задачи",label,4
     if key.startswith("opsbackup:"):
@@ -108,4 +110,4 @@ def notice_message(event):
             f"{escape(title)} · {escape(name)}\n"
             f"Состояние: {escape(event['value'])}\n"
             f"Время: {fmt(event['occurred_at'])} МСК\n\n"
-            "Подробности: раздел «Мониторинг» в админке.")
+            + ("Подробности: раздел «Сверка с ЮKassa» в админке." if event["key"].startswith("financial:") else "Подробности: раздел «Мониторинг» в админке."))
