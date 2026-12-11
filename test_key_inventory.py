@@ -15,9 +15,9 @@ def row(**overrides):
 
 
 class InventoryTests(unittest.TestCase):
-    def test_historical_and_unlimited_marker(self):
+    def test_unmanaged_and_unlimited_marker(self):
         rows, _ = classify([row()], {1: {KEY: [92, 100]}})
-        self.assertEqual(rows[0]["status"], "MATCH_HISTORICAL")
+        self.assertEqual(rows[0]["status"], "MATCH_UNMANAGED")
         self.assertTrue(rows[0]["unlimited_marker"])
 
     def test_owned(self):
@@ -82,7 +82,7 @@ class InventoryTests(unittest.TestCase):
         with patch("key_inventory.identity",wraps=identity) as normalize:
             result,panels=classify(records,{1:keys})
         self.assertEqual(normalize.call_count,len(records))
-        self.assertTrue(all(r["status"]=="MATCH_HISTORICAL" for r in result))
+        self.assertTrue(all(r["status"]=="MATCH_UNMANAGED" for r in result))
         self.assertFalse(panels)
 
     def test_invalid_snapshot(self):

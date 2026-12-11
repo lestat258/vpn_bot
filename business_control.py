@@ -1,0 +1,132 @@
+"""Read-only V37 business/finance report. Local evidence, not provider reconciliation."""
+from decimal import Decimal
+from balance_ledger import kopecks, settled_refund
+from marketing_analytics import exists
+
+
+def columns(db, table):
+    return {row[1] for row in db.execute("PRAGMA table_info("+table+")")}
+
+
+def has(db, table, *required):
+    return set(required)<=columns(db,table)
+
+
+def sales(db, first, last):
+    bounds=(first.isoformat(),last.isoformat())
+    base="""p.status='paid' AND p.tariff_id>0 AND p.amount_rub>0
+        AND COALESCE(j.refund_state,'none')='none'
+        AND date(p.created_at,'+3 hours') BETWEEN ? AND ?"""
+    result={"new_keys":0,"renewals":0,"unknown":0,"balance_renewals":None,
+            "direct_rub":Decimal(0),"deposit_rub":None,"historical_rub":Decimal(0),"invalid_amounts":0,
+            "paid_users":None,"without_active_key":None}
+    join=has(db,"purchase_admin_outbox","payment_id","owner","tariff_id","amount_kopecks","action","subscription_id")
+    verified=has(db,"payment_processing","payment_state","vpn_state","is_legacy","subscription_id")
+    sql="""SELECT p.amount_rub, """+(
+        """CASE WHEN j.payment_state='verified' AND j.vpn_state='done' AND j.is_legacy=0
+        AND o.owner=p.telegram_id AND o.tariff_id=p.tariff_id
+        AND o.subscription_id=j.subscription_id AND o.amount_kopecks=round(p.amount_rub*100)
+        AND o.action IN ('new_key','renew') THEN o.action ELSE NULL END""" if join and verified else "NULL")+"""
+        FROM payments p LEFT JOIN payment_processing j USING(payment_id) """+(
+        "LEFT JOIN purchase_admin_outbox o USING(payment_id) " if join and verified else "")+"WHERE "+base
+    for amount,action in db.execute(sql,bounds):
+        try:
+            amount=Decimal(kopecks(amount))/100
+        except ValueError:
+            result["invalid_amounts"]+=1
+            continue
+        if action=="new_key":
+            result["new_keys"]+=1
+            result["direct_rub"]+=amount
+        elif action=="renew":
+            result["renewals"]+=1
+            result["direct_rub"]+=amount
+        else:
+            result["unknown"]+=1
+            result["historical_rub"]+=amount
+    if has(db,"balance_deposit_orders","payment_id","telegram_id","amount_kopecks") and verified:
+        total=0
+        for amount,recorded in db.execute("""SELECT p.amount_rub,d.amount_kopecks FROM payments p
+            JOIN balance_deposit_orders d USING(payment_id) JOIN payment_processing j USING(payment_id)
+            WHERE p.tariff_id=0 AND p.status='paid' AND p.telegram_id=d.telegram_id
+            AND j.payment_state='verified' AND j.vpn_state='done' AND j.is_legacy=0
+            AND j.refund_state='none' AND date(p.created_at,'+3 hours') BETWEEN ? AND ?""",bounds):
+            try:
+                if kopecks(amount)==recorded:
+                    total+=recorded
+                else:
+                    result["invalid_amounts"]+=1
+            except ValueError:
+                result["invalid_amounts"]+=1
+        result["deposit_rub"]=Decimal(total)/100
+    if has(db,"auto_renewal_operations","operation_id","telegram_id","amount_kopecks","state","created_at") and has(db,"balance_operations","operation_id","kind","telegram_id","delta_kopecks"):
+        result["balance_renewals"]=db.execute("""SELECT COUNT(*) FROM auto_renewal_operations a
+            JOIN balance_operations b USING(operation_id)
+            WHERE a.state='done' AND b.kind='auto_renew_reserve' AND b.telegram_id=a.telegram_id
+            AND b.delta_kopecks=-a.amount_kopecks AND date(a.created_at,'+3 hours') BETWEEN ? AND ?""",bounds).fetchone()[0]
+    if has(db,"subscriptions","telegram_id","is_active","end_date") and has(db,"users","telegram_id","is_blocked"):
+        result["paid_users"],result["without_active_key"]=db.execute("""SELECT COUNT(*),COUNT(CASE WHEN NOT EXISTS(
+            SELECT 1 FROM subscriptions s WHERE s.telegram_id=u.telegram_id AND s.is_active=1
+            AND (s.end_date='' OR datetime(s.end_date)>datetime('now'))) THEN 1 END)
+            FROM users u WHERE u.is_blocked=0 AND EXISTS(SELECT 1 FROM payments p
+                LEFT JOIN payment_processing j USING(payment_id) WHERE p.telegram_id=u.telegram_id
+                AND p.status='paid' AND p.amount_rub>0 AND p.tariff_id>0
+                AND COALESCE(j.refund_state,'none')='none')""").fetchone()
+    return result
+
+
+def control(db):
+    result={"balance_rub":None,"balance_mismatch":None,"balance_without_history":None,
+            "invalid_balances":None,"vpn_review":None,"tax_review":None,"refund_review":None,
+            "deposit_refund_review":None,"referral_review":0}
+    if has(db,"payment_processing","vpn_state","tax_state","refund_state","is_legacy"):
+        result["vpn_review"],result["tax_review"],result["refund_review"]=db.execute("""SELECT
+            COUNT(CASE WHEN vpn_state='needs_review' THEN 1 END),
+            COUNT(CASE WHEN tax_state='needs_review' THEN 1 END),
+            COUNT(CASE WHEN refund_state IN ('partial_review','full_review') THEN 1 END)
+            FROM payment_processing WHERE is_legacy=0""").fetchone()
+    if has(db,"users","telegram_id","balance"):
+        total=0
+        invalid=0
+        history=has(db,"balance_operations","telegram_id","before_kopecks","after_kopecks","delta_kopecks")
+        mismatches=unknown=0
+        for owner,amount in db.execute("SELECT telegram_id,balance FROM users"):
+            try:
+                current=kopecks(amount)
+            except ValueError:
+                invalid+=1
+                continue
+            total+=current
+            previous=None
+            bad=False
+            if history:
+                for before,delta,after in db.execute("""SELECT before_kopecks,delta_kopecks,after_kopecks
+                    FROM balance_operations WHERE telegram_id=? ORDER BY rowid""",(owner,)):
+                    if (any(type(n) is not int for n in (before,delta,after))
+                        or min(before,after)<0 or after!=before+delta
+                        or (previous is not None and before!=previous)):
+                        bad=True
+                    previous=after
+            if bad or (previous is not None and previous!=current):
+                mismatches+=1
+            elif previous is None and current:
+                unknown+=1
+        result.update(balance_rub=Decimal(total)/100 if not invalid else None,
+                      invalid_balances=invalid,balance_mismatch=mismatches if history else None,
+                      balance_without_history=unknown)
+    if has(db,"balance_deposit_orders","payment_id","telegram_id","refunded_kopecks"):
+        reviews=0
+        for pid,owner,refunded in db.execute("SELECT payment_id,telegram_id,refunded_kopecks FROM balance_deposit_orders WHERE refunded_kopecks>0"):
+            try:
+                if settled_refund(db,pid,owner)!=refunded:
+                    reviews+=1
+            except (ValueError,TypeError):
+                reviews+=1
+        result["deposit_refund_review"]=reviews
+    if exists(db,"referral_accrual_reviews"):
+        result["referral_review"]+=db.execute("SELECT COUNT(*) FROM referral_accrual_reviews").fetchone()[0]
+    if exists(db,"referral_accrual_failures"):
+        closed=(" WHERE NOT EXISTS(SELECT 1 FROM referral_accrual_restorations r WHERE r.event_id=f.event_id AND f.phase='accrual')"
+                if exists(db,"referral_accrual_restorations") else "")
+        result["referral_review"]+=db.execute("SELECT COUNT(*) FROM referral_accrual_failures f"+closed).fetchone()[0]
+    return result

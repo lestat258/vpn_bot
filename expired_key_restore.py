@@ -197,6 +197,8 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
         from subscription_renewal import paid_limits,store_paid_limits
         with tx(path) as db:
             key,ids,archive,client,servers=load(db,sid,owner,payment_id,tariff_id,days,now)
+            from marketing_checkout import verify_renewal_target
+            verify_renewal_target(db,payment_id,owner,sid)
             paid=paid_limits(db,payment_id,owner,tariff_id,days)
             if paid[2] and archive["used_bytes"]>=paid[2]:
                 raise ValueError("Purchased traffic cap depleted")

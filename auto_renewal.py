@@ -108,6 +108,10 @@ def open_payment(db, owner):
         (p.status='pending' OR j.vpn_state IN ('processing','needs_review')) LIMIT 1""",
         (owner,)).fetchone():
         return True
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_renewal_targets'").fetchone():
+        if db.execute("""SELECT 1 FROM marketing_renewal_targets t JOIN marketing_claims c USING(checkout_id)
+            WHERE t.telegram_id=? AND c.state='reserved' LIMIT 1""",(owner,)).fetchone():
+            return True
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_renewal_attempts'").fetchone():
         if db.execute("""SELECT 1 FROM manual_renewal_attempts
             WHERE telegram_id=? AND state='reserved' LIMIT 1""",(owner,)).fetchone():
@@ -120,6 +124,10 @@ def open_payment(db, owner):
 
 
 def manual_attempt_pending(db, subscription_id):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marketing_renewal_targets'").fetchone():
+        if db.execute("""SELECT 1 FROM marketing_renewal_targets t JOIN marketing_claims c USING(checkout_id)
+            WHERE t.subscription_id=? AND c.state='reserved' LIMIT 1""",(subscription_id,)).fetchone():
+            return True
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='manual_renewal_attempts'").fetchone():
         return False
     return bool(db.execute("""SELECT 1 FROM manual_renewal_attempts

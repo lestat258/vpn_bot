@@ -114,10 +114,18 @@ def displayed(message, value):
                for b in row)
 
 
+def campaign_notice(message,value):
+    """A read-only entry point on an actual bot-owned text broadcast."""
+    return (isinstance(value,str) and re.fullmatch(r"campaign_open_m_[a-f0-9]{24}",value) is not None
+            and isinstance(getattr(message,"text",None),str) and displayed(message,value))
+
+
 def notice_button(message, value):
     """Only known non-mutating entry points from durable notifications."""
     if not displayed(message, value):
         return False
+    if campaign_notice(message,value):
+        return True
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
     if value == "upd_dismiss":
         if text.startswith(UPDATE_RESULT_PREFIXES):

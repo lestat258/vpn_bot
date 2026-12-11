@@ -79,6 +79,44 @@
 </div>
 {% endif %}
 
+{% if sales_summary is defined %}
+<div class="card">
+    <div class="card-header">Продажи и удержание</div>
+    <div class="card-body">
+        <p class="text-muted analytics-explanation">Заказы за период · {{ period_label }}. Действующие ключи — на текущий момент.</p>
+        <div class="stats-grid analytics-stats">
+            {% for value,label in [(sales_summary.new_keys,'Новые ключи'),(sales_summary.renewals,'Оплаченные продления'),(sales_summary.balance_renewals,'Автопродления с баланса'),(sales_summary.unknown,'Заказы без подтверждённого типа'),(sales_summary.paid_users,'Ранее платившие пользователи'),(sales_summary.without_active_key,'Из них без действующего ключа')] %}
+            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div></div>
+            {% endfor %}
+        </div>
+        <details class="text-muted"><summary>Методика</summary><p>Покупка и продление учитываются только при подтверждённом исполнении и совпадении журнала операции. Заказы с зарегистрированным возвратом исключены; старые заказы без доказанного типа показаны отдельно. Автопродления — завершённые списания с баланса, а не новые поступления денег. Пользователи без действующего ключа — текущий снимок, не исторический коэффициент оттока.</p></details>
+    </div>
+</div>
+{% endif %}
+{% if financial_control is defined %}
+<div class="card">
+    <div class="card-header">Финансовый контроль · локальная сверка</div>
+    <div class="card-body">
+        <p class="text-muted analytics-explanation">Оплаты за выбранный период</p>
+        <div class="stats-grid analytics-stats">
+            {% for value,label in [(sales_summary.direct_rub,'Подтверждённые покупки и продления'),(sales_summary.deposit_rub,'Подтверждённые пополнения'),(sales_summary.historical_rub,'Оплаты без подтверждённого типа')] %}
+            <div class="stat-card"><div class="number">{{ value|ru_money }}{% if value is not none %} ₽{% endif %}</div><div class="label">{{ label }}</div></div>
+            {% endfor %}
+        </div>
+        {% if sales_summary.invalid_amounts %}<p class="text-muted">Некорректные суммы, исключённые из расчёта: {{ sales_summary.invalid_amounts|ru_number }}</p>{% endif %}
+        <p class="text-muted analytics-explanation">Текущее состояние (все периоды)</p>
+        <div class="stats-grid analytics-stats">
+            <div class="stat-card"><div class="number">{{ financial_control.balance_rub|ru_money }}{% if financial_control.balance_rub is not none %} ₽{% endif %}</div><div class="label">Сумма балансов</div></div>
+            {% for value,label in [(financial_control.balance_mismatch,'Расхождения журнала баланса'),(financial_control.balance_without_history,'Ненулевые балансы без журнала'),(financial_control.invalid_balances,'Некорректные балансы'),(financial_control.vpn_review,'VPN-операции на сверке'),(financial_control.tax_review,'Чеки на сверке'),(financial_control.refund_review,'Возвраты на сверке'),(financial_control.deposit_refund_review,'Несверенные возвраты пополнений'),(financial_control.referral_review,'Реферальные записи на сверке')] %}
+            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div></div>
+            {% endfor %}
+        </div>
+        <a class="btn btn-secondary" href="/payments">Открыть журнал платежей</a>
+        <details class="text-muted" style="margin-top:12px"><summary>Границы сверки</summary><p>Данные берутся из локальных журналов. Эта проверка не обращается в ЮKassa или ФНС, не меняет балансы, не повторяет платежи и не начисляет бонусы. Старые балансы без журнала требуют отдельного подтверждения, а не автоматического исправления. Суммы оплат показаны без известных возвратов, не являются расчётом бухгалтерской прибыли.</p></details>
+    </div>
+</div>
+{% endif %}
+
 <!-- Графики в 2 колонки -->
 <div class="analytics-grid">
 
@@ -117,7 +155,7 @@
                         <span style="color: var(--text-secondary);">{{ tariff[0] }}</span>
                         <span style="font-weight: 600;">
                             {{ tariff[1]|ru_number }}
-                            <span style="color: var(--text-muted); font-weight: 400;">подписок</span>
+                            <span style="color: var(--text-muted); font-weight: 400;">{{ 'подписок' if 11 <= tariff[1] % 100 <= 14 else 'подписка' if tariff[1] % 10 == 1 else 'подписки' if 2 <= tariff[1] % 10 <= 4 else 'подписок' }}</span>
                         </span>
                     </div>
                 {% endfor %}

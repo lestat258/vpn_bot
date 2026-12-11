@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from balance_ledger import kopecks,rubles
-from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer
+from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer,allows_renewals,ensure_renewal_scope
 
 MSK=ZoneInfo("Europe/Moscow")
 AUDIENCES={"all":"Все пользователи","new":"Без оплаченных покупок","existing":"Ранее оплачивавшие"}
@@ -22,6 +22,7 @@ def exists(db,name=TABLE):
 
 def ensure_schema(db):
     db.execute(CAMPAIGNS)
+    ensure_renewal_scope(db)
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_sources (
         id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),
         kind TEXT NOT NULL CHECK(kind IN ('story','post','personal','other')),
@@ -72,7 +73,7 @@ def terms(start,end):
     return tuple(datetime.combine(d,time.min,MSK).astimezone(timezone.utc).isoformat()
                  for d in (a,b+timedelta(days=1)))
 
-def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0",offer_type=""):
+def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0",offer_type="",allow_renewals="0"):
     title=clean(title,80)
     if "\n" in title:
         raise ValueError("Название должно быть одной строкой")
@@ -86,6 +87,7 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
         bonus_days=number(bonus_days or "0",0,0)
     else:
         bonus_days=number(bonus_days,1,365)
+    renewals=number(allow_renewals or "0",0,1)
     if audience not in AUDIENCES:
         raise ValueError("Неизвестная аудитория")
     limit=None if max_uses=="" else number(max_uses,1,100000)
@@ -98,12 +100,12 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
     except (ValueError,TypeError):
         raise ValueError("Выберите действующий платный тариф") from None
     effective=discounted_price(price,discount) if discount else price
-    return (title,description,starts,ends,tariff_id,effective,t["duration_days"],bonus_days,audience,limit,discount,price if discount else None)
+    return (title,description,starts,ends,tariff_id,effective,t["duration_days"],bonus_days,audience,limit,discount,price if discount else None,renewals)
 
 
 def _insert(db,values):
     return db.execute("""INSERT INTO marketing_campaigns(title,description,starts_at,ends_at,tariff_id,
-        price_kopecks,paid_days,bonus_days,audience,max_uses,discount_percent,list_price_kopecks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
+        price_kopecks,paid_days,bonus_days,audience,max_uses,discount_percent,list_price_kopecks,allow_renewals) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
 
 
 def create(path,**fields):
@@ -120,6 +122,8 @@ def revision(row):
     values=[row["id"],row["state"],*(row[k] for k in FIELDS)]
     if percent(row):
         values.extend((percent(row),list_price(row)))
+    if allows_renewals(row):
+        values.append("renewals_enabled")
     return hashlib.sha256(json.dumps(values,
         ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
@@ -142,7 +146,7 @@ def edit(path,campaign_id,expected,**fields):
             raise ValueError("Редактировать можно только черновик")
         values=_draft_values(db,**fields)
         db.execute("""UPDATE marketing_campaigns SET title=?,description=?,starts_at=?,ends_at=?,tariff_id=?,
-            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=?,discount_percent=?,list_price_kopecks=? WHERE id=?""",(*values,campaign_id))
+            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=?,discount_percent=?,list_price_kopecks=?,allow_renewals=? WHERE id=?""",(*values,campaign_id))
 
 
 def duplicate(path,campaign_id,expected):
@@ -151,7 +155,7 @@ def duplicate(path,campaign_id,expected):
         row=_current(db,campaign_id,expected)
         # Snapshot is preserved until the copy is explicitly edited. Sources
         # and claims are never cloned; old links must not change meaning.
-        values=[row[k] for k in FIELDS]+[percent(row),list_price(row) if percent(row) else None]
+        values=[row[k] for k in FIELDS]+[percent(row),list_price(row) if percent(row) else None,int(allows_renewals(row))]
         values[0]=row["title"][:70]+" (копия)"
         return _insert(db,values)
 
@@ -298,6 +302,7 @@ def overview(path):
         campaigns=[]
         for row in db.execute("SELECT * FROM marketing_campaigns ORDER BY id DESC LIMIT 100"):
             c=dict(row)
+            c["allow_renewals"]=int(allows_renewals(row))
             c["discount_percent"]=percent(row)
             c["list_price_kopecks"]=list_price(row)
             c["start_display"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
@@ -317,7 +322,8 @@ def overview(path):
 
 
 def campaign_stats(db,campaign_id,code=None):
-    result={"visitors":0,"invoices":0,"fulfilled":0,"refunded":0,"revenue_kopecks":0,"held":0}
+    result={"visitors":0,"invoices":0,"fulfilled":0,"refunded":0,"revenue_kopecks":0,"held":0,
+            "fulfilled_new_keys":0,"fulfilled_renewals":0,"conversion":None}
     where="campaign_id=?"+(" AND source_code=?" if code is not None else "")
     params=(campaign_id,code) if code is not None else (campaign_id,)
     if exists(db,"marketing_visits"):
@@ -338,7 +344,16 @@ def campaign_stats(db,campaign_id,code=None):
             AND p.amount_rub=c.price_kopecks/100.0 THEN c.price_kopecks ELSE 0 END),0)
         FROM marketing_claims c JOIN payments p USING(payment_id)
         JOIN payment_processing j USING(payment_id) WHERE """+scope,params).fetchone()
-    result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue)
+    renewals=0
+    if exists(db,"marketing_renewal_targets"):
+        renewals=db.execute("""SELECT COUNT(*) FROM marketing_claims c
+            JOIN marketing_renewal_targets t USING(checkout_id)
+            JOIN payments p USING(payment_id) JOIN payment_processing j USING(payment_id)
+            WHERE c.state='consumed' AND p.status='paid' AND j.payment_state='verified'
+            AND j.vpn_state='done' AND j.is_legacy=0 AND """+scope,params).fetchone()[0]
+    result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue,
+                  fulfilled_new_keys=fulfilled-renewals,fulfilled_renewals=renewals,
+                  conversion=round(100*fulfilled/result["visitors"],1) if result["visitors"] else None)
     return result
 
 
@@ -360,14 +375,17 @@ def broadcast_prefill(path,code):
         catalog_snapshot(db,row)
         from html import escape
         from balance_ledger import rubles
+        from admin_number_format import display_money
+        description=escape(row["description"].strip())
+        description_block=description+"\n\n" if description else ""
         start=datetime.fromisoformat(row["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
         end=(datetime.fromisoformat(row["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
-        terms_text=(f"Скидка {percent(row)}%: {row['paid_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b> вместо {rubles(list_price(row)):.2f} ₽."
-                    if percent(row) else f"{row['paid_days']} + {row['bonus_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b>.")
+        terms_text=(f"Скидка {percent(row)}%: {row['paid_days']} дней за <b>{display_money(rubles(row['price_kopecks']))} ₽</b> вместо {display_money(rubles(list_price(row)))} ₽."
+                    if percent(row) else f"{row['paid_days']} + {row['bonus_days']} дней за <b>{display_money(rubles(row['price_kopecks']))} ₽</b>.")
         message=(f"🎁 <b>{escape(row['title'])}</b>\n\n"
-                 f"{escape(row['description'])}\n\n"
+                 f"{description_block}"
                  f"{terms_text}\n"
-                 f"Новый ключ. Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
+                 f"{'Новый ключ или продление.' if allows_renewals(row) else 'Новый ключ.'} Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
         return {"message":message,"button":("Участвовать в акции",f"https://t.me/{username}?start={code}"),
                 "kind":{"all":"all","new":"never","existing":"paid"}[row["audience"]],
                 "notice":"Черновик рассылки по акции. Проверьте получателей и время отправки. Отправка только после подтверждения; условия проверяются при открытии ссылки."}

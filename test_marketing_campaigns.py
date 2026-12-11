@@ -70,10 +70,13 @@ class CampaignTests(unittest.TestCase):
         code=add_source(self.db,ident,"story","История")
         tariffs,campaigns=overview(self.db)
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        from admin_number_format import register_number_filters
+        register_number_filters(env)
         html=env.get_template("campaigns.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/campaigns"),query_params={}),
             tariffs=tariffs,campaigns=campaigns,audiences=AUDIENCES,sources=SOURCES,csrf="secret",error=None,form={})
         self.assertIn("&lt;script&gt;bad&lt;/script&gt;",html)
         self.assertIn("Черновик",html)
+        self.assertIn("120,00 ₽",html)
         self.assertIn("не активирован",html)
         self.assertIn(code,html)
         self.assertNotIn("/campaigns/activate",html)

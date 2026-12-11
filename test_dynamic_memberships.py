@@ -120,6 +120,36 @@ class DynamicTests(unittest.TestCase):
         self.assertTrue(self.client["enable"])
         self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach","bulkAdjust"])
 
+    def test_dynamic_checkout_preflight_read_only_with_route_changes(self):
+        from subscription_renewal import checkout_preflight
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                ALTER TABLE tariffs ADD COLUMN duration_days INTEGER DEFAULT 30;
+                ALTER TABLE tariffs ADD COLUMN price_rub REAL DEFAULT 120;
+                ALTER TABLE tariffs ADD COLUMN is_active INTEGER DEFAULT 1;
+            """)
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            args=(self.path,1,10,1,120)
+            kwargs=dict(api_factory=self.f.factory,clock=lambda:fixtures.NOW)
+            self.assertEqual(checkout_preflight(*args,**kwargs),(10,1,"Paid",30,5.0,3))
+            self.assertEqual(self.tracked(),[3,4])
+            with self.assertRaises(ValueError):
+                checkout_preflight(self.path,1,11,1,120,**kwargs)
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE tariffs SET traffic_gb=1 WHERE id=1")
+            with self.assertRaises(ValueError):
+                checkout_preflight(*args,**kwargs)
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE tariffs SET traffic_gb=5 WHERE id=1")
+            self.catalog[4]=(True,True)
+            self.catalog[5]=(False,False)
+            with self.assertRaises(ValueError):
+                checkout_preflight(*args,**kwargs)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.client,before)
+        self.assertEqual(self.tracked(),[3,4])
+
     def test_paid_active_renewal_after_route_removal(self):
         before=dict(self.client)
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
@@ -128,6 +158,32 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(self.tracked(),[4,5])
         self.assertEqual({k:v for k,v in self.client.items() if k!="expiryTime"},
                          {k:v for k,v in before.items() if k!="expiryTime"})
+
+    def test_targeted_refresh_only_selected_route_and_no_other_repairs(self):
+        self.catalog[8]=(True,False)
+        before=dict(self.client)
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1",
+                                   "VPN4US_LIFECYCLE_REPAIR_ACTIVATED":"1"}),patch("lifecycle_sync.time.time_ns",return_value=fixtures.NOW*1000000):
+            report=run_cycle(self.path,self.f.factory,membership_target=(2,5))
+            self.assertEqual(report,dict(status="OK",added=1,already=0,skipped=0,review=0))
+            again=run_cycle(self.path,self.f.factory,membership_target=(2,5))
+            self.assertEqual(again["already"],1)
+            self.assertEqual(again["added"],0)
+            self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,6))["status"],"NOT_VISIBLE")
+        self.assertEqual(self.tracked(),[4,5])
+        self.assertEqual(self.client,before)
+        self.assertEqual([x[1] for x in self.writes],[{"inboundIds":[5]}])
+
+    def test_targeted_refresh_disabled_or_busy_does_not_write(self):
+        import fcntl
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.path.with_name(".lifecycle-sync.lock").open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,5))["status"],"BUSY")
+            with sqlite3.connect(self.path) as db:
+                db.execute("INSERT INTO settings VALUES('lifecycle_sync_enabled','false')")
+            self.assertEqual(run_cycle(self.path,self.f.factory,membership_target=(2,5))["status"],"DISABLED")
+        self.assertFalse(self.writes)
 
     def test_scheduler_attaches_without_enabling_other_repairs(self):
         with sqlite3.connect(self.path) as db:
@@ -176,8 +232,7 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(report["membership_synced"],0)
         self.assertFalse(self.writes)
 
-    def restricted_setup(self):
-        from historical_key_attestation import ensure_schema,candidate,identity_digest
+    def shared_options_setup(self):
         self.catalog[3]=(True,True)
         self.ids=[3,4]
         self.client.update(flow="xtls-rprx-vision",security="",tgId=0,comment="",group="",reset=0,limitHwid=0,
@@ -194,16 +249,12 @@ class DynamicTests(unittest.TestCase):
             return result
         self.f.api._request.side_effect=request
         with sqlite3.connect(self.path) as db:
-            db.row_factory=sqlite3.Row
-            db.execute("DELETE FROM vpn4us_issue_journal")
-            ensure_schema(db)
-            key,ids=candidate(db,1,10)
-            db.execute("INSERT INTO historical_traffic_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
-                       (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
+            db.execute("ALTER TABLE vpn4us_issue_journal ADD COLUMN issue_code TEXT")
+            db.execute("UPDATE vpn4us_issue_journal SET issue_code='adopted_yadrenovpn'")
 
-    def test_restricted_attach_preserves_options_and_restricted_scope(self):
-        from historical_key_attestation import confirmed_target,traffic_only
-        self.restricted_setup()
+    def test_adopted_attach_preserves_options_and_registry(self):
+        from admin_key_removal import target
+        self.shared_options_setup()
         before=dict(self.client)
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
             self.assertEqual(self.sync(),(3,4,5))
@@ -211,14 +262,76 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(len(self.writes),1)
         with sqlite3.connect(self.path) as db:
             db.row_factory=sqlite3.Row
-            self.assertTrue(traffic_only(db,1))
-            self.assertEqual(confirmed_target(db,1,10,allow_traffic_only=True)[1],(3,4,5))
-            with self.assertRaises(ValueError):
-                confirmed_target(db,1,10)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM historical_key_attestations").fetchone()[0],0)
+            self.assertEqual(target(db,1,10)[1],(3,4,5))
+            self.assertEqual(tuple(db.execute("SELECT issue_code FROM vpn4us_issue_journal").fetchone()),("adopted_yadrenovpn",))
+
+    def group_only_setup(self):
+        self.shared_options_setup()
+        self.client.update(group="Historical",auth="",password="")
+        original=self.rows
+        def rows():
+            result=original()
+            for row in result:
+                if row["id"] in (3,4):
+                    for client in row["settings"]["clients"]:
+                        if client["email"]==self.client["email"]:
+                            client.pop("group",None)
+            return result
+        self.rows=rows
+
+    def test_global_group_only_attaches_without_rewriting_old_routes(self):
+        from admin_key_removal import target
+        self.group_only_setup()
+        before=dict(self.client)
+        old={r["id"]:r["settings"] for r in self.rows() if r["id"] in (3,4)}
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            self.assertEqual(self.sync(),(3,4,5))
+            self.assertEqual(self.sync(),(3,4,5))
+        self.assertEqual(self.client,before)
+        self.assertEqual({r["id"]:r["settings"] for r in self.rows() if r["id"] in (3,4)},old)
+        self.assertEqual(len(self.writes),1)
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(target(db,1,10)[1],(3,4,5))
+
+    def test_group_only_exception_does_not_allow_explicit_group_or_credential_conflicts(self):
+        self.group_only_setup()
+        original=self.rows
+        for field,value in (("group","Other"),("auth","different"),("password","different")):
+            with self.subTest(field=field):
+                def rows():
+                    result=original()
+                    for row in result:
+                        if row["id"]==3:
+                            row["settings"]["clients"][0][field]=value
+                    return result
+                self.rows=rows
+                with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+                    with self.assertRaises(MembershipReview):
+                        self.sync()
+                self.assertFalse(self.writes)
+
+    def test_group_only_exception_still_rejects_changes_to_old_records(self):
+        self.group_only_setup()
+        original=self.rows
+        def rows():
+            result=original()
+            if 5 in self.ids:
+                for row in result:
+                    if row["id"]==3:
+                        row["settings"]["clients"][0]["group"]="Historical"
+            return result
+        self.rows=rows
+        with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
+            with self.assertRaises(MembershipReview):
+                self.sync()
+        self.assertEqual(len(self.writes),1)
+        self.assertEqual(self.tracked(),[3,4])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM lifecycle_sync_edits WHERE operation='membership'").fetchone(),("review",))
 
     def test_restricted_attach_blocks_incompatible_flow_and_renewal(self):
-        self.restricted_setup()
+        self.shared_options_setup()
         original=self.rows
         self.rows=lambda:[dict(row,disableFlow=True) if row["id"]==5 else row for row in original()]
         with patch.dict(os.environ,{"VPN4US_DYNAMIC_INBOUNDS_ACTIVATED":"1"}):
@@ -288,7 +401,7 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(report["counts"].get("MATCH"),1)
 
 
-    def test_confirmed_historical_key_updates_proof_not_native_issue(self):
+    def test_unadopted_historical_proof_cannot_authorize_write(self):
         from historical_key_attestation import ensure_schema,candidate,identity_digest,confirmed_target
         with sqlite3.connect(self.path) as db:
             db.row_factory=sqlite3.Row
@@ -297,12 +410,11 @@ class DynamicTests(unittest.TestCase):
             key,ids=candidate(db,1,10)
             db.execute("INSERT INTO historical_key_attestations(subscription_id,identity_digest,confirmed_end,confirmed_expiry_ms) VALUES(?,?,?,?)",
                        (1,identity_digest(db,key,ids),key["end_date"],self.client["expiryTime"]))
-        self.assertEqual(self.sync(),(4,5))
+        with self.assertRaises(ValueError):
+            self.sync()
+        self.assertFalse(self.writes)
         with sqlite3.connect(self.path) as db:
-            db.row_factory=sqlite3.Row
-            self.assertEqual(confirmed_target(db,1,10)[1],(4,5))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM vpn4us_issue_journal").fetchone()[0],0)
-        self.assertEqual(len(self.writes),1)
 
     def test_unconfirmed_imported_identity_not_adopted(self):
         with sqlite3.connect(self.path) as db:
@@ -362,12 +474,11 @@ class DynamicTests(unittest.TestCase):
     def test_unassigned_legacy_does_not_block_membership_repair(self):
         self._insert_legacy()
         report=self._dynamic_cycle()
-        self.assertEqual(report["status"],"PARTIAL")
-        self.assertFalse(report["repair_enabled"])
+        self.assertEqual(report["status"],"OK")
+        self.assertTrue(report["repair_enabled"])
         self.assertTrue(report["membership_repair_enabled"])
-        self.assertEqual(report["unassigned_legacy_count"],1)
-        self.assertEqual(report["unconfigured_server_ids"],[None])
-        self.assertEqual(report["counts"].get("SERVER_UNVERIFIED"),1)
+        self.assertEqual(report["unconfigured_server_ids"],[])
+        self.assertNotIn("SERVER_UNVERIFIED",report["counts"])
         self.assertEqual(self.tracked(),[4,5])
         self.assertEqual([x[0].split("/")[-1] for x in self.writes],["attach"])
         with sqlite3.connect(self.path) as db:
@@ -385,7 +496,7 @@ class DynamicTests(unittest.TestCase):
         self._insert_legacy(managed=1)
         self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE subscriptions SET server_id=99,managed_by_vpn4us=0 WHERE id=2")
+            db.execute("UPDATE subscriptions SET server_id=99,managed_by_vpn4us=1 WHERE id=2")
         self.assertFalse(self._dynamic_cycle()["membership_repair_enabled"])
         self.assertFalse(self.writes)
 

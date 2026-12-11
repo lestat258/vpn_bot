@@ -78,6 +78,12 @@ def _rebuild(db,name,ddl,old,allowed_indexes):
     db.execute("ALTER TABLE "+temp+" RENAME TO "+name)
 
 
+def ensure_renewal_scope(db):
+    columns=_columns(db,"marketing_campaigns")
+    if columns and "allow_renewals" not in columns:
+        db.execute("ALTER TABLE marketing_campaigns ADD COLUMN allow_renewals INTEGER NOT NULL DEFAULT 0 CHECK(allow_renewals IN (0,1))")
+
+
 def upgrade(path):
     with closing(sqlite3.connect(path,timeout=15)) as db:
         # SQLite's documented table rebuild pattern: disable FK enforcement
@@ -95,6 +101,7 @@ def upgrade(path):
                 if columns and not {"discount_percent","list_price_kopecks"}<=columns:
                     _rebuild(db,name,ddl,old,indexes)
                     changed=True
+            ensure_renewal_scope(db)
             if changed:
                 if _columns(db,"marketing_claims"):
                     for sql in CLAIM_INDEXES:
@@ -131,3 +138,8 @@ def validate_offer(row):
         raise ValueError("Некорректные подарочные дни")
     if type(row["paid_days"]) is not int or not 1<=row["paid_days"]<=3650 or row["paid_days"]+row["bonus_days"]>3660:
         raise ValueError("Некорректный срок акции")
+
+
+def allows_renewals(row):
+    """Legacy campaigns remain new-key only; enabling renewals is explicit."""
+    return "allow_renewals" in row.keys() and row["allow_renewals"]==1

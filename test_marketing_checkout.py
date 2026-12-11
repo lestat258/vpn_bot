@@ -149,6 +149,12 @@ class CampaignCheckoutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             broadcast_prefill(self.path,a)
 
+    def test_empty_campaign_description_does_not_add_blank_block(self):
+        _,code=self.publish(description="")
+        msg=broadcast_prefill(self.path,code)["message"]
+        self.assertNotIn("\n\n\n\n",msg)
+        self.assertIn("120,00 ₽",msg)
+
     def test_stale_price_or_limits_refuses_new_invoice(self):
         cid,code=self.publish()
         q=visit(self.path,code,1)
@@ -277,6 +283,93 @@ class CampaignCheckoutTests(unittest.TestCase):
         self.assertFalse(visit(self.path,code,1)["available"])
 
 
+    def prepare_renewal_fixture(self):
+        self.sql("ALTER TABLE subscriptions ADD COLUMN server_id INTEGER DEFAULT 1")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN managed_by_vpn4us INTEGER DEFAULT 1")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN xui_client_uid TEXT DEFAULT 'uid7'")
+        self.sql("ALTER TABLE subscriptions ADD COLUMN xui_subid TEXT DEFAULT 'sub7'")
+        self.sql("CREATE TABLE servers(id INTEGER PRIMARY KEY,is_active INTEGER)")
+        self.sql("INSERT INTO servers VALUES(1,1)")
+        return (1,1,"Месяц",30,0,3)
+
+    def test_campaign_renewal_checkout_exact_binding_and_recovery(self):
+        from marketing_checkout import verify_renewal_target
+        from auto_renewal import manual_attempt_pending
+        expected=self.prepare_renewal_fixture()
+        cid,code=self.publish(allow_renewals="1")
+        q=visit(self.path,code,1)
+        self.assertTrue(q["allow_renewals"])
+        provider=Provider(ambiguous=True)
+        with patch("subscription_renewal.checkout_preflight",return_value=expected):
+            with self.assertRaises(TimeoutError):
+                create_checkout(self.path,provider,"a"*64,1,code,q["tag"],"fixture_bot",subscription_id=7)
+        with sqlite3.connect(self.path) as db:
+            self.assertTrue(manual_attempt_pending(db,7))
+        self.assertEqual(check_open(self.path,provider,1)[0],"pending")
+        pid=next(iter(provider.items))
+        meta=provider.items[pid].metadata
+        self.assertEqual((meta["action"],meta["subscription_id"]),("renew","7"))
+        self.assertEqual(self.sql("SELECT duration_days FROM checkout_terms"),[(60,)])
+        for forged in ({"subscription_id":""},{"subscription_id":"8"},{"action":"new_key"}):
+            with self.assertRaises(ValueError):
+                validate_binding(self.path,pid,meta|forged,"120.00")
+        self.assertTrue(validate_binding(self.path,pid,meta,"120.00"))
+        with sqlite3.connect(self.path) as db:
+            self.assertFalse(manual_attempt_pending(db,7))
+            verify_renewal_target(db,pid,1,7)
+            db.execute("UPDATE subscriptions SET xui_client_uid='changed' WHERE id=7")
+            with self.assertRaises(ValueError):
+                verify_renewal_target(db,pid,1,7)
+        self.assertEqual(provider.calls,1)
+
+    def test_campaign_renewal_requires_admin_opt_in_and_verified_preflight(self):
+        expected=self.prepare_renewal_fixture()
+        _,code=self.publish()
+        q=visit(self.path,code,1)
+        self.assertFalse(q["allow_renewals"])
+        provider=Provider()
+        with patch("subscription_renewal.checkout_preflight",return_value=expected):
+            with self.assertRaises(ValueError):
+                create_checkout(self.path,provider,"a"*64,1,code,q["tag"],"fixture_bot",subscription_id=7)
+        self.assertEqual(provider.calls,0)
+        _,code=self.publish(allow_renewals="1")
+        q=visit(self.path,code,1)
+        with patch("subscription_renewal.checkout_preflight",side_effect=ValueError("not verified")):
+            with self.assertRaises(ValueError):
+                create_checkout(self.path,provider,"a"*64,1,code,q["tag"],"fixture_bot",subscription_id=7)
+        self.assertEqual(provider.calls,0)
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM marketing_claims"),[(0,)])
+
+    def test_campaign_renewal_discount_and_fulfillment_once(self):
+        from payment_fulfillment import process_verified_payment
+        from test_payment_fulfillment import FakeVpn
+        expected=self.prepare_renewal_fixture()
+        cid,code=self.publish(allow_renewals="1",bonus_days="0",discount_percent="25",offer_type="discount")
+        q=visit(self.path,code,1)
+        provider=Provider()
+        with patch("subscription_renewal.checkout_preflight",return_value=expected):
+            row,pid,url=create_checkout(self.path,provider,"b"*64,1,code,q["tag"],"fixture_bot",subscription_id=7)
+        self.assertEqual(row["price_kopecks"],9000)
+        event=self.event(provider,pid)
+        settle_verified_success(self.path,pid,event)
+        vpn=FakeVpn(existing_id=7)
+        notice=AsyncMock()
+        async def run():
+            return await process_verified_payment(pid,{"object":event},db_path=self.path,vpn_api=vpn,notifier=notice)
+        with patch("referral_accrual.record_completed_purchase",return_value="recorded") as award:
+            self.assertTrue(asyncio.run(run()))
+            self.assertTrue(asyncio.run(run()))
+            award.assert_called_once()
+            self.assertEqual(award.call_args.args[2:],(30,"renew"))
+        self.assertEqual(vpn.create_count,0)
+        self.assertEqual(vpn.extend_count,1)
+        self.assertEqual(vpn.extend_args["subscription_id"],7)
+        self.assertEqual(vpn.extend_args["days_to_add"],30)
+        self.assertEqual(self.row(cid)["stats"]["fulfilled_renewals"],1)
+        self.assertEqual(self.row(cid)["stats"]["fulfilled_new_keys"],0)
+        self.assertEqual(self.row(cid)["stats"]["revenue_kopecks"],9000)
+
+
 class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
     async def test_offer_is_fresh_explicit_and_never_creates_payment(self):
         from aiogram import types
@@ -293,10 +386,20 @@ class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
         with patch("marketing_checkout.visit",return_value=offer),patch.object(screen_navigation,"render_command",new_callable=AsyncMock) as render:
             await env["show_campaign_offer"](SimpleNamespace(from_user=SimpleNamespace(id=1)),offer["source_code"])
         self.assertTrue(render.await_args.kwargs["force_new"])
-        self.assertIn("Итого: 60 дней за 120.00 ₽",render.await_args.args[1])
+        self.assertIn("Итого: 60 дней за 120,00 ₽",render.await_args.args[1])
         button=render.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertIn("30 + 30",button.text)
         self.assertEqual(button.callback_data,"campaign_buy_"+offer["source_code"]+"_"+offer["tag"])
+        # Same-bot personal broadcast opens in the tapped text message.
+        offer["description"]=""
+        msg=SimpleNamespace(from_user=SimpleNamespace(id=999))
+        cb=SimpleNamespace(from_user=SimpleNamespace(id=1))
+        with patch("marketing_checkout.visit",return_value=offer) as visit_mock,patch.object(screen_navigation,"render_screen",new_callable=AsyncMock) as edit,patch.object(screen_navigation,"render_command",new_callable=AsyncMock) as send:
+            await env["show_campaign_offer"](msg,offer["source_code"],callback=cb)
+        self.assertEqual(visit_mock.call_args.args[2],1)
+        self.assertIs(edit.await_args.args[0],msg)
+        self.assertNotIn("\n\n\n\n",edit.await_args.args[1])
+        send.assert_not_awaited()
 
 
 class PreviousOrdinaryCampaignTests(unittest.TestCase):
@@ -388,8 +491,8 @@ class DiscountCampaignTests(unittest.TestCase):
         self.assertEqual((q["price_kopecks"],q["list_price_kopecks"],q["bonus_days"]),(9000,12000,0))
         draft=broadcast_prefill(self.path,code)
         self.assertIn("Скидка 25%",draft["message"])
-        self.assertIn("90.00",draft["message"])
-        self.assertIn("120.00",draft["message"])
+        self.assertIn("90,00",draft["message"])
+        self.assertIn("120,00",draft["message"])
         provider,row,pid,url=self.order(code)
         self.assertEqual(provider.items[pid].amount.value,"90.00")
         self.assertEqual(self.sql("SELECT amount_rub,status FROM payments"),[(90.0,"pending")])
@@ -414,7 +517,7 @@ class DiscountCampaignTests(unittest.TestCase):
         self.assertEqual(vpn.create_count,1)
         self.assertEqual(vpn.create_args["days"],30)
         self.assertIn("скидка 25%",notice.await_args.args[1])
-        self.assertIn("90.00 ₽ вместо 120.00 ₽",notice.await_args.args[1])
+        self.assertIn("90,00 ₽ вместо 120,00 ₽",notice.await_args.args[1])
         from purchase_admin_notifications import message
         with sqlite3.connect(self.path) as db:
             card=message(db,(pid,1,1,9000,7,"new_key",30,"sent"))
@@ -496,6 +599,7 @@ class MarketingSchemaMigrationTests(unittest.TestCase):
         upgrade(self.path)
         self.assertEqual(snapshots,[self.sql("SELECT "+f+" FROM "+t) for f,t in zip(fields,tables)])
         self.assertEqual(self.row(7)["revision"],before["revision"])
+        self.assertEqual(self.row(7)["allow_renewals"],0)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"),[])
         self.assertEqual(self.sql("PRAGMA quick_check"),[("ok",)])
         claim=open_claim(self.path,1)

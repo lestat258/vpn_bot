@@ -268,8 +268,9 @@ async def send_trial_card(message,result):
     kb=types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
+    from date_display import display_subscription_expiry
     text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
-        DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=result['end_date'].strftime('%d.%m.%Y'),
+        DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=display_subscription_expiry(DB_PATH,result.get("subscription_id"),result["end_date"]),
         subscription_url=link)
     try:
         png=_subscription_qr(link)
@@ -515,16 +516,20 @@ async def back_to_renew_select(callback: types.CallbackQuery):
 
 
 # Campaign purchase is explicit: ordinary tariff buttons and automatic
-# renewal never apply marketing terms or consume a user's saved promo code.
+# ordinary renewal never applies marketing terms or consumes a saved promo code.
 def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
+    from admin_number_format import display_money
     rows=[]
     if offer and offer.get("available"):
-        label=(f"🎁 −{offer['discount_percent']}% · {offer['paid_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽"
-               if offer.get("discount_percent") else f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽")
-        rows.append([types.InlineKeyboardButton(text=label,
+        label=(f"🎁 −{offer['discount_percent']}% · {offer['paid_days']} дн. за {display_money(rubles(offer['price_kopecks']))} ₽"
+               if offer.get("discount_percent") else f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {display_money(rubles(offer['price_kopecks']))} ₽")
+        rows.append([types.InlineKeyboardButton(text="Купить новый ключ" if offer.get("allow_renewals") else label,
             callback_data=f"campaign_buy_{offer['source_code']}_{offer['tag']}")])
+        if offer.get("allow_renewals"):
+            rows.append([types.InlineKeyboardButton(text="🔄 Продлить действующий ключ",
+                callback_data=f"campaign_renew_{offer['source_code']}_{offer['tag']}")])
     if url:
-        rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
+        rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {display_money(rubles(amount))} ₽",url=url)])
     if pending:
         rows.append([types.InlineKeyboardButton(text="Проверить акционный счёт",callback_data="campaign_check")])
     if offer and offer.get("promo_open"):
@@ -535,26 +540,31 @@ def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
     return types.InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def show_campaign_offer(message,code):
+async def show_campaign_offer(message,code,*,callback=None):
+    from admin_number_format import display_money
+    owner=callback.from_user.id if callback is not None else message.from_user.id
     from marketing_checkout import visit
     from screen_navigation import render_command
     from manual_key_terms import limit_label,ip_limit_label
     try:
-        offer=await asyncio.to_thread(visit,DB_PATH,code,message.from_user.id)
+        offer=await asyncio.to_thread(visit,DB_PATH,code,owner)
         if offer["available"]:
             from marketing_schema import percent,list_price
             discount=percent(offer)
-            terms=(f"Срок: {offer['paid_days']} дн.\nОбычная цена: {rubles(list_price(offer)):.2f} ₽\n"
-                   f"Скидка: {discount}% · Экономия: {rubles(list_price(offer)-offer['price_kopecks']):.2f} ₽\n"
+            terms=(f"Срок: {offer['paid_days']} дн.\nОбычная цена: {display_money(rubles(list_price(offer)))} ₽\n"
+                   f"Скидка: {discount}% · Экономия: {display_money(rubles(list_price(offer)-offer['price_kopecks']))} ₽\n"
                    if discount else f"Оплаченный период: {offer['paid_days']} дн.\nПодарочный период: +{offer['bonus_days']} дн.\n")
+            description=escape(offer["description"].strip())
+            description_block=description+"\n\n" if description else ""
             text=(f"🎁 <b>{escape(offer['title'])}</b>\n\n"
-                  f"{escape(offer['description'])}\n\n"
+                  f"{description_block}"
                   f"Тариф: {escape(offer['name'])}\n"
                   f"{terms}"
-                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {rubles(offer['price_kopecks']):.2f} ₽</b>\n"
+                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {display_money(rubles(offer['price_kopecks']))} ₽</b>\n"
                   f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
                   f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
-                  "Акция на новый отдельный ключ, одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
+                  +("Акция на покупку или продление ключа. " if offer.get("allow_renewals") else "Акция на новый отдельный ключ. ")
+                  +"Одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
                   "Для покупки по акции нажмите кнопку именно под этим сообщением. Кнопка «Купить ключ» в главном меню открывает обычные тарифы.")
             if offer.get("previous_count"):
                 text+="\n\n⚠️ У вас есть неоплаченные обычные счета. Они не входят в акцию и не отменяются автоматически. Оплачивайте только выбранный счёт: если оплатить оба, будут исполнены обе покупки."
@@ -564,9 +574,24 @@ async def show_campaign_offer(message,code):
         logging.warning("Campaign offer unavailable: %s",type(exc).__name__)
         offer={"available":False,"open":False}
         text="Не удалось проверить условия акции. Попробуйте позже."
-    await render_command(message,text,keyboard=get_main_keyboard(message.from_user.id),
-        reply_markup=_campaign_buttons(offer=offer,pending=offer.get("open",False)),parse_mode="HTML",
-        disable_web_page_preview=True,force_new=True)
+    markup=_campaign_buttons(offer=offer,pending=offer.get("open",False))
+    if callback is not None:
+        from screen_navigation import render_screen
+        await render_screen(message,text,reply_markup=markup,parse_mode="HTML",disable_web_page_preview=True)
+    else:
+        await render_command(message,text,keyboard=get_main_keyboard(owner),reply_markup=markup,
+            parse_mode="HTML",disable_web_page_preview=True,force_new=True)
+
+
+@router.callback_query(F.data.startswith("campaign_open_"))
+async def campaign_open_notice(callback:types.CallbackQuery):
+    # Middleware checks private chat, sender and the displayed read-only button.
+    from callback_navigation import campaign_notice
+    if not campaign_notice(callback.message,callback.data):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    await callback.answer()
+    await show_campaign_offer(callback.message,callback.data.removeprefix("campaign_open_"),callback=callback)
 
 
 def _campaign_current(callback):
@@ -576,15 +601,51 @@ def _campaign_current(callback):
             and is_current_screen(message,getattr(message,"message_id",None)))
 
 
+@router.callback_query(F.data.startswith("campaign_renew_"))
+async def campaign_renew_select(callback:types.CallbackQuery):
+    from marketing_checkout import visit
+    from subscription_renewal import owned_key_names,key_button_label
+    if not _campaign_current(callback):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    try:
+        code,tag=callback.data.removeprefix("campaign_renew_").rsplit("_",1)
+        owner=callback.from_user.id
+        offer=await asyncio.to_thread(visit,DB_PATH,code,owner)
+        if not offer["available"] or not offer.get("allow_renewals") or offer["tag"]!=tag:
+            raise ValueError("Offer changed")
+        keys=await asyncio.to_thread(renewable_subscriptions,DB_PATH,owner)
+        names=await asyncio.to_thread(owned_key_names,DB_PATH,owner)
+        rows=[[types.InlineKeyboardButton(text=key_button_label(names.get(sid),end),
+                callback_data=f"cr_{code}_{tag}_{sid:x}")] for sid,end,_ in keys if 0<sid<2**63]
+        rows.extend(_campaign_buttons(offer=offer).inline_keyboard)
+        await render_screen(callback.message,"Выберите ключ для акционного продления." if keys else
+            "Нет доступных для продления ключей. Можно купить новый ключ.",
+            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.answer()
+    except Exception as exc:
+        logging.warning("Campaign renewal selection unavailable: %s",type(exc).__name__)
+        await callback.answer("Не удалось открыть список ключей. Откройте ссылку акции заново.",show_alert=True)
+
+
+@router.callback_query(F.data.startswith("cr_"))
 @router.callback_query(F.data.startswith("campaign_buy_"))
 async def campaign_buy(callback:types.CallbackQuery):
+    from admin_number_format import display_money
     from marketing_checkout import create_checkout as create_campaign_checkout,CampaignBusy,CampaignConflict
     from payment_provider import get_yookassa_client
     if not _campaign_current(callback):
         await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
         return
     try:
-        code,tag=callback.data.removeprefix("campaign_buy_").rsplit("_",1)
+        subscription_id=None
+        if callback.data.startswith("cr_"):
+            code,tag,encoded=callback.data.removeprefix("cr_").rsplit("_",2)
+            subscription_id=int(encoded,16)
+            if not 0<subscription_id<2**63:
+                raise ValueError("Invalid key")
+        else:
+            code,tag=callback.data.removeprefix("campaign_buy_").rsplit("_",1)
     except ValueError:
         await callback.answer("Некорректная ссылка.",show_alert=True)
         return
@@ -593,17 +654,17 @@ async def campaign_buy(callback:types.CallbackQuery):
         username=(await callback.bot.get_me()).username
         provider=await asyncio.to_thread(get_yookassa_client,DB_PATH)
         row,pid,url=await asyncio.to_thread(create_campaign_checkout,DB_PATH,provider,
-            request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username)
+            request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username,subscription_id=subscription_id)
         from marketing_schema import percent,list_price
         discount=percent(row)
-        terms=(f"Срок: {row['paid_days']} дн.\nОбычная цена: {rubles(list_price(row)):.2f} ₽\n"
-               f"Скидка: {discount}% · Экономия: {rubles(list_price(row)-row['price_kopecks']):.2f} ₽\n"
+        terms=(f"Срок: {row['paid_days']} дн.\nОбычная цена: {display_money(rubles(list_price(row)))} ₽\n"
+               f"Скидка: {discount}% · Экономия: {display_money(rubles(list_price(row)-row['price_kopecks']))} ₽\n"
                if discount else f"Оплаченный период: {row['paid_days']} дн.\nПодарочный период: +{row['bonus_days']} дн.\n")
         text=(f"🎁 <b>Акционный счёт</b>\n\n"
               f"{terms}"
-              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {rubles(row['price_kopecks']):.2f} ₽</b>\n"
-              "Новый отдельный ключ.\n\n"
-              "Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
+              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {display_money(rubles(row['price_kopecks']))} ₽</b>\n"
+              +("Продление выбранного ключа.\n\n" if subscription_id is not None else "Новый отдельный ключ.\n\n")
+              +"Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
               "Условия сохраняются, даже если акция завершится.")
         await render_screen(callback.message,text,
             reply_markup=_campaign_buttons(url=url,amount=row["price_kopecks"],pending=True),
@@ -633,7 +694,7 @@ async def campaign_check(callback:types.CallbackQuery):
         state,amount,url="review",None,None
     text={"none":"Незавершённых акционных счетов нет. Для нового участия откройте ссылку акции.",
           "pending":"Счёт ожидает оплаты.",
-          "paid":"ЮKassa подтвердила оплату. Повторно платить не нужно. Дождитесь выдачи ключа.",
+          "paid":"ЮKassa подтвердила оплату. Повторно платить не нужно. Дождитесь исполнения заказа.",
           "canceled":"Отмена счёта подтверждена. Если акция ещё действует, откройте её ссылку заново.",
           "review":"Не удалось однозначно подтвердить состояние счёта. Обратитесь в поддержку."}[state]
     await render_screen(callback.message,text,

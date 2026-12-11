@@ -314,6 +314,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Bonus renewal candidate changed")
         if (active,managed,blocked,server_active)!=(1,1,0,1):
             raise ValueError("Subscription or owner administratively unavailable")
+        if payment_id is not None:
+            from marketing_checkout import verify_renewal_target
+            verify_renewal_target(db,payment_id,owner,subscription_id)
         paid=paid_limits(db,payment_id,owner,tariff_id,paid_days) if payment_id is not None else None
         expected=tuple(r[0] for r in db.execute("""
             SELECT inbound_id FROM subscription_inbound_memberships
@@ -458,10 +461,14 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         return new_end
 
 
-def expiry_presentation(end_date, *, now=None):
+def expiry_presentation(end_date, *, now=None,path=None,subscription_id=None):
     if end_date == "":
         return True, "Бессрочно", "Без ограничения срока"
-    end=datetime.fromisoformat(end_date)
+    from date_display import subscription_display_end
+    normalized=subscription_display_end(path,subscription_id,end_date)
+    end=datetime.fromisoformat(normalized)
+    if now is not None and end.tzinfo is not None and now.tzinfo is None:
+        now=now.astimezone(end.tzinfo)
     if now is None:
         now=datetime.now(end.tzinfo)
     seconds=(end-now).total_seconds()
@@ -477,9 +484,9 @@ def display_key_name(email):
     return email[5:] if email.startswith("user_") and len(email)>5 else email
 
 
-def key_button_label(email, end_date, *, active=True):
+def key_button_label(email, end_date, *, active=True,path=None,subscription_id=None):
     try:
-        current, date, _ = expiry_presentation(end_date)
+        current, date, _ = expiry_presentation(end_date,path=path,subscription_id=subscription_id)
         term = ("до " if current else "истёк ") + date if end_date else date
     except (ValueError, TypeError):
         current, term = False, "срок неизвестен"

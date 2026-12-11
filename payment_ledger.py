@@ -67,6 +67,13 @@ def unresolved_paid_renewal(db,owner,sid):
             AND r.subscription_id=? AND r.telegram_id=p.telegram_id
             AND r.tariff_id=p.tariff_id)""")
         params.append(sid)
+    if {"marketing_claims","marketing_renewal_targets"}<=tables:
+        clauses.append("""EXISTS(SELECT 1 FROM marketing_claims c
+            JOIN marketing_renewal_targets t USING(checkout_id)
+            WHERE c.payment_id=p.payment_id AND t.subscription_id=?
+            AND t.telegram_id=p.telegram_id AND c.telegram_id=p.telegram_id
+            AND c.tariff_id=p.tariff_id)""")
+        params.append(sid)
     if not clauses:
         return False
     return bool(db.execute("""SELECT 1 FROM payments p
