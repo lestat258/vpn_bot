@@ -75,3 +75,19 @@ class QualityTests(unittest.TestCase):
         sample(6460,{"1":[60000000,0]})
         self.assertEqual(snapshot(self.path,now=6460)[0]["cards"][0]["up_mbps"],0)
         self.assertNotIn("_counter_observation",str(snapshot(self.path,now=6460)))
+
+
+    def test_key_diagnostic_no_secrets_and_no_false_membership(self):
+        from key_diagnostics import evaluate
+        key=dict(xui_email="secret-email",xui_client_uid="secret-uuid",xui_subid="secret-subid",end_date="")
+        client=dict(email=key["xui_email"],id=key["xui_client_uid"],subId=key["xui_subid"],enable=True,expiryTime=0,totalGB=100)
+        payload=dict(client=client,inboundIds=[7],usedTraffic=100)
+        rows=[dict(id=7,protocol="vless",enable=True,excludeFromSub=False,settings=dict(clients=[client]))]
+        r=evaluate(key,(7,),0,payload,rows,1000)
+        self.assertEqual(r["state"],"observed")
+        self.assertEqual(dict(r["checks"])["Лимит трафика не исчерпан"],"review")
+        self.assertEqual(r["routes"][0]["state"],"visible")
+        self.assertNotIn("secret",str(r))
+        self.assertEqual(dict(evaluate(key,(8,),0,payload,rows,1000)["checks"])["Привязки совпадают с БД"],"review")
+        self.assertEqual(evaluate(key,(7,),0,payload,[dict(rows[0],settings=dict(clients=[]))],1000)["state"],"review")
+        self.assertEqual(evaluate(key,(7,),0,None,rows,1000)["state"],"unavailable")

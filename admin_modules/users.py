@@ -405,3 +405,39 @@ async def balance_adjust_confirm(request:Request,telegram_id:int):
         log_admin_action(plan[1],"balance_adjust",f"Пользователь {telegram_id}: {plan[4]} коп.")
     from urllib.parse import urlencode
     return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Баланс изменён" if changed else "Операция уже учтена"}),status_code=303)
+
+
+@users_router.get("/users/{telegram_id}/keys/{sub_id}/diagnostics",response_class=HTMLResponse)
+async def key_diagnostics_page(request:Request,telegram_id:int,sub_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from key_diagnostics import facts
+    try:
+        await asyncio.to_thread(facts,DB_PATH,telegram_id,sub_id)
+    except LookupError:
+        return PlainTextResponse("Ключ не найден",status_code=404)
+    return templates.TemplateResponse("key_diagnostics.html",{"request":request,"owner":telegram_id,
+        "sid":sub_id,"csrf":key_previews.csrf(request.cookies["session_id"]),"result":None},
+        headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/diagnostics",response_class=HTMLResponse)
+async def key_diagnostics_run(request:Request,telegram_id:int,sub_id:int,csrf:str=Form("")):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    if not key_previews.check(request.cookies["session_id"],csrf):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from key_diagnostics import diagnose,LOCK
+    if LOCK.locked():
+        return PlainTextResponse("Диагностика уже выполняется",status_code=429)
+    try:
+        async with LOCK:
+            result=await diagnose(DB_PATH,telegram_id,sub_id)
+    except LookupError:
+        return PlainTextResponse("Ключ не найден",status_code=404)
+    except Exception as exc:
+        LOG.warning("Key diagnostics unavailable: %s",type(exc).__name__)
+        return PlainTextResponse("Диагностика недоступна",status_code=503)
+    return templates.TemplateResponse("key_diagnostics.html",{"request":request,"owner":telegram_id,
+        "sid":sub_id,"csrf":key_previews.csrf(request.cookies["session_id"]),"result":result},
+        headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})

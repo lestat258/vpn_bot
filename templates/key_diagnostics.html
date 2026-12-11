@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Диагностика ключа №{{ sid }}</h1><a href="/users/{{ owner }}" class="btn btn-secondary">К профилю</a></div>
+<div class="card"><div class="card-body">
+<p class="text-muted">Проверка локальных данных и назначенной панели 3x-ui. Ничего не исправляет, не проверяет подключение с устройства и не раскрывает ключ.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" type="submit">Проверить ключ</button></form>
+{% if result %}
+{% set labels={'ok':'Подтверждено','review':'На проверку','unknown':'Не подтверждено'} %}
+<p>Локальный ключ: {{ 'активен' if result.local_active else 'неактивен' }} · Клиент: {{ 'заблокирован' if result.blocked else 'не заблокирован' }}</p>
+<p>Ограничение по возврату: {{ 'не подтверждено' if result.refund_hold is none else 'есть' if result.refund_hold else 'нет' }}</p>
+<p>{{ {'observed':'Данные панели получены','unknown':'Владение или привязки не подтверждены','unavailable':'Панель не ответила или ответ не подтверждён','review':'Конфликт идентификации или данных панели','changed':'Ключ изменился во время проверки; повторите запрос'}.get(result.state,'Не подтверждено') }}</p>
+{% for label,state in result.checks %}<div style="padding:8px 0;border-bottom:1px solid var(--border-color)">{{ label }} · <strong>{{ labels[state] }}</strong></div>{% endfor %}
+{% for r in result.routes %}<div style="padding:8px 0">Inbound №{{ r.id }} · {{ {'visible':'Включён, видим','hidden':'Скрыт','disabled':'Отключён','unknown':'Не подтверждён'}[r.state] }}</div>{% endfor %}
+{% endif %}
+</div></div>
+{% endblock %}
