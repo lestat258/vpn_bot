@@ -20,7 +20,7 @@ def page(request,*,error=None,status=200,form=None,edit_id=None):
     editing=next((c for c in campaigns if c["id"]==edit_id and c["state"]=="draft"),None)
     if editing and form is None:
         form={key:str(editing[key]) if editing[key] is not None else "" for key in
-            ("title","description","start","end","tariff_id","bonus_days","discount_percent","audience","max_uses")}
+            ("title","description","start","end","tariff_id","bonus_days","discount_percent","audience","max_uses","allow_renewals")}
         form["offer_type"]="discount" if editing["discount_percent"] else "bonus"
     return templates.TemplateResponse("campaigns.html",{
         "request":request,"tariffs":tariffs,"campaigns":campaigns,
@@ -41,7 +41,7 @@ async def create_campaign(request: Request):
     form=await request.form()
     if not csrf.check(request.cookies["session_id"],form.get("csrf","")):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
-    fields={key:str(form.get(key,"")) for key in ("title","description","start","end","tariff_id","bonus_days","discount_percent","offer_type","audience","max_uses")}
+    fields={key:str(form.get(key,"")) for key in ("title","description","start","end","tariff_id","bonus_days","discount_percent","offer_type","audience","max_uses","allow_renewals")}
     try:
         ident=create(DB_PATH,**fields)
     except ValueError as exc:
@@ -76,7 +76,7 @@ async def manage_campaign(request:Request,campaign_id:int):
         action=str(form.get("action",""))
         expected=str(form.get("revision",""))
         fields={key:str(form.get(key,"")) for key in
-            ("title","description","start","end","tariff_id","bonus_days","discount_percent","offer_type","audience","max_uses")}
+            ("title","description","start","end","tariff_id","bonus_days","discount_percent","offer_type","audience","max_uses","allow_renewals")}
         try:
             if action=="edit":
                 edit(DB_PATH,campaign_id,expected,**fields)
