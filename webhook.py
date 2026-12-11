@@ -428,7 +428,7 @@ async def tax_worker_context(app):
     purchase_notices = asyncio.create_task(purchase_notice_worker(DB_PATH))
     tariff_prices = asyncio.create_task(tariff_price_worker(DB_PATH))
     # The same bounded read cycle feeds both the server cards and incidents.
-     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
+    monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
     lifecycle = asyncio.create_task(lifecycle_worker(DB_PATH))
     expiry_archive = asyncio.create_task(archive_worker(DB_PATH))
