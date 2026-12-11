@@ -50,6 +50,19 @@ class ProviderBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["unavailable"],2)
         self.assertEqual(provider.await_count,1)
 
+    async def test_partial_refund_evidence_and_disagreement(self):
+        from refund_evidence import record
+        with sqlite3.connect(self.path) as db:
+            record(db,"p2","10.00",100)
+        provider=AsyncMock(side_effect=lambda path,pid:self.reply(pid))
+        result=await reconcile_batch(self.path,provider=provider)
+        self.assertEqual(result["rows"][1]["local_refund_rub"],10)
+        self.assertIn("Сумма частичного возврата подтверждена",result["rows"][1]["reason"])
+        with sqlite3.connect(self.path) as db:
+            record(db,"p2","20.00",100)
+        result=await reconcile_batch(self.path,provider=provider)
+        self.assertIn("Сумма возврата расходится",result["rows"][1]["reason"])
+
     async def test_changed_local_order_is_never_matched(self):
         async def changed(path,pid):
             if pid=="p1":

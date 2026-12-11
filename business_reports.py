@@ -104,3 +104,20 @@ def balance_history(path,owner,page=1):
         page=page,available=available,has_next=len(rows)>50)
 
 
+
+
+def telegram_summary(data):
+    """Same read-only metrics as the web dashboard, with compact text."""
+    from admin_number_format import display_number as n,display_money as m
+    s=data["sales_summary"]
+    p=data["purchases"]
+    return (f"📊 <b>Статистика · {data['period_label']}</b>\n\n"
+        f"👤 Пользователей: {n(data['total_users'])}\n"
+        f"✅ Действующих ключей: {n(data['active_keys'])}\n"
+        f"💳 Оплат без возвратов: {n(data['total_payments'])}\n"
+        f"💰 Оплачено: {m(data['total_revenue'])} ₽\n"
+        f"Средний чек подписки: {m(p['average_rub'])} ₽\n"
+        f"Повторных покупателей: {n(p['repeat_buyers'])}\n"
+        f"Ранее платили, без ключа: {n(s['without_active_key'])}\n\n"
+        "Оплаты — по дате заказа, МСК. Ключи и аудитория — на текущий момент. "
+        "Суммы по локальным данным; детализация и сверка — в веб-админке.")

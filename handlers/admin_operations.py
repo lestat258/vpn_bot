@@ -26,17 +26,14 @@ async def admin_stats(callback: types.CallbackQuery):
         await callback.answer("⛔ Доступ запрещён")
         return
 
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT COUNT(*) FROM users')
-    users = c.fetchone()[0]
-    c.execute('SELECT COUNT(*), SUM(amount_rub) FROM payments WHERE status="paid"')
-    paid = c.fetchone()
-    c.execute('SELECT COUNT(*) FROM subscriptions WHERE is_active=1')
-    subs = c.fetchone()[0]
-    conn.close()
-
-    text = f"📊 <b>Статистика:</b>\n\n👤 Пользователей: {users}\n✅ Подписок: {subs}\n💰 Платежей: {paid[0] or 0} на {paid[1] or 0:.0f}₽"
+    from business_reports import analytics_data,telegram_summary
+    from pathlib import Path
+    try:
+        data=await asyncio.to_thread(analytics_data,Path(DB_PATH),"month")
+        text=telegram_summary(data)
+    except Exception as exc:
+        logging.warning("Admin analytics unavailable: %s",type(exc).__name__)
+        text="📊 Статистика временно недоступна."
     kb = get_back_keyboard("admin_section_service")
 
     await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")

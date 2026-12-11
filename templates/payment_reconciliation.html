@@ -12,6 +12,7 @@
 <div style="padding:12px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere">
 <strong>Заказ №{{ r.id }} · {{ r.amount_rub|ru_money }} ₽</strong> <a href="/users/{{ r.telegram_id }}">Клиент</a>
 <div>{{ r.reason }}</div>
+{% if r.local_refund_rub is not none %}<div class="text-muted">Подтверждённый локальный возврат: {{ r.local_refund_rub|ru_money }} ₽{% if r.settled_rub is not none %} · Учтено в балансе: {{ r.settled_rub|ru_money }} ₽{% endif %}</div>{% endif %}
 <div class="text-muted">Локально: {{ r.status }}{% if r.provider_status is defined %} · ЮKassa: {{ r.provider_status }}{% endif %}{% if r.refund_rub is defined and r.refund_rub is not none %} · Возврат: {{ r.refund_rub|ru_money }} ₽{% endif %}</div>
 </div>
 {% else %}<p>Нет подходящих заказов.</p>{% endfor %}
