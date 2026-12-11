@@ -72,3 +72,14 @@ async def capacity_review(request:Request):
     from capacity_review import review
     rows=await asyncio.to_thread(review,DB)
     return templates.TemplateResponse("capacity_review.html",{"request":request,"rows":rows},headers=HEADERS)
+
+
+@dashboard_router.get("/monitoring/operations",response_class=HTMLResponse)
+async def operations_review(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303,headers=HEADERS)
+    from operations_audit import queues
+    rows=await asyncio.to_thread(queues,DB)
+    from backup_verification import latest_evidence
+    backup=await asyncio.to_thread(latest_evidence,DB)
+    return templates.TemplateResponse("operations_review.html",{"request":request,"rows":rows,"backup":backup},headers=HEADERS)

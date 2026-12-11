@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Контроль операций</h1><a href="/monitoring" class="btn btn-secondary">К мониторингу</a></div>
+<p class="text-muted">Только локальные записи нового платёжного контура. Просрочка — время с последнего изменения журнала: 15 минут для исполнения оплаты, 30 минут для чеков и полных возвратов. Ручная сверка не означает автоматическое повторение операции. Неоплаченные счета не считаются зависшими оплатами.</p>
+{% for r in rows %}
+<div class="card"><div class="card-header">{{ r.label }}</div><div class="card-body">
+<p>{{ {'good':'Нет просроченных операций по журналу','bad':'Есть просроченные операции','unknown':'Недостаточно данных'}[r.state] }}</p>
+<div>Ожидают: {{ r.pending|ru_number }} · Выполняются: {{ r.processing|ru_number }} · Ручная сверка: {{ r.review|ru_number }} · Просрочены: {{ r.overdue|ru_number }}</div>
+{% for o in r.orders %}<div style="padding:6px 0">Заказ №{{ o.id }} · {{ 'Ручная сверка' if o.phase=='review' else 'Просрочен' }}</div>{% endfor %}
+<a href="/payments">К журналу платежей</a>
+</div></div>
+{% endfor %}
+<div class="card"><div class="card-header">Проверка резервной копии</div><div class="card-body">
+<p>{{ backup.label }}</p>{% if backup.checked_at %}<p>Последняя проверка: {{ backup.checked_at }} МСК</p>{% endif %}
+<a href="/backup">К резервным копиям</a>
+</div></div>
+{% endblock %}

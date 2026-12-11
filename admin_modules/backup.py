@@ -24,8 +24,11 @@ async def backup_page(request: Request):
         return RedirectResponse("/")
     files = archives()
     latest = files[0] if files else None
+    from backup_verification import latest_evidence
+    verification=await asyncio.to_thread(latest_evidence,str(Path(DATA_DIR)/"data.db"))
     return templates.TemplateResponse("backup.html", {
         "request": request,
+        "verification": verification,
         "last_backup_time": datetime.fromtimestamp(latest.stat().st_mtime, ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК") if latest else "Нет данных",
         "backup_size": f"{latest.stat().st_size / 1024:.1f} КБ" if latest else "Нет данных",
         "delivery": ("Доставлено" if latest.with_suffix(".sent").exists() else "Не подтверждено") if latest else "Нет данных",
