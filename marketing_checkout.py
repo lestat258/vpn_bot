@@ -14,7 +14,7 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from balance_ledger import kopecks,rubles
 from marketing_campaigns import exists,tx,effective_state,catalog_snapshot,revision
-from marketing_schema import CLAIMS,CLAIM_INDEXES,upgrade,percent,list_price,validate_offer
+from marketing_schema import CLAIMS,CLAIM_INDEXES,upgrade,percent,list_price,validate_offer,allows_renewals
 
 
 class CampaignBusy(RuntimeError):
@@ -129,6 +129,7 @@ def _quote(db,row,owner,now=None):
     if effective_state(row,now)!="active":
         return {"available":False,"reason":"Акция пока недоступна или завершена.","open":open_for(db,owner)}
     result=dict(row)
+    result["allow_renewals"]=allows_renewals(row)
     result["discount_percent"]=percent(row)
     result["list_price_kopecks"]=list_price(row)
     result["open"]=open_for(db,owner)
@@ -163,7 +164,7 @@ def visit(path,code,owner,*,now=None):
         return _quote(db,row,owner,now)
 
 
-def reserve(path,checkout_id,owner,code,tag,*,now=None):
+def reserve(path,checkout_id,owner,code,tag,*,now=None,subscription_id=None,expected_terms=None):
     _owner(owner)
     if not isinstance(checkout_id,str) or not re.fullmatch(r"[a-f0-9]{64}",checkout_id):
         raise CampaignConflict("Некорректный счёт")
@@ -178,6 +179,11 @@ def reserve(path,checkout_id,owner,code,tag,*,now=None):
         if not exists(db,"marketing_visits") or not db.execute("""SELECT 1 FROM marketing_visits
             WHERE campaign_id=? AND source_code=? AND telegram_id=?""",(row["id"],code,owner)).fetchone():
             raise CampaignConflict("Откройте ссылку акции заново.")
+        if subscription_id is not None:
+            if not allows_renewals(row) or expected_terms is None:
+                raise CampaignConflict("Продление по акции недоступно.")
+            if tuple(expected_terms)!=(owner,row["tariff_id"],q["name"],row["paid_days"],q["traffic_gb"],q["ip_limit"]):
+                raise CampaignConflict("Условия тарифа изменились. Откройте акцию заново.")
         ensure_schema(db)
         from order_terms import ensure_schema as ensure_terms
         ensure_terms(db)
@@ -187,13 +193,27 @@ def reserve(path,checkout_id,owner,code,tag,*,now=None):
         db.execute("""INSERT INTO marketing_claims(checkout_id,campaign_id,source_code,telegram_id,tariff_id,
             price_kopecks,paid_days,bonus_days,discount_percent,list_price_kopecks,state) VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')""",
             (checkout_id,row["id"],code,owner,row["tariff_id"],row["price_kopecks"],row["paid_days"],row["bonus_days"],percent(row),list_price(row) if percent(row) else None))
-        return dict(db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone()),q["name"]
+        if subscription_id is not None:
+            from marketing_renewal_target import bind
+            bind(db,checkout_id,owner,subscription_id)
+        return _claim(db,db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone()),q["name"]
+
+
+def _claim(db,row):
+    if row is None:
+        return None
+    from marketing_renewal_target import metadata_target
+    result=dict(row)
+    result.update(metadata_target(db,row["checkout_id"],row["telegram_id"]))
+    return result
 
 
 def metadata_for(row):
     return {"promo_reservation_id":row["checkout_id"],"marketing_campaign_id":str(row["campaign_id"]),
             "marketing_source":row["source_code"],"telegram_id":str(row["telegram_id"]),
-            "tariff_id":str(row["tariff_id"]),"action":"new_key","subscription_id":""}
+            "tariff_id":str(row["tariff_id"]),
+            "action":row["action"] if "action" in row.keys() else "new_key",
+            "subscription_id":row["subscription_id"] if "subscription_id" in row.keys() else ""}
 
 
 def has_marker(metadata):
@@ -204,7 +224,7 @@ def match(row,metadata,amount):
     if not isinstance(metadata,dict) or kopecks(amount,positive=True)!=row["price_kopecks"]:
         raise CampaignConflict("Акционная сумма не совпадает")
     for key,value in metadata_for(row).items():
-        if key=="subscription_id" and metadata.get(key) in (None,""):
+        if key=="subscription_id" and value=="" and metadata.get(key) in (None,""):
             continue
         if str(metadata.get(key))!=str(value):
             raise CampaignConflict("Акционный счёт не совпадает")
@@ -222,7 +242,7 @@ def attach(path,checkout_id,payment_id,metadata,amount):
     if not isinstance(payment_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",payment_id):
         raise CampaignConflict("Некорректный идентификатор счёта")
     with tx(path) as db:
-        row=db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone()
+        row=_claim(db,db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone())
         if not row:
             raise CampaignConflict("Акционный счёт не найден")
         match(row,metadata,amount)
@@ -242,7 +262,7 @@ def attach(path,checkout_id,payment_id,metadata,amount):
 def _payment_row(db,payment_id):
     if not exists(db,TABLE):
         return None
-    return db.execute("SELECT * FROM marketing_claims WHERE payment_id=?",(payment_id,)).fetchone()
+    return _claim(db,db.execute("SELECT * FROM marketing_claims WHERE payment_id=?",(payment_id,)).fetchone())
 
 
 def validate_binding_db(db,payment_id,metadata,amount):
@@ -291,7 +311,7 @@ def recover_verified_binding(path,payment_id,metadata,amount):
         db.row_factory=sqlite3.Row
         if not exists(db,TABLE):
             return False
-        row=db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone()
+        row=_claim(db,db.execute("SELECT * FROM marketing_claims WHERE checkout_id=?",(checkout_id,)).fetchone())
         if row is None:
             return False
         match(row,metadata,amount)
@@ -317,6 +337,16 @@ def validate_fulfillment(path,payment_id,metadata,amount,duration):
             paid_days_for(db,payment_id,duration)
 
 
+def verify_renewal_target(db,payment_id,owner,sid):
+    """Call under the subscription lock before a paid write."""
+    row=_payment_row(db,payment_id)
+    if row is None:
+        return
+    from marketing_renewal_target import verify_live_target
+    if row["telegram_id"]!=owner or verify_live_target(db,row["checkout_id"],owner)!=sid:
+        raise CampaignConflict("Акционный ключ изменился; требуется сверка")
+
+
 def _provider_fields(payment,row):
     from payment_mode import require_provider_mode
     from promo_checkout import provider_fields
@@ -324,15 +354,34 @@ def _provider_fields(payment,row):
     return provider_fields(payment,metadata_for(row),row["price_kopecks"])
 
 
-def create_checkout(path,provider,checkout_id,owner,code,tag,username):
+def create_checkout(path,provider,checkout_id,owner,code,tag,username,*,subscription_id=None):
     if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username):
         raise CampaignConflict("Бот не определён")
     from promo_first_purchase import owner_checkout_lock
     from tariff_schedule import apply_due
     from promo_checkout import payment_link
-    with owner_checkout_lock(path,owner):
+    from contextlib import nullcontext
+    from subscription_renewal import renewal_lock
+    if subscription_id is not None and (type(subscription_id) is not int or not 0<subscription_id<2**63):
+        raise CampaignConflict("Некорректный ключ")
+    with owner_checkout_lock(path,owner), (renewal_lock(path,subscription_id) if subscription_id is not None else nullcontext()):
         apply_due(path)
-        row,name=reserve(path,checkout_id,owner,code,tag)
+        expected=None
+        if subscription_id is not None:
+            from payment_ledger import deferred_renewal_pending, unresolved_paid_renewal
+            from subscription_renewal import checkout_preflight
+            with closing(sqlite3.connect(path)) as db:
+                db.row_factory=sqlite3.Row
+                offer=_quote(db,_source(db,code),owner)
+                if not offer["available"] or not offer.get("allow_renewals") or offer["tag"]!=tag:
+                    raise CampaignConflict("Продление по акции недоступно. Откройте ссылку заново.")
+                if deferred_renewal_pending(db,owner,subscription_id) or unresolved_paid_renewal(db,owner,subscription_id):
+                    raise CampaignConflict("Предыдущее продление требует сверки.")
+            try:
+                expected=checkout_preflight(path,subscription_id,owner,offer["tariff_id"],rubles(list_price(offer)))
+            except Exception as exc:
+                raise CampaignConflict("Не удалось подтвердить возможность продления этого ключа.") from exc
+        row,name=reserve(path,checkout_id,owner,code,tag,subscription_id=subscription_id,expected_terms=expected)
         description=(f"VPN: {row['paid_days']} дней, скидка {percent(row)}%" if percent(row)
                      else f"VPN: {row['paid_days']} + {row['bonus_days']} дней (акция), всего {row['paid_days']+row['bonus_days']} дней")
         payload={"amount":{"value":f"{rubles(row['price_kopecks']):.2f}","currency":"RUB"},
@@ -353,7 +402,7 @@ def open_claim(path,owner):
             return None
         row=db.execute("""SELECT * FROM marketing_claims WHERE telegram_id=?
             AND state IN ('reserved','attached')""",(owner,)).fetchone()
-        return dict(row) if row else None
+        return _claim(db,row)
 
 
 def _recover_payment(provider,row):
