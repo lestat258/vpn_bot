@@ -56,6 +56,10 @@ class ExcelAndPeriods(unittest.TestCase):
         rows=dict(book["Повторные покупки"].values)
         self.assertEqual(rows["Платные заказы подписок"],2)
         self.assertEqual(rows["Средний чек, руб."],120)
+        from business_reports import analytics_data,telegram_summary
+        summary=telegram_summary(analytics_data(self.path,"month",today=date(2026,12,1)))
+        self.assertIn("Средний чек подписки: 120,00 ₽",summary)
+        self.assertIn("Повторных покупателей: 1",summary)
         self.assertEqual(rows["Повторные покупатели"],1)
         self.assertEqual(len(detail_data(self.path,"without_active_key")["rows"]),1)
         self.assertEqual(detail_data(self.path,"balance_mismatch")["rows"][0]["owner"],9000000000000000001)

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Контроль чеков</h1><a class="btn btn-secondary" href="/analytics">К аналитике</a></div>
+<p class="text-muted">Сверка локального журнала чеков с новыми платными заказами. Не проверяет ФНС онлайн, не выдаёт и не аннулирует чеки. Исторические и неподтверждённые заказы вне нового контура: {{ excluded|ru_number }}.</p>
+{% set labels={'all':'Все','review':'На сверку','unconfirmed':'Не подтверждено','recorded':'Чек записан','skipped':'Пропущено по политике','canceled':'Аннулирован в журнале'} %}
+<div class="card"><div class="card-body">
+{% if not available %}<p>Журнал чеков недоступен. Статусы не подтверждены.</p>{% endif %}
+<div class="stats-grid">{% for k,v in counts.items() %}<div class="stat-card"><div class="number">{{ v|ru_number }}</div><a href="?kind={{ k }}">{{ labels[k] }}</a></div>{% endfor %}</div>
+<p><a href="?kind=all">Все записи</a> · {{ labels[kind] }}</p>
+{% for r in rows %}
+<div style="padding:12px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere">
+<strong>Заказ №{{ r.id }} · {{ r.amount|ru_money }} ₽</strong> · <a href="/users/{{ r.owner }}">Клиент</a>
+<div>{{ 'Пополнение баланса' if r.deposit else 'Оплата подписки' }} · {{ labels[r.state] }}</div>
+</div>
+{% else %}<p>Нет записей на этой странице.</p>{% endfor %}
+<div style="display:flex;gap:12px;align-items:center;margin-top:12px">{% if page>1 %}<a href="?kind={{ kind }}&amp;page={{ page-1 }}">Назад</a>{% endif %}<span>Страница {{ page }}</span>{% if has_next %}<a href="?kind={{ kind }}&amp;page={{ page+1 }}">Далее</a>{% endif %}</div>
+<a class="btn btn-secondary" href="/payments">К журналу платежей и индивидуальной проверке ФНС</a>
+</div></div>
+{% endblock %}

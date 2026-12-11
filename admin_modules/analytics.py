@@ -49,3 +49,15 @@ async def analytics_balance(request: Request,owner:int):
     except ValueError as exc:
         raise HTTPException(404,detail=str(exc)) from None
     return templates.TemplateResponse("analytics_balance.html",{"request":request,**data},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+@analytics_router.get("/analytics/fiscal",response_class=HTMLResponse)
+async def analytics_fiscal(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from fiscal_audit import audit
+    try:
+        data=await asyncio.to_thread(audit,DB_PATH,request.query_params.get("kind","all"),request.query_params.get("page","1"))
+    except ValueError as exc:
+        raise HTTPException(400,detail=str(exc)) from None
+    return templates.TemplateResponse("analytics_fiscal.html",{"request":request,**data},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
