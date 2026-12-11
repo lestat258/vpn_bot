@@ -110,4 +110,4 @@ def notice_message(event):
             f"{escape(title)} · {escape(name)}\n"
             f"Состояние: {escape(event['value'])}\n"
             f"Время: {fmt(event['occurred_at'])} МСК\n\n"
-            ("Подробности: раздел «Сверка с ЮKassa» в админке." if event["key"].startswith("financial:") else "Подробности: раздел «Мониторинг» в админке."))
+            + ("Подробности: раздел «Сверка с ЮKassa» в админке." if event["key"].startswith("financial:") else "Подробности: раздел «Мониторинг» в админке."))

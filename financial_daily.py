@@ -115,26 +115,31 @@ def start(path,identity,now):
         return run
 
 
-def snapshot(path,order_id):
+def snapshot_in(db,order_id):
     from business_control import has
+    row=db.execute("""SELECT p.id,p.payment_id,p.telegram_id,p.tariff_id,p.amount_rub,p.status,
+        j.refund_state,j.payment_state,j.vpn_state,j.tax_state,j.receipt_uuid
+        FROM payments p LEFT JOIN payment_processing j USING(payment_id)
+        WHERE p.id=? AND """+native_sql(db),(order_id,)).fetchone()
+    if not row:
+        return None
+    p=augment(db,row)
+    fiscal="not_applicable"
+    receipts=[]
+    if p["status"]=="paid":
+        if has(db,"tax_receipts","payment_id","receipt_uuid","user_id","amount"):
+            receipts=[tuple(r) for r in db.execute("SELECT receipt_uuid,user_id,amount FROM tax_receipts WHERE payment_id=? ORDER BY receipt_uuid LIMIT 2",(p["payment_id"],))]
+            fiscal=fiscal_classify(p,receipts)
+        else:
+            fiscal="unconfirmed"
+    return dict(payment=p,fiscal=fiscal,receipts=receipts)
+
+
+
+def snapshot(path,order_id):
     with closing(ro(path)) as db:
         db.execute("BEGIN")
-        row=db.execute("""SELECT p.id,p.payment_id,p.telegram_id,p.tariff_id,p.amount_rub,p.status,
-            j.refund_state,j.payment_state,j.vpn_state,j.tax_state,j.receipt_uuid
-            FROM payments p LEFT JOIN payment_processing j USING(payment_id)
-            WHERE p.id=? AND """+native_sql(db),(order_id,)).fetchone()
-        if not row:
-            return None
-        p=augment(db,row)
-        fiscal="not_applicable"
-        receipts=[]
-        if p["status"]=="paid":
-            if has(db,"tax_receipts","payment_id","receipt_uuid","user_id","amount"):
-                receipts=[tuple(r) for r in db.execute("SELECT receipt_uuid,user_id,amount FROM tax_receipts WHERE payment_id=? ORDER BY receipt_uuid LIMIT 2",(p["payment_id"],))]
-                fiscal=fiscal_classify(p,receipts)
-            else:
-                fiscal="unconfirmed"
-        return dict(payment=p,fiscal=fiscal,receipts=receipts)
+        return snapshot_in(db,order_id)
 
 
 def fingerprint(facts):
@@ -218,10 +223,12 @@ async def check(path,run,row,identity,*,now,provider=provider_read,scope_reader=
     return True
 
 
-def finish(path,run,identity,now):
+def finish(path,run,identity,now,scope_reader=scope):
     """Finalize history and notification outbox in one transaction."""
     from system_monitor import init_tables
     with transaction(path) as db:
+        if scope_reader(path)!=identity:
+            return False
         r=db.execute("SELECT * FROM financial_daily_runs WHERE id=? AND scope=? AND status='running'",(run,identity)).fetchone()
         if not r:
             return False
@@ -237,7 +244,7 @@ def finish(path,run,identity,now):
         for row in db.execute("SELECT order_id,state,reason,fingerprint FROM financial_daily_rows WHERE run_id=?",(run,)).fetchall():
             order,state,reason,mark=row
             if state in ("match","mismatch"):
-                current=snapshot(path,order)
+                current=snapshot_in(db,order)
                 if current is None or not mark or fingerprint(current)!=mark.split(":",1)[0]:
                     db.execute("UPDATE financial_daily_rows SET state='changed',reason=? WHERE run_id=? AND order_id=?",
                                ("Локальная запись изменилась после проверки",run,order))
@@ -273,7 +280,7 @@ async def tick(path,*,now=None,provider=provider_read,scope_reader=scope):
         if not await check(path,run,row,identity,now=clock(),provider=provider,scope_reader=scope_reader):
             break
     if await asyncio.to_thread(scope_reader,path)==identity:
-        await asyncio.to_thread(finish,path,run,identity,clock())
+        await asyncio.to_thread(finish,path,run,identity,clock(),scope_reader)
 
 
 async def worker(path):
