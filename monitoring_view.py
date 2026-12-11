@@ -34,6 +34,10 @@ def identity(key,label):
     parts=key.split(":")
     if key in METRICS:
         return "local","Сервер админки",METRICS[key],0
+    if key.startswith("opsworker:"):
+        return "workers","Фоновые задачи",label,4
+    if key.startswith("opsbackup:"):
+        return "backupcheck","Резервирование",label,4
     if key.startswith("opsqueue:"):
         return "operations","Очереди исполнения",label,4
     if key.startswith("routecanary:"):

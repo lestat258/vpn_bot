@@ -376,6 +376,8 @@ async def tax_worker_context(app):
     from expired_key_archive import worker as archive_worker
     from referral_notifications import notification_worker
     from referral_application import application_worker
+    from worker_observation import Workers
+    workers=Workers()
 
     async def worker():
         while True:
@@ -386,6 +388,7 @@ async def tax_worker_context(app):
                     logger.warning("Fiscal processing interrupted: %d require manual reconciliation", count)
                 await drain_queue(DB_PATH, verify_for_tax)
                 await drain_refunds(DB_PATH, verify_full_refund)
+                workers.success("fiscal")
             except Exception as exc:
                 logger.error("Fiscal queue unavailable: %s", type(exc).__name__)
             elapsed = time.monotonic() - started
@@ -396,18 +399,24 @@ async def tax_worker_context(app):
     async def access_worker():
         while True:
             started = time.monotonic()
+            successful=True
             try:
                 await drain_access_refunds(DB_PATH, verify_access_refund)
             except Exception as exc:
+                successful=False
                 logger.error("Refund access queue unavailable: %s", type(exc).__name__)
             try:
                 await drain_deferred_renewals(DB_PATH, verify_provider_payment)
             except Exception as exc:
+                successful=False
                 logger.error("Deferred renewal queue unavailable: %s", type(exc).__name__)
             try:
                 await drain_paid_reconciliations(DB_PATH)
             except Exception as exc:
+                successful=False
                 logger.error("Paid reconciliation queue unavailable: %s",type(exc).__name__)
+            if successful:
+                workers.success("access")
             elapsed = time.monotonic() - started
             if elapsed >= 15:
                 logger.warning("Refund access queue cycle took %.2fs", elapsed)
@@ -419,13 +428,19 @@ async def tax_worker_context(app):
     purchase_notices = asyncio.create_task(purchase_notice_worker(DB_PATH))
     tariff_prices = asyncio.create_task(tariff_price_worker(DB_PATH))
     # The same bounded read cycle feeds both the server cards and incidents.
-    monitoring = asyncio.create_task(monitor_worker(DB_PATH,panel_probe=refresh_telemetry))
-    monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
+     monitor_delivery = asyncio.create_task(delivery_worker(DB_PATH))
     renewal = asyncio.create_task(renewal_worker(DB_PATH))
     lifecycle = asyncio.create_task(lifecycle_worker(DB_PATH))
     expiry_archive = asyncio.create_task(archive_worker(DB_PATH))
     referral_delivery = asyncio.create_task(notification_worker(DB_PATH))
     referral_application = asyncio.create_task(application_worker(DB_PATH))
+    for name,pending in (("fiscal",task),("access",access),("payment_alerts",alerts),
+            ("purchase_notices",purchase_notices),("tariff_prices",tariff_prices),
+            ("monitor_delivery",monitor_delivery),("renewal",renewal),("lifecycle",lifecycle),
+            ("archive",expiry_archive),("referral_delivery",referral_delivery),
+            ("referral_application",referral_application)):
+        workers.attach(name,pending)
+    monitoring = asyncio.create_task(monitor_worker(DB_PATH,panel_probe=refresh_telemetry,worker_probe=workers.observe))
     try:
         yield
     finally:

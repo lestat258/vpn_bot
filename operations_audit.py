@@ -36,11 +36,12 @@ def queues(path,*,now=None):
     with closing(connect(path)) as db:
         db.execute("BEGIN")
         available=table(db,"payment_processing",("payment_id","is_legacy","payment_state","vpn_state","tax_state","refund_state","updated_at")) and table(db,"payments",("id","payment_id","amount_rub","status","tariff_id"))
+        from payment_origin import native_sql
         for (key,label,col,processing,review,limit),(_,_,_,pending,_,extra) in zip(QUEUES,PENDING):
             if not available:
                 out.append(dict(key=key,label=label,state="unknown",pending=None,processing=None,review=None,overdue=None,orders=[]))
                 continue
-            scope=" FROM payment_processing j JOIN payments p USING(payment_id) WHERE j.is_legacy=0 AND j.payment_state='verified' AND p.amount_rub>0 "
+            scope=" FROM payment_processing j JOIN payments p USING(payment_id) WHERE j.is_legacy=0 AND j.payment_state='verified' AND "+native_sql(db)
             if key=="fulfillment":
                 scope+=" AND p.tariff_id>0 "
             rows=db.execute("SELECT p.id,j."+col+" AS phase,CAST(strftime('%s',j.updated_at) AS INTEGER) AS stamp,CASE WHEN j."+col+"=? "+extra+" THEN 1 ELSE 0 END AS waiting"+scope+

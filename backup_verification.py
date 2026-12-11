@@ -39,6 +39,20 @@ def identity(p,s):
     return hashlib.sha256(repr((p.name,s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)).encode()).hexdigest()
 
 
+def key_identity(path):
+    try:
+        s=Path(path).lstat()
+        if not stat.S_ISREG(s.st_mode) or s.st_mode&0o077:
+            return None
+        return identity(Path(path),s)
+    except OSError:
+        return None
+
+
+def key_path(path,keyfile=None):
+    return keyfile or os.environ.get("VPN4US_BACKUP_KEY_FILE",str(Path(path).resolve().parent/"backup.key"))
+
+
 def read_private(path,limit):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
@@ -94,21 +108,22 @@ def verify(path,*,now=None,keyfile=None):
         return False
     p,s=archive
     ident=identity(p,s)
-    keyfile=keyfile or os.environ.get("VPN4US_BACKUP_KEY_FILE",str(Path(path).resolve().parent/"backup.key"))
+    keyfile=key_path(path,keyfile)
+    kid=key_identity(keyfile)
     state,observed=inspect(p,keyfile)
     current=latest(path)
-    if not current or identity(*current)!=ident or observed not in (None,ident):
+    if not current or identity(*current)!=ident or observed not in (None,ident) or key_identity(keyfile)!=kid:
         return False
     with closing(sqlite3.connect(path,timeout=3)) as db,db:
         db.execute("""CREATE TABLE IF NOT EXISTS backup_verification_v40(
-            id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL,checked_at INTEGER NOT NULL,state TEXT NOT NULL)""")
-        db.execute("""INSERT INTO backup_verification_v40 VALUES(1,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,state=excluded.state
-            WHERE excluded.checked_at>=backup_verification_v40.checked_at""",(ident,now,state))
+            id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL,checked_at INTEGER NOT NULL,state TEXT NOT NULL,key_identity TEXT)""")
+        db.execute("""INSERT INTO backup_verification_v40 VALUES(1,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,state=excluded.state,key_identity=excluded.key_identity
+            WHERE excluded.checked_at>=backup_verification_v40.checked_at""",(ident,now,state,kid))
     return True
 
 
-def latest_evidence(path,*,now=None):
+def latest_evidence(path,*,now=None,keyfile=None):
     now=int(time.time()) if now is None else int(now)
     archive=latest(path)
     state="unknown"
@@ -119,8 +134,8 @@ def latest_evidence(path,*,now=None):
         p,s=archive
         with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='backup_verification_v40'").fetchone():
-                row=db.execute("SELECT identity,checked_at,state FROM backup_verification_v40 WHERE id=1").fetchone()
-                if row and row[0]==identity(p,s):
+                row=db.execute("SELECT identity,checked_at,state,key_identity FROM backup_verification_v40 WHERE id=1").fetchone()
+                if row and row[0]==identity(p,s) and row[3]==key_identity(key_path(path,keyfile)):
                     checked=row[1]
                     state=row[2] if 0<=now-checked<=MAX_AGE else "stale"
     return dict(state=state,label=LABELS.get(state,LABELS["unknown"]),

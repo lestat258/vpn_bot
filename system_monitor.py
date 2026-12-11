@@ -43,6 +43,10 @@ def classify(key, value):
     if key.startswith("routecanary:"):
         return ("good" if isinstance(value,str) and value.startswith("HTTPS 204 · ") else
                 "bad" if isinstance(value,str) and (value=="Проверка не прошла" or value.startswith("Медленный контрольный запрос · ")) else "unknown")
+    if key.startswith("opsworker:"):
+        return {"Задача выполняется":"good","Цикл завершён":"good","Задача остановлена":"bad","Цикл не завершён":"bad"}.get(value,"unknown")
+    if key.startswith("opsbackup:"):
+        return {"Архив проверен":"good","Архив не прошёл проверку":"bad"}.get(value,"unknown")
     if key.startswith(("watchdog:","opsqueue:")):
         return {"Работает":"good","Не работает":"bad","Просрочено":"bad"}.get(value,"unknown")
     if key.startswith("panel:"):
@@ -81,7 +85,7 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
                 bad_count += 1
                 good_count = 0
                 metric = key.rsplit(":", 1)[-1]
-                threshold = (bad_count >= 3 if key.startswith(("panel:","watchdog:","routecanary:","opsqueue:")) else
+                threshold = (bad_count >= 3 if key.startswith(("panel:","watchdog:","routecanary:","opsqueue:","opsworker:","opsbackup:")) else
                              True if metric == "disk" else now-bad_since >= 300)
                 if not active and threshold:
                     active,kind = True,"opened"
@@ -96,7 +100,7 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
                     active,kind = False,"recovered"
             else:
                 bad_since,bad_count,good_count = None,0,0
-            display = (str(value) if key.startswith(("panel:","watchdog:","routecanary:","opsqueue:")) else
+            display = (str(value) if key.startswith(("panel:","watchdog:","routecanary:","opsqueue:","opsworker:","opsbackup:")) else
                        f"{value:.1f}%" if status != "unknown" else "Нет данных")
             db.execute("""INSERT INTO system_monitor_state(key,label,active,bad_since,bad_count,good_count,checked_at,value)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
@@ -260,7 +264,7 @@ async def sample(path, previous=None, *, panel_probe=None):
     return current,obs,keys
 
 
-async def monitor_worker(path, *, panel_probe=None):
+async def monitor_worker(path, *, panel_probe=None, worker_probe=None):
     previous=None
     retention_day=None
     next_backup_check=0
@@ -292,6 +296,15 @@ async def monitor_worker(path, *, panel_probe=None):
                 LOG.warning("Operational queue observations unavailable: %s",type(exc).__name__)
                 for name,label in (("fulfillment","Исполнение оплаты"),("fiscal","Формирование чека"),("refund","Полный возврат")):
                     obs["opsqueue:"+name]=(label,"Нет данных")
+            try:
+                from backup_verification import latest_evidence
+                backup=await asyncio.to_thread(latest_evidence,path)
+                obs["opsbackup:archive"]=("Проверка зашифрованного архива",
+                    {"ok":"Архив проверен","bad":"Архив не прошёл проверку"}.get(backup["state"],"Нет данных"))
+            except Exception:
+                obs["opsbackup:archive"]=("Проверка зашифрованного архива","Нет данных")
+            if worker_probe is not None:
+                obs.update(worker_probe())
             from route_canary import sample as sample_canaries
             canary_keys=None
             try:
