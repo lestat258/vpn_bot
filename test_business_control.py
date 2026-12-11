@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 from datetime import date
-from business_control import sales,control
+from business_control import sales,control,customer_rows,purchase_metrics,balance_rows
 
 
 class BusinessControlTests(unittest.TestCase):
@@ -51,6 +51,31 @@ class BusinessControlTests(unittest.TestCase):
         self.assertEqual(r["balance_rub"],6.5)
         self.assertEqual((r["balance_mismatch"],r["balance_without_history"]),(1,1))
         self.assertEqual(self.db.total_changes,before)
+
+    def test_customer_drilldown_matches_dashboard(self):
+        r=sales(self.db,date(2026,12,1),date(2026,12,1))
+        self.assertEqual(list(customer_rows(self.db)),[(1,1),(2,0)])
+        self.assertEqual(list(customer_rows(self.db,True)),[(2,0)])
+        self.assertEqual(len(list(customer_rows(self.db,True))),r["without_active_key"])
+        self.db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=2")
+        self.assertEqual(list(customer_rows(self.db,True)),[])
+
+    def test_repeat_and_average_exclude_deposits_and_refunds(self):
+        self.db.execute("INSERT INTO payments VALUES('prior',1,1,100,'paid','2026-11-30 20:59:59')")
+        r=purchase_metrics(self.db,date(2026,12,1),date(2026,12,1))
+        self.assertEqual((r["order_count"],r["buyers"],r["repeat_buyers"]),(3,2,1))
+        self.assertEqual((r["previous_buyers"],r["returning_buyers"],r["returning_share"]),(1,1,100))
+        self.assertEqual(r["repeat_share"],50)
+        self.assertEqual(str(r["average_rub"]),"113.3333333333333333333333333")
+        empty=purchase_metrics(self.db,date(2026,12,2),date(2026,12,2))
+        self.assertIsNone(empty["average_rub"])
+        self.assertIsNone(empty["repeat_share"])
+
+    def test_balance_drilldown_matches_control(self):
+        rows=list(balance_rows(self.db))
+        self.assertEqual(rows,[(1,250,200,"balance_mismatch"),(2,0,0,"ok"),(3,400,None,"balance_without_history")])
+        self.db.execute("UPDATE balance_operations SET after_kopecks='broken' WHERE operation_id='b'")
+        self.assertEqual(list(balance_rows(self.db))[1][-1],"balance_mismatch")
 
     def test_missing_optional_history_not_guessed(self):
         self.db.execute("DROP TABLE purchase_admin_outbox")
