@@ -5,7 +5,7 @@ from fastapi import APIRouter,Request,HTTPException
 from fastapi.responses import Response,RedirectResponse
 from runtime_config import DB_PATH
 from .auth import check_auth,log_admin_action
-from admin_excel import payment_report,user_report,full_report
+from admin_excel import payment_report,user_report,full_report,analytics_report
 
 export_router=APIRouter(tags=["exports"])
 _lock=asyncio.Lock()
@@ -14,7 +14,7 @@ _lock=asyncio.Lock()
 async def export_excel(request:Request,kind:str):
     if not check_auth(request):
         return RedirectResponse("/",status_code=303)
-    if kind not in ("payments","users","all"):
+    if kind not in ("payments","users","all","analytics"):
         raise HTTPException(status_code=404)
     if _lock.locked():
         raise HTTPException(status_code=429,detail="Другая выгрузка уже выполняется")
@@ -25,6 +25,8 @@ async def export_excel(request:Request,kind:str):
                 data=await asyncio.to_thread(payment_report,DB_PATH,section=p.get("section",""),selected=p.get("filter","all"),month=p.get("month",""),query=p.get("q",""),period=p.get("period",""),start=p.get("start",""),end=p.get("end",""))
             elif kind=="users":
                 data=await asyncio.to_thread(user_report,DB_PATH,status=p.get("status","all"),month=p.get("month",""),query=p.get("q",""))
+            elif kind=="analytics":
+                data=await asyncio.to_thread(analytics_report,DB_PATH,p.get("period","month"))
             else:
                 data=await asyncio.to_thread(full_report,DB_PATH)
         except ValueError as exc:

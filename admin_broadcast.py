@@ -13,6 +13,7 @@ AUDIENCES = {
     "all": "Все незаблокированные",
     "expired": "Истёкшая подписка, нет действующей",
     "lost": "Ранее платили, сейчас без подписки",
+    "lost_no_refunds": "Ранее платили, сейчас без ключа (без известных возвратов)",
     "paid": "Ранее оплачивали подписку",
     "never": "Нет оплаченных заказов",
     "inactive": "Без действующей подписки",
@@ -25,6 +26,13 @@ MAX_RECIPIENTS = 10000
 def select_audience(db, kind, ids=""):
     if kind not in AUDIENCES:
         raise ValueError("Неизвестный фильтр")
+    if kind=="lost_no_refunds":
+        from business_control import customer_rows
+        from itertools import islice
+        result=tuple(owner for owner,_ in islice(customer_rows(db,True),MAX_RECIPIENTS+1))
+        if len(result)>MAX_RECIPIENTS:
+            raise ValueError("Слишком много получателей для одной рассылки")
+        return result
     clauses = {
         "active": "active",
         "all": "1",

@@ -160,3 +160,38 @@ def full_report(path):
             j.payment_state,j.vpn_state,j.tax_state,j.refund_state,j.subscription_id
             FROM payments p LEFT JOIN payment_processing j USING(payment_id) ORDER BY p.id DESC""")))
     return workbook([("Описание",("Раздел","Примечание"),[("Общая выгрузка","Бизнес-данные SQLite на момент экспорта. Не резервная копия для восстановления."),("Статусы","Служебные статусы и даты приведены как в базе. Отсутствие возврата в журнале не подтверждает отсутствие возврата у провайдера."),("Безопасность","Пароли, токены, сессии, ссылки на ключи, UUID и налоговые реквизиты исключены.")]),*sheets])
+
+
+def analytics_report(path,period="month"):
+    from admin_modules.analytics import analytics_data
+    data=analytics_data(Path(path),period)
+    def val(value):
+        from decimal import Decimal
+        return float(value) if isinstance(value,Decimal) else value
+    summary=[("Период",data["period_label"]),("Начало МСК",data["first"]),("Конец МСК",data["last"]),
+        ("Всего пользователей",data["total_users"]),("Пользователи с подпиской",data["active_users"]),
+        ("Действующие ключи",data["active_keys"]),("Оплат без возвратов",data["total_payments"]),
+        ("Оплачено без возвратов, руб.",data["total_revenue"]),("Полные возвраты, руб.",data["total_refunds"])]
+    sections=[("Продажи",data["sales_summary"],{
+        "new_keys":"Новые ключи","renewals":"Продления","unknown":"Заказы без подтверждённого типа",
+        "balance_renewals":"Автопродления с баланса","direct_rub":"Подтверждённые покупки и продления, руб.",
+        "deposit_rub":"Подтверждённые пополнения, руб.","historical_rub":"Оплаты без подтверждённого типа, руб.",
+        "invalid_amounts":"Некорректные суммы","paid_users":"Ранее платившие","without_active_key":"Ранее платившие без ключа"}),
+        ("Повторные покупки",data["purchases"],{"order_count":"Платные заказы подписок","buyers":"Покупатели за период",
+        "repeat_buyers":"Повторные покупатели","repeat_share":"Доля повторных, %","average_rub":"Средний чек, руб.",
+        "previous_buyers":"Покупали до периода","returning_buyers":"Вернулись к покупке","returning_share":"Доля вернувшихся, %","invalid_amounts":"Некорректные суммы"}),
+        ("Привлечение",data["marketing"],{"registered":"Новые пользователи","first_buyers":"Первые покупатели","trials":"Пробные доступы","converted":"Купили подписку","conversion":"Конверсия, %"}),
+        ("Финансовый контроль",data["financial_control"],{"balance_rub":"Сумма балансов, руб.","balance_mismatch":"Расхождения журнала",
+        "balance_without_history":"Ненулевые балансы без истории","invalid_balances":"Некорректные балансы",
+        "vpn_review":"VPN-операции на сверке","tax_review":"Чеки на сверке","refund_review":"Возвраты на сверке",
+        "deposit_refund_review":"Несверенные возвраты пополнений","referral_review":"Реферальные записи на сверке"})]
+    return workbook([("Сводка",("Показатель","Значение"),summary),
+        *((name,("Показатель","Значение"),[(label,val(metrics.get(key))) for key,label in labels.items()]) for name,metrics,labels in sections),
+        ("Оплаты по дням",("Дата МСК","Руб."),data["payments_daily"]),
+        ("Действующие тарифы",("Тариф","Ключей"),data["top_tariffs"]),
+        ("Методика",("Показатель","Описание"),[
+          ("Оплаты","Дата создания заказа. Исключаются заказы с известными возвратами. Локальные данные, не сверка с провайдером."),
+          ("Средний чек","Платные заказы подписок без известных возвратов; пополнения исключены."),
+          ("Повторные покупки","Предыдущая оплата до периода или не менее двух заказов за период."),
+          ("Действующие ключи","Текущий снимок; отсутствие ключа не является историческим оттоком."),
+          ("Пустые ячейки","Данные недоступны или знаменатель равен нулю; не нулевое значение.")])])

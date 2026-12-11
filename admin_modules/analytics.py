@@ -1,7 +1,9 @@
 """Read-only analytics: explicit current-state and order-date metrics."""
 from datetime import datetime, timedelta, timezone
 from runtime_config import DB_PATH, TEMPLATE_DIR
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
+import asyncio
+from pathlib import Path
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import sqlite3
@@ -10,7 +12,7 @@ from .auth import check_auth
 from date_display import display_date
 from admin_number_format import register_number_filters
 from marketing_analytics import acquisition
-from business_control import sales,control
+from business_control import sales,control,purchase_metrics,customer_rows,balance_rows,has
 
 analytics_router = APIRouter(tags=["analytics"])
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
@@ -52,7 +54,8 @@ def analytics_data(path, period="month", *, today=None):
         marketing=acquisition(db,first,today)
         sales_summary=sales(db,first,today)
         financial_control=control(db)
-    return dict(marketing=marketing,sales_summary=sales_summary,financial_control=financial_control,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
+        purchases=purchase_metrics(db,first,today)
+    return dict(purchases=purchases,first=first.isoformat(),last=today.isoformat(),marketing=marketing,sales_summary=sales_summary,financial_control=financial_control,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
         top_tariffs=tariffs,total_users=users[0],unblocked_users=users[1],active_users=users[2],
         total_payments=payments[0],free_activations=payments[2],total_revenue=payments[1])
 
@@ -60,6 +63,51 @@ def analytics_data(path, period="month", *, today=None):
 async def analytics_page(request: Request):
     if not check_auth(request):
         return RedirectResponse("/")
-    from pathlib import Path
-    data=analytics_data(Path(DB_PATH),request.query_params.get("period","month"))
+    data=await asyncio.to_thread(analytics_data,Path(DB_PATH),request.query_params.get("period","month"))
     return templates.TemplateResponse("analytics.html",{"request":request,**data},headers={"Cache-Control":"no-store"})
+
+
+DETAIL_LABELS={"paid_users":"Ранее платившие пользователи",
+    "without_active_key":"Ранее платили, сейчас без ключа",
+    "balance_mismatch":"Расхождения журнала баланса",
+    "balance_without_history":"Ненулевые балансы без журнала",
+    "invalid_balances":"Некорректные балансы"}
+
+
+def detail_data(path,kind,page=1):
+    if kind not in DETAIL_LABELS:
+        raise ValueError("Неизвестный показатель")
+    try:
+        page=max(1,min(100000,int(page)))
+    except (ValueError,TypeError):
+        page=1
+    from itertools import islice
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        if kind in ("paid_users","without_active_key"):
+            rows=((owner,active,None) for owner,active in customer_rows(db,kind=="without_active_key"))
+        elif has(db,"users","telegram_id","balance"):
+            rows=((owner,current/100 if current is not None else None,
+                   previous/100 if previous is not None else None)
+                  for owner,current,previous,state in balance_rows(db) if state==kind)
+        else:
+            rows=iter(())
+        selected=list(islice(rows,(page-1)*50,page*50+1))
+        data=[]
+        for owner,value,previous in selected[:50]:
+            user=db.execute("SELECT first_name,username FROM users WHERE telegram_id=?",(owner,)).fetchone()
+            data.append(dict(owner=owner,name=(user[0] or "") if user else "",
+                             username=(user[1] or "") if user else "",value=value,previous=previous))
+    return dict(rows=data,kind=kind,label=DETAIL_LABELS[kind],page=page,has_next=len(selected)>50,
+        customer=kind in ("paid_users","without_active_key"))
+
+
+@analytics_router.get("/analytics/details",response_class=HTMLResponse)
+async def analytics_details(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    try:
+        data=await asyncio.to_thread(detail_data,DB_PATH,request.query_params.get("kind",""),request.query_params.get("page","1"))
+    except ValueError as exc:
+        raise HTTPException(400,detail=str(exc)) from None
+    return templates.TemplateResponse("analytics_detail.html",{"request":request,**data},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})

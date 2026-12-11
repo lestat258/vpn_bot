@@ -35,7 +35,7 @@
 </style>
 <div class="page-header">
     <h1><i class="fas fa-chart-line"></i> Аналитика</h1>
-    <a class="btn btn-secondary" href="/export/all">Выгрузить Excel</a>
+    <a class="btn btn-secondary" href="/export/analytics?period={{ period|default('month') }}">Выгрузить Excel</a>
 </div>
 
 <form method="get" action="/analytics" class="card" style="padding:14px" data-auto-filter><label for="analytics-period">Период оплаченных заказов (МСК)</label><select id="analytics-period" name="period" class="form-control">{% for p,label in [('month','Текущий месяц'),('7','7 дней'),('30','30 дней'),('90','90 дней')] %}<option value="{{ p }}"{% if period==p %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><button data-filter-fallback class="btn btn-primary" type="submit" style="margin-top:8px">Применить</button></form>
@@ -86,9 +86,19 @@
         <p class="text-muted analytics-explanation">Заказы за период · {{ period_label }}. Действующие ключи — на текущий момент.</p>
         <div class="stats-grid analytics-stats">
             {% for value,label in [(sales_summary.new_keys,'Новые ключи'),(sales_summary.renewals,'Оплаченные продления'),(sales_summary.balance_renewals,'Автопродления с баланса'),(sales_summary.unknown,'Заказы без подтверждённого типа'),(sales_summary.paid_users,'Ранее платившие пользователи'),(sales_summary.without_active_key,'Из них без действующего ключа')] %}
-            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div></div>
+            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div>
+            {% if loop.index == 5 %}<a href="/analytics/details?kind=paid_users">Подробнее</a>{% elif loop.index == 6 %}<a href="/analytics/details?kind=without_active_key">Подробнее</a>{% endif %}</div>
             {% endfor %}
         </div>
+        {% if purchases is defined %}
+        <div class="stats-grid analytics-stats">
+        <div class="stat-card"><div class="number">{{ purchases.average_rub|ru_money }}{% if purchases.average_rub is not none %} ₽{% endif %}</div><div class="label">Средний чек подписки</div></div>
+        <div class="stat-card"><div class="number">{{ purchases.buyers|ru_number }}</div><div class="label">Покупателей за период</div></div>
+        <div class="stat-card"><div class="number">{{ purchases.repeat_buyers|ru_number }}</div><div class="label">Повторные покупатели</div>{% if purchases.repeat_share is not none %}<small>{{ purchases.repeat_share|ru_number }}% покупателей</small>{% endif %}</div>
+        <div class="stat-card"><div class="number">{{ purchases.returning_buyers|ru_number }} / {{ purchases.previous_buyers|ru_number }}</div><div class="label">Вернулись из ранее плативших</div>{% if purchases.returning_share is not none %}<small>{{ purchases.returning_share|ru_number }}%</small>{% endif %}</div>
+        </div>
+        <p class="text-muted">Средний чек и повторные покупки — по локальным платным заказам подписок без известных возвратов, без пополнений. Повторный покупатель уже платил до периода или оплатил не менее двух заказов за период. Возврат к покупке не является показателем исторического оттока.</p>
+        {% endif %}
         <details class="text-muted"><summary>Методика</summary><p>Покупка и продление учитываются только при подтверждённом исполнении и совпадении журнала операции. Заказы с зарегистрированным возвратом исключены; старые заказы без доказанного типа показаны отдельно. Автопродления — завершённые списания с баланса, а не новые поступления денег. Пользователи без действующего ключа — текущий снимок, не исторический коэффициент оттока.</p></details>
     </div>
 </div>
@@ -108,7 +118,8 @@
         <div class="stats-grid analytics-stats">
             <div class="stat-card"><div class="number">{{ financial_control.balance_rub|ru_money }}{% if financial_control.balance_rub is not none %} ₽{% endif %}</div><div class="label">Сумма балансов</div></div>
             {% for value,label in [(financial_control.balance_mismatch,'Расхождения журнала баланса'),(financial_control.balance_without_history,'Ненулевые балансы без журнала'),(financial_control.invalid_balances,'Некорректные балансы'),(financial_control.vpn_review,'VPN-операции на сверке'),(financial_control.tax_review,'Чеки на сверке'),(financial_control.refund_review,'Возвраты на сверке'),(financial_control.deposit_refund_review,'Несверенные возвраты пополнений'),(financial_control.referral_review,'Реферальные записи на сверке')] %}
-            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div></div>
+            <div class="stat-card"><div class="number">{{ value|ru_number }}</div><div class="label">{{ label }}</div>
+            {% if loop.index <= 3 %}<a href="/analytics/details?kind={{ ['balance_mismatch','balance_without_history','invalid_balances'][loop.index0] }}">Подробнее</a>{% endif %}</div>
             {% endfor %}
         </div>
         <a class="btn btn-secondary" href="/payments">Открыть журнал платежей</a>
