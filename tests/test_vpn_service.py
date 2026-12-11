@@ -7,18 +7,24 @@ import asyncio
 import sqlite3
 import os
 import sys
-import importlib
-sys.path.insert(0, '/opt/vpn-bot/tests')
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
 from vpn_issue_journal import ensure_schema
 from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
-sys.path.insert(0, '/opt/vpn-bot')
+
 
 from test_helpers import create_test_db, create_test_user, create_test_tariff
 from services.vpn_service import VPNService, vpn_service
+from manual_key_terms import ensure_schema as ensure_manual_terms
+
+# The suite must never import an installed copy instead of the checkout.
+ROOT=Path(__file__).resolve().parents[1]
+if Path(sys.modules["services.vpn_service"].__file__).resolve()!=ROOT/"services/vpn_service.py":
+    raise RuntimeError("VPN service imported outside test checkout")
 
 
 class TestVPNService(unittest.TestCase):
@@ -26,11 +32,16 @@ class TestVPNService(unittest.TestCase):
 
     def setUp(self):
         """Подготовка перед каждым тестом"""
-        self.temp_db = create_test_db()
+        folder=tempfile.TemporaryDirectory(prefix="vpn-service-test-")
+        self.addCleanup(folder.cleanup)
+        source=create_test_db()
+        self.temp_db=str(Path(folder.name)/"test.db")
+        os.replace(source,self.temp_db)
 
-        # Патчим DB_PATH на тестовую БД
+        # Both DB and operation locks are private to this test.
         self.db_patch = patch('services.vpn_service.DB_PATH', self.temp_db)
         self.db_patch.start()
+        self.addCleanup(self.db_patch.stop)
 
         # Создаем тестового пользователя
         self.user_id = create_test_user(self.temp_db)
@@ -43,16 +54,16 @@ class TestVPNService(unittest.TestCase):
                 ALTER TABLE subscriptions ADD COLUMN managed_by_vpn4us INTEGER DEFAULT 0;
                 ALTER TABLE subscriptions ADD COLUMN xui_subid TEXT;
                 CREATE TABLE subscription_inbound_memberships(subscription_id INTEGER, server_id INTEGER, inbound_id INTEGER);
-                INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
+                INSERT INTO servers(id,name,url,api_token,sub_url) VALUES(1,'Test','https://example.invalid','synthetic','https://example.invalid/sub/');
             """)
             ensure_schema(db)
+            ensure_manual_terms(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
         """Очистка после каждого теста"""
-        self.db_patch.stop()
-        if os.path.exists(self.temp_db):
-            os.unlink(self.temp_db)
+        # Cleanup is registered before setup can fail.
+        pass
 
     def test_generate_short_email(self):
         """Тест генерации email"""
@@ -84,10 +95,15 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance = Mock()
         clients = []
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
-            {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
+            {'id': 1, 'enable': True, 'protocol': 'vless', 'excludeFromSub': False,
+             'disableFlow': False, 'streamSettings': {'network':'tcp','security':'reality'},
+             'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, retries=None):
+            if (method,path)==("GET","/panel/api/server/status"):
+                return {"success":True,"obj":{"panelVersion":"3.12.0"}}
             if path == '/panel/api/clients/add':
+                self.assertEqual(retries,1)
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
         mock_xui_instance._request.side_effect = request
@@ -204,32 +220,24 @@ class TestVPNService(unittest.TestCase):
         )
 
 
-@unittest.skip("Интеграционные тесты требуют реальной БД и будут запускаться отдельно")
 class TestVPNServiceIntegration(unittest.TestCase):
-    """Интеграционные тесты для VPN сервиса"""
+    """SQLite integration tests with an isolated temporary database."""
 
     def setUp(self):
-        self.temp_db = create_test_db()
+        folder = tempfile.TemporaryDirectory(prefix="vpn-lookup-test-")
+        self.addCleanup(folder.cleanup)
+        source = create_test_db()
+        self.addCleanup(lambda: os.path.exists(source) and os.unlink(source))
+        self.temp_db = str(Path(folder.name) / "lookup.db")
+        os.replace(source, self.temp_db)
         self.user_id = create_test_user(self.temp_db)
         self.tariff_id = create_test_tariff(self.temp_db)
 
-        # Патчим DB_PATH
-        self.db_patch = patch('database.DB_PATH', self.temp_db)
-        self.db_patch.start()
-        
-        # Перезагружаем модули, чтобы подхватили новый DB_PATH
-        importlib.reload(sys.modules['utils.helpers'])
-        importlib.reload(sys.modules['utils'])
-
-    def tearDown(self):
-        self.db_patch.stop()
-        
-        # Возвращаем модули в исходное состояние
-        importlib.reload(sys.modules['utils.helpers'])
-        importlib.reload(sys.modules['utils'])
-        
-        if os.path.exists(self.temp_db):
-            os.unlink(self.temp_db)
+        # The helpers import DB_PATH directly from runtime_config.
+        # Patch their actual lookup namespace; never reload shared modules.
+        lookup = patch("utils.helpers.DB_PATH", self.temp_db)
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def test_get_tariff_by_id(self):
         """Тест получения тарифа по ID"""
@@ -239,6 +247,8 @@ class TestVPNServiceIntegration(unittest.TestCase):
         self.assertIsNotNone(tariff)
         self.assertEqual(tariff[0], self.tariff_id)
         self.assertEqual(tariff[1], 'Тестовый тариф')
+        self.assertEqual(tariff[2:], (100.0, 30, 10.0, 3))
+        self.assertIsNone(get_tariff_by_id(self.tariff_id + 1))
 
     def test_get_user_by_telegram_id(self):
         """Тест получения пользователя по telegram_id"""
@@ -247,6 +257,9 @@ class TestVPNServiceIntegration(unittest.TestCase):
         user = get_user_by_telegram_id(self.user_id)
         self.assertIsNotNone(user)
         self.assertEqual(user[1], self.user_id)
+        self.assertEqual(user[2:4], ('test_user', 'Test User'))
+        self.assertEqual(user[5:], (0, 0.0))
+        self.assertIsNone(get_user_by_telegram_id(self.user_id + 1))
 
 
 if __name__ == '__main__':
