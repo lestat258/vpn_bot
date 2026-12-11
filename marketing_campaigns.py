@@ -321,7 +321,8 @@ def overview(path):
 
 
 def campaign_stats(db,campaign_id,code=None):
-    result={"visitors":0,"invoices":0,"fulfilled":0,"refunded":0,"revenue_kopecks":0,"held":0}
+    result={"visitors":0,"invoices":0,"fulfilled":0,"refunded":0,"revenue_kopecks":0,"held":0,
+            "fulfilled_new_keys":0,"fulfilled_renewals":0,"conversion":None}
     where="campaign_id=?"+(" AND source_code=?" if code is not None else "")
     params=(campaign_id,code) if code is not None else (campaign_id,)
     if exists(db,"marketing_visits"):
@@ -342,7 +343,16 @@ def campaign_stats(db,campaign_id,code=None):
             AND p.amount_rub=c.price_kopecks/100.0 THEN c.price_kopecks ELSE 0 END),0)
         FROM marketing_claims c JOIN payments p USING(payment_id)
         JOIN payment_processing j USING(payment_id) WHERE """+scope,params).fetchone()
-    result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue)
+    renewals=0
+    if exists(db,"marketing_renewal_targets"):
+        renewals=db.execute("""SELECT COUNT(*) FROM marketing_claims c
+            JOIN marketing_renewal_targets t USING(checkout_id)
+            JOIN payments p USING(payment_id) JOIN payment_processing j USING(payment_id)
+            WHERE c.state='consumed' AND p.status='paid' AND j.payment_state='verified'
+            AND j.vpn_state='done' AND j.is_legacy=0 AND """+scope,params).fetchone()[0]
+    result.update(fulfilled=fulfilled,refunded=refunded,revenue_kopecks=revenue,
+                  fulfilled_new_keys=fulfilled-renewals,fulfilled_renewals=renewals,
+                  conversion=round(100*fulfilled/result["visitors"],1) if result["visitors"] else None)
     return result
 
 
