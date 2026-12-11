@@ -1,5 +1,9 @@
 name: vpn4us full offline regressions
 on:
+  push:
+    branches:
+      - automation/test-baseline-20261211
+  workflow_dispatch:
   pull_request:
     branches:
       - feature/installer-https
