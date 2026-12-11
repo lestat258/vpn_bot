@@ -58,6 +58,16 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handler.await_count, before)
         event.answer.assert_awaited_once_with(guard.STALE, show_alert=True)
 
+    async def test_campaign_notice_is_read_only_private_entry(self):
+        value="campaign_open_m_"+"a"*24
+        self.message.reply_markup=self.keyboard(value)
+        await self.dispatch(self.event(value))
+        self.handler.assert_awaited_once()
+        await self.rejected(self.event(value,from_user=Object(id=43)))
+        await self.rejected(self.event("campaign_open_m_"+"b"*24))
+        self.message.reply_markup=self.keyboard("campaign_buy_m_"+"a"*24+"_tag")
+        await self.rejected(self.event("campaign_buy_m_"+"a"*24+"_tag"))
+
     async def test_purchase_notice_sender_uses_owner_not_recipient(self):
         from purchase_admin_notifications import send
         with patch("payment_fulfillment._telegram_notify", new_callable=AsyncMock) as notify:

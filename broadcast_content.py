@@ -1,5 +1,6 @@
 """Shared content delivery for text/photo broadcasts and admin-only test sends."""
 from urllib.parse import urlsplit
+import re
 from broadcast_personalization import URL_TAGS, recipient_content
 
 
@@ -38,6 +39,21 @@ def configured_admin_id(value):
     return int(raw)
 
 
+async def own_campaign_callback(bot,url):
+    """Convert only an exact own-bot campaign URL in private text broadcasts."""
+    match=re.fullmatch(r"https://t\.me/([A-Za-z0-9_]{5,32})\?start=(m_[a-f0-9]{24})",url)
+    if match is None:
+        return None
+    try:
+        me=await bot.me()
+        if isinstance(me.username,str) and me.username.casefold()==match[1].casefold():
+            return "campaign_open_"+match[2]
+    except Exception:
+        # The original validated URL still works; do not fail a broadcast.
+        pass
+    return None
+
+
 async def deliver_content(bot, uid, message, photo=None, button=None):
     from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
     from runtime_config import DB_PATH
@@ -49,8 +65,9 @@ async def deliver_content(bot, uid, message, photo=None, button=None):
     kwargs={"chat_id":uid,"parse_mode":"HTML"}
     if button is not None:
         label,url=validate_button(*button)
-        kwargs["reply_markup"]=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=label,url=url)]])
+        callback=await own_campaign_callback(bot,url) if photo is None else None
+        item=InlineKeyboardButton(text=label,callback_data=callback) if callback else InlineKeyboardButton(text=label,url=url)
+        kwargs["reply_markup"]=InlineKeyboardMarkup(inline_keyboard=[[item]])
     if photo is None:
         return await bot.send_message(text=message,**kwargs)
     return await bot.send_photo(photo=BufferedInputFile(photo,filename="broadcast.jpg"),

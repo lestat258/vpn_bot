@@ -540,13 +540,14 @@ def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
     return types.InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def show_campaign_offer(message,code):
+async def show_campaign_offer(message,code,*,callback=None):
     from admin_number_format import display_money
+    owner=callback.from_user.id if callback is not None else message.from_user.id
     from marketing_checkout import visit
     from screen_navigation import render_command
     from manual_key_terms import limit_label,ip_limit_label
     try:
-        offer=await asyncio.to_thread(visit,DB_PATH,code,message.from_user.id)
+        offer=await asyncio.to_thread(visit,DB_PATH,code,owner)
         if offer["available"]:
             from marketing_schema import percent,list_price
             discount=percent(offer)
@@ -573,9 +574,24 @@ async def show_campaign_offer(message,code):
         logging.warning("Campaign offer unavailable: %s",type(exc).__name__)
         offer={"available":False,"open":False}
         text="Не удалось проверить условия акции. Попробуйте позже."
-    await render_command(message,text,keyboard=get_main_keyboard(message.from_user.id),
-        reply_markup=_campaign_buttons(offer=offer,pending=offer.get("open",False)),parse_mode="HTML",
-        disable_web_page_preview=True,force_new=True)
+    markup=_campaign_buttons(offer=offer,pending=offer.get("open",False))
+    if callback is not None:
+        from screen_navigation import render_screen
+        await render_screen(message,text,reply_markup=markup,parse_mode="HTML",disable_web_page_preview=True)
+    else:
+        await render_command(message,text,keyboard=get_main_keyboard(owner),reply_markup=markup,
+            parse_mode="HTML",disable_web_page_preview=True,force_new=True)
+
+
+@router.callback_query(F.data.startswith("campaign_open_"))
+async def campaign_open_notice(callback:types.CallbackQuery):
+    # Middleware checks private chat, sender and the displayed read-only button.
+    from callback_navigation import campaign_notice
+    if not campaign_notice(callback.message,callback.data):
+        await callback.answer("Откройте актуальную ссылку акции.",show_alert=True)
+        return
+    await callback.answer()
+    await show_campaign_offer(callback.message,callback.data.removeprefix("campaign_open_"),callback=callback)
 
 
 def _campaign_current(callback):

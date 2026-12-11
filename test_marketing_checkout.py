@@ -390,6 +390,16 @@ class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
         button=render.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertIn("30 + 30",button.text)
         self.assertEqual(button.callback_data,"campaign_buy_"+offer["source_code"]+"_"+offer["tag"])
+        # Same-bot personal broadcast opens in the tapped text message.
+        offer["description"]=""
+        msg=SimpleNamespace(from_user=SimpleNamespace(id=999))
+        cb=SimpleNamespace(from_user=SimpleNamespace(id=1))
+        with patch("marketing_checkout.visit",return_value=offer) as visit_mock,patch.object(screen_navigation,"render_screen",new_callable=AsyncMock) as edit,patch.object(screen_navigation,"render_command",new_callable=AsyncMock) as send:
+            await env["show_campaign_offer"](msg,offer["source_code"],callback=cb)
+        self.assertEqual(visit_mock.call_args.args[2],1)
+        self.assertIs(edit.await_args.args[0],msg)
+        self.assertNotIn("\n\n\n\n",edit.await_args.args[1])
+        send.assert_not_awaited()
 
 
 class PreviousOrdinaryCampaignTests(unittest.TestCase):
