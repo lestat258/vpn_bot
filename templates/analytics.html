@@ -122,7 +122,7 @@
             {% if loop.index <= 3 %}<a href="/analytics/details?kind={{ ['balance_mismatch','balance_without_history','invalid_balances'][loop.index0] }}">Подробнее</a>{% endif %}</div>
             {% endfor %}
         </div>
-        <a class="btn btn-secondary" href="/payments">Открыть журнал платежей</a>
+        <a class="btn btn-secondary" href="/payments">Открыть журнал платежей</a> <a class="btn btn-secondary" href="/payment-reconciliation">Сверить с ЮKassa</a>
         <details class="text-muted" style="margin-top:12px"><summary>Границы сверки</summary><p>Данные берутся из локальных журналов. Эта проверка не обращается в ЮKassa или ФНС, не меняет балансы, не повторяет платежи и не начисляет бонусы. Старые балансы без журнала требуют отдельного подтверждения, а не автоматического исправления. Суммы оплат показаны без известных возвратов, не являются расчётом бухгалтерской прибыли.</p></details>
     </div>
 </div>

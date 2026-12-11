@@ -57,6 +57,8 @@ class BusinessControlTests(unittest.TestCase):
         self.assertEqual(list(customer_rows(self.db)),[(1,1),(2,0)])
         self.assertEqual(list(customer_rows(self.db,True)),[(2,0)])
         self.assertEqual(len(list(customer_rows(self.db,True))),r["without_active_key"])
+        from admin_broadcast import select_audience
+        self.assertEqual(select_audience(self.db,"lost_no_refunds"),(2,))
         self.db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=2")
         self.assertEqual(list(customer_rows(self.db,True)),[])
 
