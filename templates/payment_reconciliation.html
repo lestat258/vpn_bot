@@ -2,6 +2,7 @@
 {% block content %}
 <div class="page-header"><h1>Сверка с ЮKassa</h1><a class="btn btn-secondary" href="/analytics">Назад к аналитике</a></div>
 <div class="card"><div class="card-body">
+<a class="btn btn-primary" href="/payment-reconciliation/daily">Ежедневная сверка · история и результаты</a>
 <p>Проверяются до 10 новых платных заказов за запрос. Сверяются идентификатор, владелец, тариф, сумма, статус оплаты и известный возврат. Исторические и бесплатные записи исключены.</p>
 <p class="text-muted">Только чтение. Не выдаёт ключи, не создаёт чеки или возвраты, не меняет балансы. Совпадение статуса не подтверждает исполнение подписки или налогового обязательства. Частичные возвраты оставляются на ручной сверке.</p>
 <form method="post" action="/payment-reconciliation"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="after" value="0"><button class="btn btn-primary" type="submit">Начать сверку с первого заказа</button></form>

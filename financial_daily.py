@@ -206,11 +206,14 @@ async def check(path,run,row,identity,*,now,provider=provider_read,scope_reader=
         return True
     state,reason,code=outcome(before,data)
     if code:
-        if row["state"]=="candidate" and row["reason"]==code and row["fingerprint"]==mark and now-row["checked"]>=CONFIRM_DELAY:
+        evidence=mark+":"+fingerprint({"status":data.get("status"),"refund":data.get("refunded_amount"),
+                                        "captured":bool(data.get("captured_at"))})
+        if row["state"]=="candidate" and row["reason"]==code and row["fingerprint"]==evidence and now-row["checked"]>=CONFIRM_DELAY:
             state="mismatch"
         elif row["attempts"]+1>=MAX_ATTEMPTS:
             state="review"
             reason="Расхождение не подтверждено повторно: "+REASONS[code]
+        mark=evidence
     await asyncio.to_thread(save,path,run,row,now,state,reason,fiscal,mark)
     return True
 
@@ -222,14 +225,24 @@ def finish(path,run,identity,now):
         r=db.execute("SELECT * FROM financial_daily_runs WHERE id=? AND scope=? AND status='running'",(run,identity)).fetchone()
         if not r:
             return False
+        if r["day"]!=day_at(now):
+            db.execute("UPDATE financial_daily_runs SET status='interrupted',completed=? WHERE id=?",(now,run))
+            return False
         if db.execute("SELECT 1 FROM financial_daily_rows WHERE run_id=? AND state IN ('pending','candidate') LIMIT 1",(run,)).fetchone():
             return False
         counts=dict(db.execute("SELECT state,COUNT(*) FROM financial_daily_rows WHERE run_id=? GROUP BY state",(run,)))
         covered=sum(counts.values())
         status="partial" if covered!=r["total"] or counts.get("unavailable") or counts.get("changed") else "complete"
         new=0
-        for row in db.execute("SELECT order_id,state,reason FROM financial_daily_rows WHERE run_id=?",(run,)).fetchall():
-            order,state,reason=row
+        for row in db.execute("SELECT order_id,state,reason,fingerprint FROM financial_daily_rows WHERE run_id=?",(run,)).fetchall():
+            order,state,reason,mark=row
+            if state in ("match","mismatch"):
+                current=snapshot(path,order)
+                if current is None or not mark or fingerprint(current)!=mark.split(":",1)[0]:
+                    db.execute("UPDATE financial_daily_rows SET state='changed',reason=? WHERE run_id=? AND order_id=?",
+                               ("Локальная запись изменилась после проверки",run,order))
+                    status="partial"
+                    continue
             if state=="match":
                 db.execute("UPDATE financial_daily_issues SET active=0,last_seen=? WHERE scope=? AND order_id=? AND active=1",(now,identity,order))
             elif state=="mismatch" and reason in REASONS:
@@ -310,4 +323,8 @@ def report(path,*,now=None,scope_reader=scope):
             ORDER BY CASE state WHEN 'mismatch' THEN 0 WHEN 'candidate' THEN 1 ELSE 2 END,order_id DESC LIMIT 100""",(latest["id"],))]
         for r in result["rows"]:
             r["reason"]=REASONS.get(r["reason"],r["reason"])
+            r["checked_label"]=datetime.fromtimestamp(r["checked"],MSK).strftime("%d.%m.%Y %H:%M МСК") if r["checked"] else "—"
+        for r in runs:
+            r["day_label"]=datetime.fromisoformat(r["day"]).strftime("%d.%m.%Y")
+            r["completed_label"]=datetime.fromtimestamp(r["completed"],MSK).strftime("%d.%m.%Y %H:%M МСК") if r["completed"] else "—"
     return result

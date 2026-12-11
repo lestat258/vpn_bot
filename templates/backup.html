@@ -23,7 +23,7 @@
   <div class="backup-row"><span>Доставка в Telegram</span><span class="badge {{ 'badge-success' if delivery=='Доставлено' else 'badge-secondary' }}">{{ delivery }}</span></div>
   <div class="backup-row"><span>Копий на сервере</span><strong>{{ count|ru_number }} из 14</strong></div>
   <progress value="{{ count }}" max="14" aria-label="Количество резервных копий"></progress>
-  <p class="backup-schedule">Плановое расписание: ежедневно в 04:00 МСК. Лимит: 14 копий.</p>
+  <p class="backup-schedule">Плановое расписание рабочего сервера: ежедневно в 03:00 МСК. Лимит: 14 копий.</p>
   {% if verification is defined %}<div class="backup-row"><span>Проверка расшифровки и SQLite</span><strong>{{ verification.label }}</strong></div>{% if verification.checked_at %}<div class="backup-row"><span>Время проверки</span><strong>{{ verification.checked_at }} МСК</strong></div>{% endif %}{% endif %}
   <small>Для восстановления требуется отдельный ключ шифрования. Проверка структуры в памяти не заменяет тест полноценного восстановления сервиса.</small></div>
   <button type="button" id="backupBtn" class="btn btn-primary" style="width:100%;white-space:normal;justify-content:center">Создать копию и отправить в Telegram</button>

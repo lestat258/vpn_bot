@@ -220,3 +220,13 @@ async def payment_reconciliation_submit(request: Request):
         batch=await reconcile_batch(DB,int(raw))
     return templates.TemplateResponse("payment_reconciliation.html",{
         "request":request,"csrf":csrf_token(request),"batch":batch},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+@payments_router.get("/payment-reconciliation/daily",response_class=HTMLResponse)
+async def daily_reconciliation(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from financial_daily import report
+    data=await asyncio.to_thread(report,DB)
+    return templates.TemplateResponse("financial_daily.html",{"request":request,"audit":data},
+        headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
