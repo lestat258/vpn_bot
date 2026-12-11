@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Распределение нагрузки</h1><a href="/servers" class="btn btn-secondary">К серверам</a></div>
+<p class="text-muted">Сопоставление свежих замеров CPU, RAM, диска и потока inbound. Это не измерение пропускной способности или рекомендация переключить клиента. Связанные ноды не являются независимыми панелями выдачи; число онлайн-клиентов и трафик не суммируются.</p>
+{% set labels={'cpu':'CPU','memory':'RAM','disk':'Диск'} %}
+{% for r in rows %}
+<div class="card"><div class="card-header">{{ r.name }}{% if r.linked %} · через {{ r.panel }}{% endif %}</div><div class="card-body">
+<p>{{ {'observed':'Нет превышений по полученным показателям','review':'Есть превышение порога текущего замера','unknown':'Не хватает свежих данных'}[r.status] }}</p>
+{% for k,l in labels.items() %}<div>{{ l }}: {{ r[k]|ru_number }}{% if r[k] is not none %}%{% endif %}{% if k in r.alerts %} · превышен порог{% endif %}</div>{% endfor %}
+<div>Онлайн: {{ r.online|ru_number }} · Зарегистрировано: {{ r.registered|ru_number }}</div>
+<div>Последний сопоставимый поток: ↑ {{ r.up_mbps|ru_number }} / ↓ {{ r.down_mbps|ru_number }} Мбит/с</div>
+</div></div>
+{% else %}<p>Нет активных панелей.</p>{% endfor %}
+<p class="text-muted">Наблюдения не меняют распределение ключей и маршруты. Для решения о балансировке необходимы измерения контрольных туннелей и подтверждённые характеристики каналов.</p>
+{% endblock %}

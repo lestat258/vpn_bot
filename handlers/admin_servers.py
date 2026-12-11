@@ -56,6 +56,7 @@ async def servers_refresh(callback: types.CallbackQuery):
 
 async def render_server_metrics(callback,server_id):
     from server_telemetry import snapshot,time_label,metric_label,traffic_label,meter
+    from traffic_observation import label as rate_label
     rows=await asyncio.to_thread(snapshot,DB_PATH,server_id)
     if not rows:
         await callback.answer("Сервер не найден",show_alert=True)
@@ -77,7 +78,8 @@ async def render_server_metrics(callback,server_id):
             f"Онлайн: {metric_label(card['online'])}",
             f"Зарегистрировано: {metric_label(card['registered'])}",
             "","<b>Трафик</b>",
-            f"↑ {traffic_label(card['up'])}    ↓ {traffic_label(card['down'])}"])
+            f"↑ {traffic_label(card['up'])}    ↓ {traffic_label(card['down'])}",
+            "Средний поток inbound: "+rate_label(card.get("up_mbps"),card.get("down_mbps"),card.get("rate_interval"))])
     if not panel["nodes_known"]:
         lines.append("\nСписок нод не подтверждён.")
     elif len(panel["cards"])==1:

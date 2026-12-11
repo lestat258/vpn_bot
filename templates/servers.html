@@ -40,7 +40,7 @@
 </style>
 <div class="page-header">
     <h1><i class="fas fa-server"></i> Серверы</h1>
-    <a href="/servers/add" class="btn btn-primary">Добавить панель</a>
+    <a href="/monitoring/capacity" class="btn btn-secondary">Распределение нагрузки</a><a href="/monitoring/quality" class="btn btn-secondary">История доступности API</a><a href="/servers/add" class="btn btn-primary">Добавить панель</a>
 </div>
 {% set query = request.query_params %}
 {% if query.get("error") %}<div class="alert alert-danger">{{ query.get("error") }}</div>{% endif %}
@@ -68,6 +68,8 @@
                 <div class="server-line"><span>Онлайн</span><strong>{{ node.online|telemetry_metric }}</strong></div>
                 <div class="server-line"><span>Зарегистрировано</span><strong>{{ node.registered|telemetry_metric }}</strong></div>
                 <p class="server-meta server-traffic">Трафик inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
+                <div class="server-line"><span>Средний поток inbound</span><strong>{% if node.up_mbps is defined and node.up_mbps is not none and node.down_mbps is not none %}↑ {{ node.up_mbps|ru_number }} / ↓ {{ node.down_mbps|ru_number }} Мбит/с{% else %}Нет сопоставимого замера{% endif %}</strong></div>
+                {% if node.rate_interval is defined and node.rate_interval %}<div class="server-meta">За {{ node.rate_interval }} с · не скорость канала</div>{% endif %}
             </section>
         {% endfor %}
         </div>

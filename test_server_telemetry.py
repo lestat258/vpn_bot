@@ -156,6 +156,8 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             out,observation=await collect(client,row,None,monitor=True)
             self.assertEqual(len(calls),5)
             self.assertEqual(observation["state"],"API доступен")
+            self.assertEqual(out["api_quality"]["state"],"ok")
+            self.assertGreaterEqual(out["api_quality"]["elapsed_ms"],0)
             self.assertEqual(observation["metrics"],{"cpu":12,"memory":40,"disk":20})
             self.assertEqual(observation["linked_nodes"],[])
             self.assertTrue(out["nodes_known"])

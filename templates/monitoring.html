@@ -44,7 +44,7 @@
 </style>
 <div class="page-header">
     <h1><i class="fas fa-heart-pulse"></i> Мониторинг</h1>
-    <a href="/monitoring" class="btn btn-secondary">Обновить</a>
+    <a href="/monitoring/capacity" class="btn btn-secondary">Распределение нагрузки</a><a href="/monitoring/quality" class="btn btn-secondary">История доступности API</a><a href="/monitoring" class="btn btn-secondary">Обновить</a>
 </div>
 <div class="card">
     <div class="card-header">Состояние системы</div>
@@ -57,6 +57,7 @@
             <div class="monitor-tile"><strong class="{{ 'monitor-tone-warning' if attention else '' }}">{{ attention }}</strong>Отклонений показателей</div>
         </div>
         <p class="monitor-note">Счётчики относятся к отдельным проверкам и могут пересекаться. Отсутствие инцидентов не означает доступность VPN.</p>
+        <p class="monitor-note">Контрольные туннели отображаются только после настройки отдельных локальных SOCKS-подключений. HTTPS 204 проверяет именно контрольный путь с сервера, не сеть конкретного клиента. Неудачный замер при недоступном контрольном сайте не считается подтверждённым отказом.</p>
     </div>
 </div>
 <div class="card">

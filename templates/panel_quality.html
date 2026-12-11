@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Доступность API панелей</h1><a href="/monitoring" class="btn btn-secondary">К мониторингу</a></div>
+<p class="text-muted">Наблюдения из существующего фонового цикла. Время ответа включает получение и разбор списка inbound. Это не пинг клиента, скорость VPN или проверка туннеля. Ручные проверки не учитываются.</p>
+{% for panel in panels %}
+<div class="card"><div class="card-header">{{ panel.name }}</div><div class="card-body">
+<p class="text-muted">Последнее наблюдение: {{ panel.checked_at or 'Нет данных' }}{% if panel.checked_at %} МСК{% endif %}{% if not panel.fresh %} · Нет свежих данных{% endif %}</p>
+<div style="overflow-x:auto"><table class="table"><thead><tr><th>Показатель</th><th>1 час</th><th>24 часа</th></tr></thead><tbody>
+{% for key,label,unit in [('ok','Успешные',''),('failed','Неудачные',''),('unknown','Не подтверждены',''),('observed','Всего наблюдений',''),('coverage','Покрытие минут','%'),('success','Доля успешных среди проверенных','%'),('median_ms','Медиана ответа API',' мс'),('p95_ms','95-й процентиль ответа API',' мс')] %}
+<tr><td>{{ label }}</td>{% for period in [panel.hour,panel.day] %}<td>{{ period[key]|ru_number }}{% if period[key] is not none %}{{ unit }}{% endif %}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table></div>
+</div></div>
+{% else %}<p>Нет активных панелей.</p>{% endfor %}
+<p class="text-muted">Пропущенные минуты и неизвестные результаты не засчитываются как успешные. История после изменения адреса или токена начинается заново. Хранение — 7 дней.</p>
+{% endblock %}

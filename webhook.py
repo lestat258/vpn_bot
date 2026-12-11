@@ -369,7 +369,7 @@ async def tax_worker_context(app):
     from payment_admin_alerts import alert_worker
     from purchase_admin_notifications import worker as purchase_notice_worker
     from tariff_schedule import worker as tariff_price_worker
-    from server_telemetry import refresh as refresh_telemetry
+    from server_telemetry import refresh_monitor as refresh_telemetry
     from system_monitor import monitor_worker, delivery_worker
     from auto_renewal_worker import renewal_worker
     from lifecycle_sync import worker as lifecycle_worker
