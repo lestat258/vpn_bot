@@ -111,3 +111,37 @@ async def analytics_details(request: Request):
     except ValueError as exc:
         raise HTTPException(400,detail=str(exc)) from None
     return templates.TemplateResponse("analytics_detail.html",{"request":request,**data},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+def balance_history(path,owner,page=1):
+    if type(owner) is not int or not 0<owner<2**63:
+        raise ValueError("Некорректный пользователь")
+    try:
+        page=max(1,min(100000,int(page)))
+    except (ValueError,TypeError):
+        page=1
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        user=db.execute("SELECT first_name,username,balance FROM users WHERE telegram_id=?",(owner,)).fetchone()
+        if user is None:
+            raise ValueError("Пользователь не найден")
+        available=has(db,"balance_operations","telegram_id","kind","before_kopecks","delta_kopecks","after_kopecks","created_at")
+        rows=db.execute("""SELECT kind,before_kopecks,delta_kopecks,after_kopecks,created_at
+            FROM balance_operations WHERE telegram_id=? ORDER BY rowid DESC LIMIT 51 OFFSET ?""",
+            (owner,(page-1)*50)).fetchall() if available else []
+        def rub(value):
+            return value/100 if type(value) is int else None
+        operations=[dict(kind=k,before=rub(b),delta=rub(d),after=rub(a),when=w) for k,b,d,a,w in rows[:50]]
+    return dict(owner=owner,name=user[0] or user[1] or str(owner),balance=user[2],operations=operations,
+        page=page,available=available,has_next=len(rows)>50)
+
+
+@analytics_router.get("/analytics/balance/{owner}",response_class=HTMLResponse)
+async def analytics_balance(request: Request,owner:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    try:
+        data=await asyncio.to_thread(balance_history,DB_PATH,owner,request.query_params.get("page","1"))
+    except ValueError as exc:
+        raise HTTPException(404,detail=str(exc)) from None
+    return templates.TemplateResponse("analytics_balance.html",{"request":request,**data},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})

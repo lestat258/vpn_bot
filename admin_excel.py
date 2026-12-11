@@ -162,9 +162,9 @@ def full_report(path):
     return workbook([("Описание",("Раздел","Примечание"),[("Общая выгрузка","Бизнес-данные SQLite на момент экспорта. Не резервная копия для восстановления."),("Статусы","Служебные статусы и даты приведены как в базе. Отсутствие возврата в журнале не подтверждает отсутствие возврата у провайдера."),("Безопасность","Пароли, токены, сессии, ссылки на ключи, UUID и налоговые реквизиты исключены.")]),*sheets])
 
 
-def analytics_report(path,period="month"):
+def analytics_report(path,period="month",*,today=None):
     from admin_modules.analytics import analytics_data
-    data=analytics_data(Path(path),period)
+    data=analytics_data(Path(path),period,today=today)
     def val(value):
         from decimal import Decimal
         return float(value) if isinstance(value,Decimal) else value

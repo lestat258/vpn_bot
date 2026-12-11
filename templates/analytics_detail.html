@@ -10,7 +10,7 @@
 {% if u.username and u.name %}<span class="text-muted"> @{{ u.username }}</span>{% endif %}
 <div class="text-muted">ID: {{ u.owner }}</div>
 {% if customer %}<div>{{ 'Есть действующий ключ' if u.value else 'Нет действующего ключа' }}</div>
-{% else %}<div>Баланс: {{ u.value|ru_money }}{% if u.value is not none %} ₽{% endif %} · Последняя запись: {{ u.previous|ru_money }}{% if u.previous is not none %} ₽{% endif %}</div>{% endif %}
+{% else %}<a href="/analytics/balance/{{ u.owner }}">Журнал баланса</a><div>Баланс: {{ u.value|ru_money }}{% if u.value is not none %} ₽{% endif %} · Последняя запись: {{ u.previous|ru_money }}{% if u.previous is not none %} ₽{% endif %}</div>{% endif %}
 </div>
 {% else %}<p>Нет записей на этой странице.</p>{% endfor %}
 <div style="display:flex;gap:12px;align-items:center;margin-top:12px">{% if page>1 %}<a href="?kind={{ kind }}&amp;page={{ page-1 }}">Назад</a>{% endif %}<span>Страница {{ page }}</span>{% if has_next %}<a href="?kind={{ kind }}&amp;page={{ page+1 }}">Далее</a>{% endif %}</div>

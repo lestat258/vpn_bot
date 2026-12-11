@@ -58,7 +58,7 @@ def classify(p,data):
     return result
 
 
-async def reconcile_batch(path,after=0,*,provider=None,timeout=10):
+async def reconcile_batch(path,after=0,*,provider=None,timeout=5):
     rows,more,total,excluded=await asyncio.to_thread(batch_snapshot,path,after)
     result=[]
     # No parallel unbounded requests; stop on first transport failure to avoid
