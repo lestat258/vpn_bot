@@ -18,7 +18,7 @@ def sales(db, first, last):
         AND COALESCE(j.refund_state,'none')='none'
         AND date(p.created_at,'+3 hours') BETWEEN ? AND ?"""
     result={"new_keys":0,"renewals":0,"unknown":0,"balance_renewals":None,
-            "direct_rub":Decimal(0),"deposit_rub":None,"historical_rub":Decimal(0),
+            "direct_rub":Decimal(0),"deposit_rub":None,"historical_rub":Decimal(0),"invalid_amounts":0,
             "paid_users":None,"without_active_key":None}
     join=has(db,"purchase_admin_outbox","payment_id","owner","tariff_id","amount_kopecks","action","subscription_id")
     verified=has(db,"payment_processing","payment_state","vpn_state","is_legacy","subscription_id")
@@ -30,7 +30,11 @@ def sales(db, first, last):
         FROM payments p LEFT JOIN payment_processing j USING(payment_id) """+(
         "LEFT JOIN purchase_admin_outbox o USING(payment_id) " if join and verified else "")+"WHERE "+base
     for amount,action in db.execute(sql,bounds):
-        amount=Decimal(kopecks(amount))/100
+        try:
+            amount=Decimal(kopecks(amount))/100
+        except ValueError:
+            result["invalid_amounts"]+=1
+            continue
         if action=="new_key":
             result["new_keys"]+=1
             result["direct_rub"]+=amount
@@ -47,8 +51,13 @@ def sales(db, first, last):
             WHERE p.tariff_id=0 AND p.status='paid' AND p.telegram_id=d.telegram_id
             AND j.payment_state='verified' AND j.vpn_state='done' AND j.is_legacy=0
             AND j.refund_state='none' AND date(p.created_at,'+3 hours') BETWEEN ? AND ?""",bounds):
-            if kopecks(amount)==recorded:
-                total+=recorded
+            try:
+                if kopecks(amount)==recorded:
+                    total+=recorded
+                else:
+                    result["invalid_amounts"]+=1
+            except ValueError:
+                result["invalid_amounts"]+=1
         result["deposit_rub"]=Decimal(total)/100
     if has(db,"auto_renewal_operations","operation_id","telegram_id","amount_kopecks","state","created_at") and has(db,"balance_operations","operation_id","kind","telegram_id","delta_kopecks"):
         result["balance_renewals"]=db.execute("""SELECT COUNT(*) FROM auto_renewal_operations a
