@@ -25,9 +25,9 @@
 </style>
 <div class="page-header"><h1><i class="fas fa-gift"></i> Маркетинговые акции</h1></div>
 <details class="text-muted" style="margin-bottom:16px"><summary>Как работают акции</summary>
-<p>Создайте черновик, добавьте источники и опубликуйте. Участник открывает индивидуальную ссылку источника и явно подтверждает покупку нового ключа. Подарочные дни включаются в срок после подтверждённой оплаты; они не увеличивают реферальное вознаграждение. Скидка уменьшает стоимость, но не срок выбранного тарифа. Сохранённые промокоды не расходуются. Обычные тарифы и автопродление не меняются. Подтверждённо созданные обычные неоплаченные счета не блокируют акции для всех или ранее плативших пользователей; клиент предупреждается о независимых счетах. Для первой покупки и незавершённых промокодов защита сохраняется.</p>
+<p>Создайте черновик, добавьте источники и опубликуйте. Участник открывает индивидуальную ссылку источника и явно подтверждает покупку нового ключа или, если разрешено в акции, продление выбранного ключа. Подарочные дни включаются в срок после подтверждённой оплаты; они не увеличивают реферальное вознаграждение. Скидка уменьшает стоимость, но не срок выбранного тарифа. Сохранённые промокоды не расходуются. Обычные тарифы и автопродление не меняются. Подтверждённо созданные обычные неоплаченные счета не блокируют акции для всех или ранее плативших пользователей; клиент предупреждается о независимых счетах. Для первой покупки и незавершённых промокодов защита сохраняется.</p>
 <p>Один участник на акцию. Лимит включает зарезервированные счета. Место освобождается только после подтверждённой отмены. Приостановка, завершение или изменение цены не отменяют уже выставленные счета. Новые счета не создаются при изменении условий тарифа; подготовьте актуальную копию акции. Даты — МСК.</p>
-<p>Выберите один вид акции: подарочные дни или скидка от цены тарифа (1–90%). Они не суммируются друг с другом и с промокодами. В этом выпуске — новый ключ, не продление.</p></details>
+<p>Выберите один вид акции: подарочные дни или скидка от цены тарифа (1–90%). Они не суммируются друг с другом и с промокодами. Для продления существующего ключа включите соответствующую настройку.</p></details>
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 {% if request.query_params.get("saved")=="1" %}<div class="alert alert-info">Черновик сохранён.</div>{% endif %}
 {% if request.query_params.get("source")=="1" %}<div class="alert alert-info">Источник сохранён. Код ещё не активен.</div>{% endif %}
@@ -51,6 +51,9 @@
 <div class="form-group" id="discount-field"{% if not discount_mode %} hidden{% endif %}><label for="discount">Скидка, %</label><input id="discount" type="number" min="1" max="90" name="discount_percent" class="form-control" {% if discount_mode %}required{% else %}disabled{% endif %} value="{{ form.get('discount_percent','20') if form.get('discount_percent','20') not in ('','0') else '20' }}"></div>
 <div class="form-group"><label for="audience">Аудитория</label><select id="audience" name="audience" class="form-control">
 {% for value,label in audiences.items() %}<option value="{{ value }}"{% if form.get('audience','all')==value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
+<div class="form-group"><label for="allow-renewals">Применение акции</label><select id="allow-renewals" name="allow_renewals" class="form-control">
+<option value="0"{% if form.get('allow_renewals','0')!='1' %} selected{% endif %}>Только покупка нового ключа</option>
+<option value="1"{% if form.get('allow_renewals','0')=='1' %} selected{% endif %}>Покупка и продление ключа</option></select></div>
 <div class="form-group"><label for="max-uses">Общий лимит участников (необязательно)</label><input id="max-uses" type="number" min="1" max="100000" name="max_uses" class="form-control" placeholder="Без лимита" value="{{ form.get('max_uses','') }}"></div>
 <p class="text-muted campaign-note">Одно участие на пользователя. Обычный тариф остаётся неизменным.</p>
 <div id="campaign-preview" class="card" style="padding:12px;margin:12px 0" role="status" aria-live="polite">Выберите тариф для предпросмотра условий.</div>
@@ -64,9 +67,9 @@
 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>
 <p>{{ c.start_display }} – {{ c.end_display }} (МСК)</p>
 <p>{% if c.discount_percent %}<strong>Скидка {{ c.discount_percent }}% · {{ c.paid_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong><br><span class="text-muted">Обычная цена: {{ "%.2f"|format(c.list_price_kopecks/100) }} ₽ · экономия {{ "%.2f"|format((c.list_price_kopecks-c.price_kopecks)/100) }} ₽</span>{% else %}<strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong>{% endif %} · тариф #{{ c.tariff_id }}</p>
-<p>{{ audiences[c.audience] }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
+<p>{{ audiences[c.audience] }} · {{ "Покупка и продление" if c.allow_renewals else "Новый ключ" }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
 <div class="campaign-stats">
-{% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Ключи выданы'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
+{% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Исполнено'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
 <div><strong>{{ n }}</strong><small>{{ label }}</small></div>{% endfor %}
 </div>
 <small class="text-muted">Учитываются запуски ссылки в боте, а не все клики. Выручка — завершённые подтверждённые покупки без зарегистрированных возвратов. Частичные возвраты не включаются в сумму.</small>
