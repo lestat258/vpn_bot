@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from balance_ledger import kopecks,rubles
-from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer,allows_renewals
+from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer,allows_renewals,ensure_renewal_scope
 
 MSK=ZoneInfo("Europe/Moscow")
 AUDIENCES={"all":"Все пользователи","new":"Без оплаченных покупок","existing":"Ранее оплачивавшие"}
@@ -22,6 +22,7 @@ def exists(db,name=TABLE):
 
 def ensure_schema(db):
     db.execute(CAMPAIGNS)
+    ensure_renewal_scope(db)
     db.execute("""CREATE TABLE IF NOT EXISTS marketing_sources (
         id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES marketing_campaigns(id),
         kind TEXT NOT NULL CHECK(kind IN ('story','post','personal','other')),

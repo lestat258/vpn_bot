@@ -103,6 +103,7 @@
             <div class="stat-card"><div class="number">{{ value|ru_money }}{% if value is not none %} ₽{% endif %}</div><div class="label">{{ label }}</div></div>
             {% endfor %}
         </div>
+        {% if sales_summary.invalid_amounts %}<p class="text-muted">Некорректные суммы, исключённые из расчёта: {{ sales_summary.invalid_amounts|ru_number }}</p>{% endif %}
         <p class="text-muted analytics-explanation">Текущее состояние (все периоды)</p>
         <div class="stats-grid analytics-stats">
             <div class="stat-card"><div class="number">{{ financial_control.balance_rub|ru_money }}{% if financial_control.balance_rub is not none %} ₽{% endif %}</div><div class="label">Сумма балансов</div></div>
