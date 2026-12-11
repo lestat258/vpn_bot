@@ -1,6 +1,6 @@
 """Independent read-only probes and durable incident transitions.
 
-Only dedicated monitor tables are written. No retries after ambiguous Telegram
+Only dedicated monitor and retention-observation tables are written. No retries after ambiguous Telegram
 delivery. CPU uses counters over the interval, not a momentary sample.
 """
 import asyncio
