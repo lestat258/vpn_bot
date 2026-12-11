@@ -168,6 +168,8 @@ async def collect(client,row,key,*,monitor=False):
         "elapsed_ms":elapsed if isinstance(inbound,list) else None}
     if not monitor:
         return result
+    from traffic_observation import counters
+    result["_counter_observation"]=counters(inbound,result["cards"])
     state=("Не проверен" if not panel_url_allowed(row["url"]) else
            "API доступен" if isinstance(inbound,list) else "Не подтверждён")
     # Only the existing telemetry projection is persisted. Monitor receives
@@ -187,7 +189,7 @@ def save(path,row,result,now,*,record_quality=False):
         changed=db.execute("""INSERT INTO server_telemetry_v23 VALUES(?,?,?,?) ON CONFLICT(server_id)
             DO UPDATE SET identity=excluded.identity,checked_at=excluded.checked_at,payload=excluded.payload
             WHERE excluded.checked_at>=server_telemetry_v23.checked_at""",
-            (row["id"],fingerprint(row),now,json.dumps(result,ensure_ascii=False))).rowcount
+            (row["id"],fingerprint(row),now,json.dumps({k:v for k,v in result.items() if k!="_counter_observation"},ensure_ascii=False))).rowcount
         if changed and record_quality and "api_quality" in result:
             db.execute("SAVEPOINT quality_history")
             try:
@@ -198,6 +200,16 @@ def save(path,row,result,now,*,record_quality=False):
                 LOG.warning("API quality history unavailable: %s",type(exc).__name__)
             finally:
                 db.execute("RELEASE quality_history")
+        if changed and record_quality and "_counter_observation" in result:
+            db.execute("SAVEPOINT traffic_history")
+            try:
+                from traffic_observation import record
+                record(db,row["id"],fingerprint(row),now,result["_counter_observation"])
+            except Exception as exc:
+                db.execute("ROLLBACK TO traffic_history")
+                LOG.warning("Traffic observation unavailable: %s",type(exc).__name__)
+            finally:
+                db.execute("RELEASE traffic_history")
         return changed==1
 
 
@@ -241,6 +253,9 @@ def snapshot(path,server_id=None,*,now=None,active_only=False):
             if not fresh:
                 cards=[{**card,"reason":None,"state":"Устаревшие данные" if valid else "Отключён" if not row["is_active"] else "Нет данных",
                         **dict.fromkeys(("cpu","memory","disk","online","registered","up","down"))} for card in cards]
+            from traffic_observation import read as read_rates
+            rates=read_rates(db,row["id"],fingerprint(row),now) if fresh else {}
+            cards=[{**card,**(rates.get(card["id"],{}) if card["state"] in ("API доступен","Нода доступна") else {})} for card in cards]
             output.append({"id":row["id"],"name":row["name"],"cards":cards,
                 "fresh":bool(fresh),"nodes_known":bool(fresh and payload["nodes_known"]),
                 "checked_at":entry[1] if valid else None})

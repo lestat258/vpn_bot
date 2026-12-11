@@ -68,6 +68,8 @@
                 <div class="server-line"><span>Онлайн</span><strong>{{ node.online|telemetry_metric }}</strong></div>
                 <div class="server-line"><span>Зарегистрировано</span><strong>{{ node.registered|telemetry_metric }}</strong></div>
                 <p class="server-meta server-traffic">Трафик inbound ↑ {{ node.up|telemetry_traffic }} / ↓ {{ node.down|telemetry_traffic }}</p>
+                <div class="server-line"><span>Средний поток inbound</span><strong>{% if node.up_mbps is defined and node.up_mbps is not none and node.down_mbps is not none %}↑ {{ node.up_mbps|ru_number }} / ↓ {{ node.down_mbps|ru_number }} Мбит/с{% else %}Нет сопоставимого замера{% endif %}</strong></div>
+                {% if node.rate_interval is defined and node.rate_interval %}<div class="server-meta">За {{ node.rate_interval }} с · не скорость канала</div>{% endif %}
             </section>
         {% endfor %}
         </div>

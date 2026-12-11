@@ -52,3 +52,26 @@ class QualityTests(unittest.TestCase):
         before=self.path.read_bytes()
         self.assertIsNone(report(self.path,now=6001)[0]["hour"]["success"])
         self.assertEqual(before,self.path.read_bytes())
+
+
+    def test_traffic_rates_scope_reset_gap_and_manual_exclusion(self):
+        from server_telemetry import snapshot
+        def sample(t,counters,scheduled=True):
+            result=dict(cards=[dict(id=0,state="API доступен")],nodes_known=True,
+                api_quality=dict(state="ok",elapsed_ms=1),_counter_observation={"0":counters})
+            save(self.path,self.row,result,t,record_quality=scheduled)
+        sample(6000,{"1":[0,0],"2":[0,0]})
+        sample(6060,{"1":[30000000,0],"2":[30000000,0]})
+        card=snapshot(self.path,now=6060)[0]["cards"][0]
+        self.assertEqual((card["up_mbps"],card["down_mbps"],card["rate_interval"]),(8,0,60))
+        sample(6080,{"1":[0,0]},False)
+        self.assertEqual(snapshot(self.path,now=6080)[0]["cards"][0]["up_mbps"],8)
+        sample(6120,{"1":[0,0],"2":[90000000,0]})
+        self.assertIsNone(snapshot(self.path,now=6120)[0]["cards"][0]["up_mbps"])
+        sample(6180,{"1":[30000000,0]})
+        self.assertIsNone(snapshot(self.path,now=6180)[0]["cards"][0]["up_mbps"])
+        sample(6400,{"1":[60000000,0]})
+        self.assertIsNone(snapshot(self.path,now=6400)[0]["cards"][0]["up_mbps"])
+        sample(6460,{"1":[60000000,0]})
+        self.assertEqual(snapshot(self.path,now=6460)[0]["cards"][0]["up_mbps"],0)
+        self.assertNotIn("_counter_observation",str(snapshot(self.path,now=6460)))
