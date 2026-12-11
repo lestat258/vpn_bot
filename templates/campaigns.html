@@ -72,6 +72,7 @@
 {% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Исполнено'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
 <div><strong>{{ n }}</strong><small>{{ label }}</small></div>{% endfor %}
 </div>
+<p class="text-muted">Новых ключей: {{ c.stats.fulfilled_new_keys|default(0) }} · Продлений: {{ c.stats.fulfilled_renewals|default(0) }}{% if c.stats.conversion is defined and c.stats.conversion is not none %} · Конверсия: {{ c.stats.conversion }}%{% endif %}</p>
 <small class="text-muted">Учитываются запуски ссылки в боте, а не все клики. Выручка — завершённые подтверждённые покупки без зарегистрированных возвратов. Частичные возвраты не включаются в сумму.</small>
 <div class="campaign-actions">
 {% if c.state=="draft" %}<a class="btn btn-secondary btn-sm" href="/campaigns?edit={{ c.id }}">Редактировать</a>{% endif %}
