@@ -375,12 +375,15 @@ def broadcast_prefill(path,code):
         catalog_snapshot(db,row)
         from html import escape
         from balance_ledger import rubles
+        from admin_number_format import display_money
+        description=escape(row["description"].strip())
+        description_block=description+"\n\n" if description else ""
         start=datetime.fromisoformat(row["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
         end=(datetime.fromisoformat(row["ends_at"]).astimezone(MSK)-timedelta(days=1)).strftime("%d.%m.%Y")
-        terms_text=(f"Скидка {percent(row)}%: {row['paid_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b> вместо {rubles(list_price(row)):.2f} ₽."
-                    if percent(row) else f"{row['paid_days']} + {row['bonus_days']} дней за <b>{rubles(row['price_kopecks']):.2f} ₽</b>.")
+        terms_text=(f"Скидка {percent(row)}%: {row['paid_days']} дней за <b>{display_money(rubles(row['price_kopecks']))} ₽</b> вместо {display_money(rubles(list_price(row)))} ₽."
+                    if percent(row) else f"{row['paid_days']} + {row['bonus_days']} дней за <b>{display_money(rubles(row['price_kopecks']))} ₽</b>.")
         message=(f"🎁 <b>{escape(row['title'])}</b>\n\n"
-                 f"{escape(row['description'])}\n\n"
+                 f"{description_block}"
                  f"{terms_text}\n"
                  f"{'Новый ключ или продление.' if allows_renewals(row) else 'Новый ключ.'} Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
         return {"message":message,"button":("Участвовать в акции",f"https://t.me/{username}?start={code}"),

@@ -149,6 +149,12 @@ class CampaignCheckoutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             broadcast_prefill(self.path,a)
 
+    def test_empty_campaign_description_does_not_add_blank_block(self):
+        _,code=self.publish(description="")
+        msg=broadcast_prefill(self.path,code)["message"]
+        self.assertNotIn("\n\n\n\n",msg)
+        self.assertIn("120,00 ₽",msg)
+
     def test_stale_price_or_limits_refuses_new_invoice(self):
         cid,code=self.publish()
         q=visit(self.path,code,1)
@@ -380,7 +386,7 @@ class CampaignTelegramOfferTests(unittest.IsolatedAsyncioTestCase):
         with patch("marketing_checkout.visit",return_value=offer),patch.object(screen_navigation,"render_command",new_callable=AsyncMock) as render:
             await env["show_campaign_offer"](SimpleNamespace(from_user=SimpleNamespace(id=1)),offer["source_code"])
         self.assertTrue(render.await_args.kwargs["force_new"])
-        self.assertIn("Итого: 60 дней за 120.00 ₽",render.await_args.args[1])
+        self.assertIn("Итого: 60 дней за 120,00 ₽",render.await_args.args[1])
         button=render.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertIn("30 + 30",button.text)
         self.assertEqual(button.callback_data,"campaign_buy_"+offer["source_code"]+"_"+offer["tag"])
@@ -475,8 +481,8 @@ class DiscountCampaignTests(unittest.TestCase):
         self.assertEqual((q["price_kopecks"],q["list_price_kopecks"],q["bonus_days"]),(9000,12000,0))
         draft=broadcast_prefill(self.path,code)
         self.assertIn("Скидка 25%",draft["message"])
-        self.assertIn("90.00",draft["message"])
-        self.assertIn("120.00",draft["message"])
+        self.assertIn("90,00",draft["message"])
+        self.assertIn("120,00",draft["message"])
         provider,row,pid,url=self.order(code)
         self.assertEqual(provider.items[pid].amount.value,"90.00")
         self.assertEqual(self.sql("SELECT amount_rub,status FROM payments"),[(90.0,"pending")])
@@ -501,7 +507,7 @@ class DiscountCampaignTests(unittest.TestCase):
         self.assertEqual(vpn.create_count,1)
         self.assertEqual(vpn.create_args["days"],30)
         self.assertIn("скидка 25%",notice.await_args.args[1])
-        self.assertIn("90.00 ₽ вместо 120.00 ₽",notice.await_args.args[1])
+        self.assertIn("90,00 ₽ вместо 120,00 ₽",notice.await_args.args[1])
         from purchase_admin_notifications import message
         with sqlite3.connect(self.path) as db:
             card=message(db,(pid,1,1,9000,7,"new_key",30,"sent"))

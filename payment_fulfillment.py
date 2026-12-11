@@ -167,9 +167,10 @@ async def _notify_completed_purchase(db_path, payment_id, telegram_id, sub_id, v
         if campaign:
             from marketing_schema import percent,list_price
             from balance_ledger import rubles
+            from admin_number_format import display_money
             paid,bonus=campaign["paid_days"],campaign["bonus_days"]
             if percent(campaign):
-                text+=f"\n\n🎁 <b>Акция: скидка {percent(campaign)}%</b>\n{paid} дн. за {rubles(campaign['price_kopecks']):.2f} ₽ вместо {rubles(list_price(campaign)):.2f} ₽"
+                text+=f"\n\n🎁 <b>Акция: скидка {percent(campaign)}%</b>\n{paid} дн. за {display_money(rubles(campaign['price_kopecks']))} ₽ вместо {display_money(rubles(list_price(campaign)))} ₽"
             else:
                 text+=f"\n\n🎁 <b>Акция: {paid} + {bonus} дней = {paid+bonus} дней</b>\nОплачено: {paid} дн. · В подарок: {bonus} дн."
         if notifier is None:

@@ -42,7 +42,7 @@
 <div class="campaign-pair date-pair"><div class="form-group"><label for="start">Начало (МСК)</label><input id="start" type="date" name="start" class="form-control" required value="{{ form.get('start','') }}"></div>
 <div class="form-group"><label for="end">Последний день включительно (МСК)</label><input id="end" type="date" name="end" class="form-control" required value="{{ form.get('end','') }}"></div></div>
 <div class="form-group"><label for="tariff">Оплачиваемый тариф</label><select id="tariff" name="tariff_id" class="form-control" required><option value="">Выберите тариф</option>
-{% for t in tariffs %}<option value="{{ t.id }}" data-days="{{ t.duration_days }}" data-price="{{ t.price_rub }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub }} ₽</option>{% endfor %}</select></div>
+{% for t in tariffs %}<option value="{{ t.id }}" data-days="{{ t.duration_days }}" data-price="{{ t.price_rub }}"{% if form.get('tariff_id')==t.id|string %} selected{% endif %}>{{ t.name }} — {{ t.duration_days }} дн. / {{ t.price_rub|ru_money }} ₽</option>{% endfor %}</select></div>
 {% set discount_mode=form.get('offer_type')=='discount' or (not form.get('offer_type') and form.get('discount_percent','0') not in ('','0')) %}
 <div class="form-group"><label for="offer-type">Вид акции</label><select id="offer-type" name="offer_type" class="form-control">
 <option value="bonus"{% if not discount_mode %} selected{% endif %}>Подарочные дни</option>
@@ -64,15 +64,15 @@
 {% for c in campaigns %}
 <div class="card"><div class="card-header">{{ c.title }} · #{{ c.id }}</div><div class="card-body">
 <p><span class="badge badge-{{ 'success' if c.effective_state=='active' else 'secondary' if c.effective_state in ('ended','expired') else 'warning' }}">{{ {'draft':'Черновик','active':'Активна','scheduled':'Запланирована','paused':'Приостановлена','ended':'Завершена','expired':'Срок истёк'}.get(c.effective_state,'Неизвестно') }}</span></p>
-<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>
+{% if c.description %}<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.description }}</p>{% endif %}
 <p>{{ c.start_display }} – {{ c.end_display }} (МСК)</p>
-<p>{% if c.discount_percent %}<strong>Скидка {{ c.discount_percent }}% · {{ c.paid_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong><br><span class="text-muted">Обычная цена: {{ "%.2f"|format(c.list_price_kopecks/100) }} ₽ · экономия {{ "%.2f"|format((c.list_price_kopecks-c.price_kopecks)/100) }} ₽</span>{% else %}<strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ "%.2f"|format(c.price_kopecks/100) }} ₽</strong>{% endif %} · тариф #{{ c.tariff_id }}</p>
+<p>{% if c.discount_percent %}<strong>Скидка {{ c.discount_percent }}% · {{ c.paid_days }} дней за {{ (c.price_kopecks/100)|ru_money }} ₽</strong><br><span class="text-muted">Обычная цена: {{ (c.list_price_kopecks/100)|ru_money }} ₽ · экономия {{ ((c.list_price_kopecks-c.price_kopecks)/100)|ru_money }} ₽</span>{% else %}<strong>{{ c.paid_days }} + {{ c.bonus_days }} дней за {{ (c.price_kopecks/100)|ru_money }} ₽</strong>{% endif %} · тариф #{{ c.tariff_id }}</p>
 <p>{{ audiences[c.audience] }} · {{ "Покупка и продление" if c.allow_renewals else "Новый ключ" }} · лимит {{ c.max_uses if c.max_uses is not none else "не задан" }}</p>
 <div class="campaign-stats">
-{% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Исполнено'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(('%.2f'|format(c.stats.revenue_kopecks/100)) ~ ' ₽','Оплачено без возвратов')] %}
+{% for n,label in [(c.stats.visitors,'Уникальные запуски'),(c.stats.invoices,'Счета'),(c.stats.fulfilled,'Исполнено'),(c.stats.held,'Места в резерве'),(c.stats.refunded,'С возвратом'),(((c.stats.revenue_kopecks/100)|ru_money) ~ ' ₽','Оплачено без возвратов')] %}
 <div><strong>{{ n }}</strong><small>{{ label }}</small></div>{% endfor %}
 </div>
-<p class="text-muted">Новых ключей: {{ c.stats.fulfilled_new_keys|default(0) }} · Продлений: {{ c.stats.fulfilled_renewals|default(0) }}{% if c.stats.conversion is defined and c.stats.conversion is not none %} · Конверсия: {{ c.stats.conversion }}%{% endif %}</p>
+<p class="text-muted">Новых ключей: {{ c.stats.fulfilled_new_keys|default(0) }} · Продлений: {{ c.stats.fulfilled_renewals|default(0) }}{% if c.stats.conversion is defined and c.stats.conversion is not none %} · Конверсия: {{ c.stats.conversion|ru_number }}%{% endif %}</p>
 <small class="text-muted">Учитываются запуски ссылки в боте, а не все клики. Выручка — завершённые подтверждённые покупки без зарегистрированных возвратов. Частичные возвраты не включаются в сумму.</small>
 <div class="campaign-actions">
 {% if c.state=="draft" %}<a class="btn btn-secondary btn-sm" href="/campaigns?edit={{ c.id }}">Редактировать</a>{% endif %}
@@ -96,7 +96,7 @@
 <div class="campaign-actions"><button type="button" class="btn btn-secondary btn-sm campaign-copy" data-link="{{ s.link }}">Копировать ссылку</button>
 <a class="btn btn-secondary btn-sm" href="/broadcast?campaign_source={{ s.code }}">Подготовить рассылку</a></div>
 {% else %}<p><code>{{ s.code }}</code> · не активирован</p>{% endif %}
-<small>Запуски: {{ s.stats.visitors }} · счета: {{ s.stats.invoices }} · выдачи: {{ s.stats.fulfilled }} · оплаты без возвратов: {{ "%.2f"|format(s.stats.revenue_kopecks/100) }} ₽</small>
+<small>Запуски: {{ s.stats.visitors }} · счета: {{ s.stats.invoices }} · выдачи: {{ s.stats.fulfilled }} · оплаты без возвратов: {{ (s.stats.revenue_kopecks/100)|ru_money }} ₽</small>
 {% if c.state=="draft" %}<form method="post" action="/campaigns/{{ c.id }}/action" onsubmit="return confirm('Удалить этот источник?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ c.revision }}"><input type="hidden" name="source_code" value="{{ s.code }}"><input type="hidden" name="confirm" value="yes"><button type="submit" class="btn btn-secondary btn-sm" name="action" value="remove_source">Удалить источник</button></form>{% endif %}
 </div>{% else %}<p>Источников пока нет.</p>{% endfor %}
 {% if c.state=="draft" %}
@@ -111,7 +111,10 @@
 <script>
 (function(){
  const tariff=document.getElementById("tariff"),bonus=document.getElementById("bonus"),discount=document.getElementById("discount"),kind=document.getElementById("offer-type"),preview=document.getElementById("campaign-preview");
+ const scope=document.getElementById("allow-renewals");
+ const money=new Intl.NumberFormat("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
  function refresh(){
+  const scopeText=scope.value==="1"?" Покупка или продление ключа.":" Новый ключ.";
   const discounted=kind.value==="discount";
   document.getElementById("bonus-field").hidden=discounted;
   document.getElementById("discount-field").hidden=!discounted;
@@ -122,15 +125,15 @@
   if(discounted){
    const payable=Math.floor((base*(100-pct)+50)/100);
    preview.textContent=days>0&&Number.isInteger(pct)&&pct>=1&&pct<=90&&payable>0&&payable<base
-    ? "Предложение: "+days+" дней за "+(payable/100).toFixed(2)+" ₽ вместо "+(base/100).toFixed(2)+" ₽. Скидка "+pct+"%, экономия "+((base-payable)/100).toFixed(2)+" ₽. Новый ключ."
+    ? "Предложение: "+days+" дней за "+money.format(payable/100)+" ₽ вместо "+money.format(base/100)+" ₽. Скидка "+pct+"%, экономия "+money.format((base-payable)/100)+" ₽."+scopeText
     : "Выберите тариф и скидку для предпросмотра.";
   }else{
    preview.textContent=days>0&&Number.isInteger(extra)&&extra>0&&extra<=365&&days+extra<=3660
-    ? "Предложение: "+days+" + "+extra+" дней в подарок = "+(days+extra)+" дней за "+item.dataset.price+" ₽. Новый ключ."
+    ? "Предложение: "+days+" + "+extra+" дней в подарок = "+(days+extra)+" дней за "+money.format(base/100)+" ₽."+scopeText
     : "Выберите тариф и подарочные дни для предпросмотра.";
   }
  }
- tariff.addEventListener("change",refresh);bonus.addEventListener("input",refresh);discount.addEventListener("input",refresh);kind.addEventListener("change",refresh);refresh();
+ tariff.addEventListener("change",refresh);bonus.addEventListener("input",refresh);discount.addEventListener("input",refresh);kind.addEventListener("change",refresh);scope.addEventListener("change",refresh);refresh();
  for(const button of document.querySelectorAll(".campaign-copy")){
   button.addEventListener("click",async()=>{
    try{await navigator.clipboard.writeText(button.dataset.link);button.textContent="Скопировано";}

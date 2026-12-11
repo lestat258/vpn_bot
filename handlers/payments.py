@@ -518,17 +518,18 @@ async def back_to_renew_select(callback: types.CallbackQuery):
 # Campaign purchase is explicit: ordinary tariff buttons and automatic
 # ordinary renewal never applies marketing terms or consumes a saved promo code.
 def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
+    from admin_number_format import display_money
     rows=[]
     if offer and offer.get("available"):
-        label=(f"🎁 −{offer['discount_percent']}% · {offer['paid_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽"
-               if offer.get("discount_percent") else f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {rubles(offer['price_kopecks']):.2f} ₽")
+        label=(f"🎁 −{offer['discount_percent']}% · {offer['paid_days']} дн. за {display_money(rubles(offer['price_kopecks']))} ₽"
+               if offer.get("discount_percent") else f"🎁 {offer['paid_days']} + {offer['bonus_days']} дн. за {display_money(rubles(offer['price_kopecks']))} ₽")
         rows.append([types.InlineKeyboardButton(text="Купить новый ключ" if offer.get("allow_renewals") else label,
             callback_data=f"campaign_buy_{offer['source_code']}_{offer['tag']}")])
         if offer.get("allow_renewals"):
             rows.append([types.InlineKeyboardButton(text="🔄 Продлить действующий ключ",
                 callback_data=f"campaign_renew_{offer['source_code']}_{offer['tag']}")])
     if url:
-        rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {rubles(amount):.2f} ₽",url=url)])
+        rows.append([types.InlineKeyboardButton(text=f"💳 Оплатить {display_money(rubles(amount))} ₽",url=url)])
     if pending:
         rows.append([types.InlineKeyboardButton(text="Проверить акционный счёт",callback_data="campaign_check")])
     if offer and offer.get("promo_open"):
@@ -540,6 +541,7 @@ def _campaign_buttons(*,offer=None,url=None,amount=None,pending=False):
 
 
 async def show_campaign_offer(message,code):
+    from admin_number_format import display_money
     from marketing_checkout import visit
     from screen_navigation import render_command
     from manual_key_terms import limit_label,ip_limit_label
@@ -548,14 +550,16 @@ async def show_campaign_offer(message,code):
         if offer["available"]:
             from marketing_schema import percent,list_price
             discount=percent(offer)
-            terms=(f"Срок: {offer['paid_days']} дн.\nОбычная цена: {rubles(list_price(offer)):.2f} ₽\n"
-                   f"Скидка: {discount}% · Экономия: {rubles(list_price(offer)-offer['price_kopecks']):.2f} ₽\n"
+            terms=(f"Срок: {offer['paid_days']} дн.\nОбычная цена: {display_money(rubles(list_price(offer)))} ₽\n"
+                   f"Скидка: {discount}% · Экономия: {display_money(rubles(list_price(offer)-offer['price_kopecks']))} ₽\n"
                    if discount else f"Оплаченный период: {offer['paid_days']} дн.\nПодарочный период: +{offer['bonus_days']} дн.\n")
+            description=escape(offer["description"].strip())
+            description_block=description+"\n\n" if description else ""
             text=(f"🎁 <b>{escape(offer['title'])}</b>\n\n"
-                  f"{escape(offer['description'])}\n\n"
+                  f"{description_block}"
                   f"Тариф: {escape(offer['name'])}\n"
                   f"{terms}"
-                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {rubles(offer['price_kopecks']):.2f} ₽</b>\n"
+                  f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {display_money(rubles(offer['price_kopecks']))} ₽</b>\n"
                   f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
                   f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
                   +("Акция на покупку или продление ключа. " if offer.get("allow_renewals") else "Акция на новый отдельный ключ. ")
@@ -611,6 +615,7 @@ async def campaign_renew_select(callback:types.CallbackQuery):
 @router.callback_query(F.data.startswith("cr_"))
 @router.callback_query(F.data.startswith("campaign_buy_"))
 async def campaign_buy(callback:types.CallbackQuery):
+    from admin_number_format import display_money
     from marketing_checkout import create_checkout as create_campaign_checkout,CampaignBusy,CampaignConflict
     from payment_provider import get_yookassa_client
     if not _campaign_current(callback):
@@ -636,12 +641,12 @@ async def campaign_buy(callback:types.CallbackQuery):
             request_key(callback.bot.id,callback.id),callback.from_user.id,code,tag,username,subscription_id=subscription_id)
         from marketing_schema import percent,list_price
         discount=percent(row)
-        terms=(f"Срок: {row['paid_days']} дн.\nОбычная цена: {rubles(list_price(row)):.2f} ₽\n"
-               f"Скидка: {discount}% · Экономия: {rubles(list_price(row)-row['price_kopecks']):.2f} ₽\n"
+        terms=(f"Срок: {row['paid_days']} дн.\nОбычная цена: {display_money(rubles(list_price(row)))} ₽\n"
+               f"Скидка: {discount}% · Экономия: {display_money(rubles(list_price(row)-row['price_kopecks']))} ₽\n"
                if discount else f"Оплаченный период: {row['paid_days']} дн.\nПодарочный период: +{row['bonus_days']} дн.\n")
         text=(f"🎁 <b>Акционный счёт</b>\n\n"
               f"{terms}"
-              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {rubles(row['price_kopecks']):.2f} ₽</b>\n"
+              f"<b>Итого: {row['paid_days']+row['bonus_days']} дней за {display_money(rubles(row['price_kopecks']))} ₽</b>\n"
               +("Продление выбранного ключа.\n\n" if subscription_id is not None else "Новый отдельный ключ.\n\n")
               +"Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
               "Условия сохраняются, даже если акция завершится.")

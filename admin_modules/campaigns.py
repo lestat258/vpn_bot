@@ -10,6 +10,8 @@ from marketing_campaigns import (AUDIENCES, SOURCES, create, add_source, overvie
 
 campaigns_router=APIRouter(tags=["campaigns"])
 templates=Jinja2Templates(directory=TEMPLATE_DIR)
+from admin_number_format import register_number_filters
+register_number_filters(templates.env)
 csrf=Previews()
 
 def page(request,*,error=None,status=200,form=None,edit_id=None):
