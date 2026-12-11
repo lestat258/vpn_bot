@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>Корректировка баланса</h1><a class="btn btn-secondary" href="/users/{{ telegram_id }}">К профилю</a></div>
+<div class="card"><div class="card-body">
+<p>Пользователь: {{ telegram_id }}</p>
+<p class="text-muted">Это изменение внутреннего баланса. Не создаёт банковский платёж, возврат или чек.</p>
+{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+{% if plan %}
+<p>Баланс до: <strong>{{ (plan[2]/100)|ru_money }} ₽</strong></p><p>Изменение: <strong>{{ (plan[4]/100)|ru_money }} ₽</strong></p><p>Баланс после: <strong>{{ ((plan[2]+plan[4])/100)|ru_money }} ₽</strong></p>
+<form method="post" action="/users/{{ telegram_id }}/balance-adjust/confirm">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm_token" value="{{ confirm_token }}">
+<button class="btn btn-primary" type="submit" name="confirm" value="yes">Подтвердить изменение баланса</button> <button class="btn btn-secondary" type="submit" name="confirm" value="no">Отмена</button></form>
+{% else %}
+<form method="post" action="/users/{{ telegram_id }}/balance-adjust">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="form-group"><label for="balance-action">Операция</label><select class="form-control" id="balance-action" name="action"><option value="credit">Начисление</option><option value="withdraw">Списание</option></select></div>
+<div class="form-group"><label for="balance-amount">Сумма, ₽</label><input class="form-control" id="balance-amount" name="amount" inputmode="decimal" maxlength="24" required></div>
+<button class="btn btn-primary" type="submit">Предпросмотр</button></form>
+{% endif %}
+<a href="/analytics/balance/{{ telegram_id }}">История баланса</a>
+</div></div>
+{% endblock %}

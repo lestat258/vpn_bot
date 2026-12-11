@@ -6,7 +6,7 @@
 <p class="text-muted">Только записи локального журнала. Начальный остаток до введения журнала мог не сохраняться. Просмотр не корректирует остаток.</p>
 {% for r in operations %}
 <div style="padding:12px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere">
-<strong>{{ {'admin_credit':'Начисление администратором','admin_debit':'Списание администратором','deposit_credit':'Пополнение','deposit_refund':'Возврат пополнения','auto_renew_reserve':'Списание на автопродление','auto_renew_release':'Возврат резерва'}.get(r.kind,r.kind) }}</strong>
+<strong>{{ {'admin_credit':'Начисление администратором','admin_withdraw':'Списание администратором','deposit':'Пополнение','deposit_refund_adjust':'Корректировка возврата','auto_renew_reserve':'Списание на автопродление','auto_renew_refund':'Возврат резерва'}.get(r.kind,r.kind) }}</strong>
 <div>{{ r.before|ru_money }} ₽ → {{ r.after|ru_money }} ₽ ({{ r.delta|ru_money }} ₽)</div>
 <div class="text-muted">{{ r.when }} · дата журнала</div>
 </div>
