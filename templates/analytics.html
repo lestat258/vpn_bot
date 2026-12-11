@@ -103,6 +103,16 @@
     </div>
 </div>
 {% endif %}
+{% if retention is defined %}
+<div class="card"><div class="card-header">Динамика удержания · наблюдения</div><div class="card-body">
+<p class="text-muted">Ежедневные снимки незаблокированных ранее плативших клиентов. Утрата ключа — переход между соседними наблюдениями, а не окончательный уход клиента. Пропущенные дни и исключённые из аудитории клиенты не считаются оттоком.</p>
+{% if retention %}
+<div style="overflow-x:auto"><table class="table"><thead><tr><th>Дата МСК</th><th>С ключом</th><th>Потеряли ключ</th><th>Вернулись</th><th>Доля потерь</th></tr></thead><tbody>
+{% for r in retention|reverse %}<tr><td>{{ r.day|display_date }}</td><td>{{ r.active|ru_number }}</td><td>{{ r.lost|ru_number }}</td><td>{{ r.reactivated|ru_number }}</td><td>{{ r.rate|ru_number }}{% if r.rate is not none %}%{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p>Наблюдения ещё не накоплены. История начнётся после включения обновления.</p>{% endif %}
+</div></div>
+{% endif %}
 {% if financial_control is defined %}
 <div class="card">
     <div class="card-header">Финансовый контроль · локальная сверка</div>

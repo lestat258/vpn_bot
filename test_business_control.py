@@ -79,6 +79,32 @@ class BusinessControlTests(unittest.TestCase):
         self.db.execute("UPDATE balance_operations SET after_kopecks='broken' WHERE operation_id='b'")
         self.assertEqual(list(balance_rows(self.db))[1][-1],"balance_mismatch")
 
+    def test_observed_retention_no_backfill_no_duplicate_and_no_gap_inference(self):
+        from retention_history import capture,report
+        from datetime import datetime,timezone
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"data.db"
+            with sqlite3.connect(path) as db:
+                self.db.backup(db)
+            def stamp(day):
+                return datetime(2026,12,day,0,tzinfo=timezone.utc)
+            self.assertTrue(capture(path,now=stamp(1)))
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE subscriptions SET is_active=0 WHERE telegram_id=1")
+                db.execute("UPDATE subscriptions SET end_date='2099-12-01' WHERE telegram_id=2")
+            self.assertFalse(capture(path,now=stamp(1)))
+            self.assertTrue(capture(path,now=stamp(2)))
+            self.assertTrue(capture(path,now=stamp(4)))
+            with sqlite3.connect(path) as db:
+                rows=report(db,date(2026,12,1),date(2026,12,4))
+                self.assertEqual([r["day"] for r in rows],["2026-12-01","2026-12-02","2026-12-04"])
+                self.assertIsNone(rows[0]["lost"])
+                self.assertEqual((rows[1]["lost"],rows[1]["reactivated"],rows[1]["rate"]),(1,1,100))
+                self.assertIsNone(rows[2]["lost"])
+                self.assertEqual(db.execute("SELECT count(*) FROM retention_observations").fetchone()[0],3)
+
     def test_missing_optional_history_not_guessed(self):
         self.db.execute("DROP TABLE purchase_admin_outbox")
         self.db.execute("DROP TABLE balance_deposit_orders")

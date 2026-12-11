@@ -81,7 +81,10 @@ def classify(p,data):
     elif p.get("refund_state") in (None,"none") and refunded==0:
         result.update(state="match",reason="Оплата и отсутствие возврата подтверждены")
     elif p.get("refund_state")=="full_done" and refunded==money(p["amount_rub"]):
-        result.update(state="match",reason="Полный возврат подтверждён")
+        if p["tariff_id"]==0 and p["settled_kopecks"]!=kopecks(refunded):
+            result["reason"]="Полный возврат есть, корректировка баланса не подтверждена"
+        else:
+            result.update(state="match",reason="Полный возврат подтверждён")
     elif p.get("refund_state")=="partial_review":
         if refunded is not None and 0<refunded<money(p["amount_rub"]) and p.get("local_refund_kopecks")==kopecks(refunded):
             result["reason"]="Сумма частичного возврата подтверждена; последствия требуют проверки"
