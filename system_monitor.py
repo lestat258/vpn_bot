@@ -42,7 +42,7 @@ def init_tables(db):
 def classify(key, value):
     if key.startswith("routecanary:"):
         return ("good" if isinstance(value,str) and value.startswith("HTTPS 204 · ") else
-                "bad" if value=="Проверка не прошла" else "unknown")
+                "bad" if isinstance(value,str) and (value=="Проверка не прошла" or value.startswith("Медленный контрольный запрос · ")) else "unknown")
     if key.startswith("watchdog:"):
         return {"Работает":"good","Не работает":"bad","Просрочено":"bad"}.get(value,"unknown")
     if key.startswith("panel:"):

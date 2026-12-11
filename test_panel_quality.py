@@ -128,3 +128,30 @@ class QualityTests(unittest.TestCase):
         self.assertFalse(history(self.path,now=400)["states"][0]["active"])
         record_cycle(self.path,{},now=460,canary_keys=set())
         self.assertEqual(history(self.path,now=460)["states"],[])
+
+
+    def test_canary_slow_only_with_healthy_reference(self):
+        import asyncio
+        from route_canary import sample
+        from system_monitor import classify
+        env={"VPN4US_CANARY_URL":"https://example.invalid/health","VPN4US_CANARY_ROUTES":'[{"name":"DE","port":18081,"max_ms":500}]'}
+        async def probe(url,port=None):
+            return ("ok",800 if port else 50)
+        rows=asyncio.run(sample(env=env,probe=probe))
+        key,(label,value)=next(iter(rows.items()))
+        self.assertEqual(classify(key,value),"bad")
+        async def slow_both(url,port=None):
+            return ("ok",800)
+        rows=asyncio.run(sample(env=env,probe=slow_both))
+        self.assertEqual(classify(key,rows[key][1]),"unknown")
+
+    def test_capacity_never_interprets_unknown_as_zero(self):
+        from capacity_review import review
+        result=dict(cards=[dict(id=0,name="panel",state="API доступен",cpu=0,memory=None,disk=90,online=None,registered=1)],nodes_known=True)
+        save(self.path,self.row,result,6000)
+        row=review(self.path,now=6000)[0]
+        self.assertEqual(row["alerts"],["disk"])
+        self.assertEqual(row["unknown"],["memory"])
+        self.assertEqual(row["cpu"],0)
+        self.assertIsNone(row["online"])
+        self.assertEqual(review(self.path,now=6200)[0]["status"],"unknown")
