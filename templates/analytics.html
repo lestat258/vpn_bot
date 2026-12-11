@@ -155,7 +155,7 @@
                         <span style="color: var(--text-secondary);">{{ tariff[0] }}</span>
                         <span style="font-weight: 600;">
                             {{ tariff[1]|ru_number }}
-                            <span style="color: var(--text-muted); font-weight: 400;">подписок</span>
+                            <span style="color: var(--text-muted); font-weight: 400;">{{ 'подписок' if 11 <= tariff[1] % 100 <= 14 else 'подписка' if tariff[1] % 10 == 1 else 'подписки' if 2 <= tariff[1] % 10 <= 4 else 'подписок' }}</span>
                         </span>
                     </div>
                 {% endfor %}

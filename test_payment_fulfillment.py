@@ -149,7 +149,8 @@ class PaymentFulfillmentTests(unittest.IsolatedAsyncioTestCase):
                 return result
         vpn=MoscowVpn(existing_id=8)
         self.assertTrue(await self.run_payment("new1",self.payload("new1"),vpn))
-        self.assertIn("10.01.2027 00:22 МСК",self.messages[0][1])
+        self.assertIn("10.01.2027",self.messages[0][1])
+        self.assertNotIn("00:22",self.messages[0][1])
         self.assertEqual(vpn.create_count,1)
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT end_date FROM subscriptions WHERE id=8").fetchone()[0],end)

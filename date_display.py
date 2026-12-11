@@ -76,9 +76,10 @@ def subscription_display_end(path,subscription_id,value):
     return value
 
 
-def display_subscription_expiry(path,subscription_id,value,default="Неизвестно"):
+def display_subscription_expiry(path,subscription_id,value,default="Неизвестно",*,with_time=False):
+    """Date-only customer presentation; precise time is available explicitly."""
     normalized=subscription_display_end(path,subscription_id,value)
-    if isinstance(normalized,str) and len(normalized)>10:
+    if with_time and isinstance(normalized,str) and len(normalized)>10:
         try:
             if datetime.fromisoformat(normalized).tzinfo is not None:
                 return display_date(normalized,default,with_time=True)+" МСК"

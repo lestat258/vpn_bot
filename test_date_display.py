@@ -55,9 +55,10 @@ class SubscriptionExpiryDisplayTests(unittest.TestCase):
     def test_exact_expiry_utc_and_moscow_show_same_instant(self):
         from date_display import display_subscription_expiry
         for sid,raw in ((1,self.utc_end),(2,self.msk_end)):
-            self.assertEqual(display_subscription_expiry(self.path,sid,raw),"10.01.2027 00:22 МСК")
-        self.assertEqual(display_subscription_expiry(self.path,99,"2027-01-09T21:22:33Z"),"10.01.2027 00:22 МСК")
-        self.assertEqual(display_subscription_expiry(self.path,99,"2027-01-10T00:22:33+03:00"),"10.01.2027 00:22 МСК")
+            self.assertEqual(display_subscription_expiry(self.path,sid,raw),"10.01.2027")
+        self.assertEqual(display_subscription_expiry(self.path,99,"2027-01-09T21:22:33Z"),"10.01.2027")
+        self.assertEqual(display_subscription_expiry(self.path,99,"2027-01-10T00:22:33+03:00"),"10.01.2027")
+        self.assertEqual(display_subscription_expiry(self.path,99,"2027-01-09T21:22:33Z",with_time=True),"10.01.2027 00:22 МСК")
 
     def test_unknown_or_stale_evidence_no_false_shift(self):
         from date_display import display_subscription_expiry
@@ -79,7 +80,7 @@ class SubscriptionExpiryDisplayTests(unittest.TestCase):
     def test_read_only_no_file_creation_or_database_changes(self):
         from date_display import display_subscription_expiry
         before=self.path.read_bytes()
-        self.assertEqual(display_subscription_expiry(self.path,1,self.utc_end),"10.01.2027 00:22 МСК")
+        self.assertEqual(display_subscription_expiry(self.path,1,self.utc_end),"10.01.2027")
         self.assertEqual(self.path.read_bytes(),before)
         absent=self.path.with_name("absent.db")
         self.assertEqual(display_subscription_expiry(absent,1,self.utc_end),"09.01.2027")

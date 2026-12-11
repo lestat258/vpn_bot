@@ -62,12 +62,13 @@
 <p class="text-muted">Фильтры прошлых покупок используют локальные оплаченные заказы, без пополнений баланса. Заблокированные исключены.</p>
 <div class="form-group"><label for="broadcast-scheduled">Время отправки (МСК, UTC+3)</label>
 <input id="broadcast-scheduled" type="datetime-local" class="form-control" name="scheduled" value="{{ scheduled|default('') }}">
+<button id="broadcast-clear-scheduled" type="button" class="btn btn-secondary btn-sm mt-2">Сбросить дату и время</button>
 <p class="text-muted">Оставьте пустым для немедленной отправки. Планирование до 90 дней.</p></div>
 <button type="submit" class="btn btn-primary">Предпросмотр и подсчёт</button>
 </form>
 </div></div>
 {% if preview %}
-<div class="card">
+<div id="broadcast-confirm-preview" class="card">
 <div class="card-header">Подтвердите отправку</div>
 <div class="card-body">
 <p><strong>{{ preview.label }}</strong> · {{ preview.count|ru_number }} получателей</p>
@@ -117,6 +118,14 @@ document.querySelectorAll('[data-referral-button]').forEach(button=>button.addEv
     document.getElementById('broadcast-button-url').value=button.dataset.referralButton;
     document.getElementById('broadcast-button-label').value=button.dataset.label;
 }));
+const scheduleInput=document.getElementById('broadcast-scheduled');
+document.getElementById('broadcast-clear-scheduled').addEventListener('click',()=>{
+    scheduleInput.value='';
+    scheduleInput.dispatchEvent(new Event('input',{bubbles:true}));
+    scheduleInput.dispatchEvent(new Event('change',{bubbles:true}));
+    const confirmation=document.getElementById('broadcast-confirm-preview');
+    if(confirmation) confirmation.style.display='none';
+});
 const filter=document.getElementById('broadcast-filter'), idField=document.getElementById('broadcast-id-field');
 function updateBroadcastIds(){idField.hidden=filter.value!=='individual';document.getElementById('broadcast-ids').required=filter.value==='individual';}
 filter.addEventListener('change',updateBroadcastIds);updateBroadcastIds();
