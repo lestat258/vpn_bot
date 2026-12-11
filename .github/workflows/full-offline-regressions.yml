@@ -52,3 +52,13 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Verify signed TEST release lifecycle in temporary fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          testdir=$(mktemp -d)
+          trap 'rm -rf "$testdir"' EXIT
+          mkdir -p "$testdir/data"
+          env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" VPN4US_PAYMENT_MODE=test PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m unittest -v test_release_control test_release_download test_release_completion
