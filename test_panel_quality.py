@@ -91,3 +91,40 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(dict(evaluate(key,(8,),0,payload,rows,1000)["checks"])["Привязки совпадают с БД"],"review")
         self.assertEqual(evaluate(key,(7,),0,payload,[dict(rows[0],settings=dict(clients=[]))],1000)["state"],"review")
         self.assertEqual(evaluate(key,(7,),0,None,rows,1000)["state"],"unavailable")
+
+
+    def test_canary_config_and_reference_failure(self):
+        import asyncio
+        from route_canary import configuration,sample
+        env={"VPN4US_CANARY_URL":"https://example.invalid/health","VPN4US_CANARY_ROUTES":'[{"name":"DE","port":18081},{"name":"NL","port":18082}]'}
+        self.assertEqual(configuration({}),(None,[]))
+        calls=[]
+        async def probe(url,port=None):
+            calls.append(port)
+            return ("ok",25) if port==18081 else ("failed",None)
+        results=asyncio.run(sample(env=env,probe=probe))
+        self.assertEqual(set(calls),{None,18081,18082})
+        self.assertEqual([v[1] for v in results.values()],["HTTPS 204 · 25 мс","Не подтверждён"])
+        async def direct_ok(url,port=None):
+            return ("ok",10) if port is None else ("failed",None)
+        self.assertEqual([v[1] for v in asyncio.run(sample(env=env,probe=direct_ok)).values()],["Проверка не прошла"]*2)
+        for url in ("http://example.invalid/health","https://user:pass@example.invalid/","https://example.invalid/?secret=x"):
+            with self.assertRaises(ValueError):
+                configuration(dict(env,VPN4US_CANARY_URL=url))
+
+    def test_canary_incident_debounce_and_removal(self):
+        from system_monitor import record_cycle,history
+        k="routecanary:abc"
+        def cycle(t,v):
+            record_cycle(self.path,{k:("Контрольный туннель · DE",v)},now=t,canary_keys={k})
+        cycle(100,"Проверка не прошла")
+        cycle(160,"Проверка не прошла")
+        cycle(220,"Проверка не прошла")
+        self.assertTrue(history(self.path,now=220)["states"][0]["active"])
+        cycle(280,"Не подтверждён")
+        cycle(340,"HTTPS 204 · 25 мс")
+        self.assertTrue(history(self.path,now=340)["states"][0]["active"])
+        cycle(400,"HTTPS 204 · 25 мс")
+        self.assertFalse(history(self.path,now=400)["states"][0]["active"])
+        record_cycle(self.path,{},now=460,canary_keys=set())
+        self.assertEqual(history(self.path,now=460)["states"],[])

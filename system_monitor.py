@@ -40,6 +40,9 @@ def init_tables(db):
 
 
 def classify(key, value):
+    if key.startswith("routecanary:"):
+        return ("good" if isinstance(value,str) and value.startswith("HTTPS 204 · ") else
+                "bad" if value=="Проверка не прошла" else "unknown")
     if key.startswith("watchdog:"):
         return {"Работает":"good","Не работает":"bad","Просрочено":"bad"}.get(value,"unknown")
     if key.startswith("panel:"):
@@ -59,7 +62,7 @@ def classify(key, value):
     return "neutral"
 
 
-def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat=True):
+def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat=True, canary_keys=None):
     """A transaction records state and event atomically. Unknown never recovers."""
     with transaction(path) as db:
         init_tables(db)
@@ -78,7 +81,7 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
                 bad_count += 1
                 good_count = 0
                 metric = key.rsplit(":", 1)[-1]
-                threshold = (bad_count >= 3 if key.startswith(("panel:","watchdog:")) else
+                threshold = (bad_count >= 3 if key.startswith(("panel:","watchdog:","routecanary:")) else
                              True if metric == "disk" else now-bad_since >= 300)
                 if not active and threshold:
                     active,kind = True,"opened"
@@ -93,7 +96,7 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
                     active,kind = False,"recovered"
             else:
                 bad_since,bad_count,good_count = None,0,0
-            display = (str(value) if key.startswith(("panel:","watchdog:")) else
+            display = (str(value) if key.startswith(("panel:","watchdog:","routecanary:")) else
                        f"{value:.1f}%" if status != "unknown" else "Нет данных")
             db.execute("""INSERT INTO system_monitor_state(key,label,active,bad_since,bad_count,good_count,checked_at,value)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
@@ -111,6 +114,13 @@ def record_cycle(path, observations, *, now, checked_keys=None, update_heartbeat
                     if row["active"]:
                         db.execute("INSERT INTO system_monitor_events(key,label,kind,value,occurred_at,delivery) VALUES (?,?,?,?,?,'not_required')",
                                    (row["key"],row["label"],"removed","Исключён из мониторинга",now))
+                    db.execute("DELETE FROM system_monitor_state WHERE key=?",(row["key"],))
+        if canary_keys is not None:
+            for row in db.execute("SELECT key,label,active FROM system_monitor_state WHERE key LIKE 'routecanary:%'").fetchall():
+                if row["key"] not in canary_keys:
+                    if row["active"]:
+                        db.execute("INSERT INTO system_monitor_events(key,label,kind,value,occurred_at,delivery) VALUES (?,?,?,?,?,'not_required')",
+                            (row["key"],row["label"],"removed","Исключён из мониторинга",now))
                     db.execute("DELETE FROM system_monitor_state WHERE key=?",(row["key"],))
         if update_heartbeat:
             db.execute("INSERT INTO system_monitor_heartbeat(id,checked_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at",(now,))
@@ -266,7 +276,19 @@ async def monitor_worker(path, *, panel_probe=None):
             LOG.warning("Retention snapshot unavailable: %s",type(exc).__name__)
         try:
             previous,obs,keys=await sample(path,previous,panel_probe=panel_probe)
-            await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys)
+            from route_canary import sample as sample_canaries
+            canary_keys=None
+            try:
+                canaries=await sample_canaries()
+                canary_keys=set(canaries)
+                obs.update(canaries)
+            except Exception as exc:
+                LOG.warning("Canary configuration or probe unavailable: %s",type(exc).__name__)
+                with closing(read_db(path)) as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_monitor_state'").fetchone():
+                        for row in db.execute("SELECT key,label FROM system_monitor_state WHERE key LIKE 'routecanary:%'"):
+                            obs[row["key"]]=(row["label"],"Не подтверждён")
+            await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys,canary_keys=canary_keys)
         except Exception as exc:
             previous=None
             LOG.error("Monitor sample failed: %s",type(exc).__name__)

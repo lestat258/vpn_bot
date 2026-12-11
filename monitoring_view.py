@@ -34,6 +34,8 @@ def identity(key,label):
     parts=key.split(":")
     if key in METRICS:
         return "local","Сервер админки",METRICS[key],0
+    if key.startswith("routecanary:"):
+        return "canary:"+key.split(":",1)[1],label.partition(" · ")[2] or label,"Контрольный HTTPS через туннель",4
     if key.startswith("watchdog:"):
         if len(parts)==3 and parts[1] in ("service","restart"):
             name=SERVICES.get(parts[2],parts[2])
