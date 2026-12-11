@@ -83,3 +83,12 @@ async def operations_review(request:Request):
     from backup_verification import latest_evidence
     backup=await asyncio.to_thread(latest_evidence,DB)
     return templates.TemplateResponse("operations_review.html",{"request":request,"rows":rows,"backup":backup},headers=HEADERS)
+
+
+@dashboard_router.get("/monitoring/routes",response_class=HTMLResponse)
+async def monitoring_routes(request:Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303,headers=HEADERS)
+    from route_quality import report
+    data=await asyncio.to_thread(report,DB)
+    return templates.TemplateResponse("route_quality.html",{"request":request,"quality":data},headers=HEADERS)

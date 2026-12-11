@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+{% set labels={'ok':'HTTPS 204 получен','failed':'Проверка не прошла','unknown':'Не подтверждено'} %}
+{% set speed={'normal':'В пределах порога','slow':'Подтверждена задержка','unknown':'Задержка не подтверждена','not_configured':'Порог не задан'} %}
+<div class="page-header"><h1>Качество VPN-туннелей</h1><a href="/monitoring" class="btn btn-secondary">К мониторингу</a></div>
+<div class="card"><div class="card-body">
+{% if quality.configuration=='unobserved' %}<p>Фоновый цикл ещё не записал состояние контрольных подключений.</p>
+{% elif not quality.fresh %}<p>Нет свежего состояния контрольных подключений. Прошлые измерения не подтверждают текущую доступность.</p>
+{% elif quality.configuration=='disabled' %}<p>Контрольные подключения не настроены. Измерений VPN пока нет.</p>
+{% elif quality.configuration=='invalid' %}<p>Конфигурация или цикл контрольных подключений недоступны. Результат не подтверждён.</p>
+{% else %}<p>Контрольных подключений: {{ quality.routes|length }}</p>{% endif %}
+{% if quality.checked_at %}<p class="text-muted">Фоновое наблюдение: {{ quality.checked_at }} МСК</p>{% endif %}
+{% if quality.reference %}<p>Прямой контрольный запрос: {{ labels.get(quality.reference.state,'Нет данных') }}{% if quality.reference.elapsed_ms is not none %} · {{ quality.reference.elapsed_ms }} мс{% endif %}</p>{% endif %}
+<details><summary>Что измеряется</summary><p class="text-muted">HTTPS-запрос через отдельно настроенный локальный SOCKS-туннель. Успех подтверждает ответ контрольного HTTPS-сайта через заданный локальный прокси. Название маршрута задаётся администратором и не является независимым подтверждением страны выхода. Это не скорость скачивания, не пинг клиента и не проверка всех клиентских сетей. При отказе прямого контрольного запроса отказ туннеля считается неподтверждённым. Маршрутизация не меняется.</p></details>
+</div></div>
+{% for r in quality.routes %}
+<div class="card"><div class="card-header">{{ r.name }}</div><div class="card-body">
+{% if r.current %}<p><strong>{{ labels[r.current.state] }}</strong>{% if r.current.elapsed_ms is not none %} · {{ r.current.elapsed_ms }} мс{% endif %}</p>
+<p>{{ speed[r.current.quality] if r.current.state=='ok' else 'Нет подтверждённого времени ответа' }}</p>
+{% else %}<p>Нет свежего измерения</p>{% endif %}
+<p class="text-muted">Порог задержки: {{ r.threshold|string+' мс' if r.threshold is not none else 'Не задан' }} · Последнее измерение: {{ r.checked_at or 'Нет данных' }}{% if r.checked_at %} МСК{% endif %}</p>
+<div style="overflow-x:auto"><table class="table"><thead><tr><th>Показатель</th><th>1 час</th><th>24 часа</th></tr></thead><tbody>
+{% for key,label,unit in [('ok','Успешные',''),('failed','Подтверждённые отказы',''),('unknown','Не подтверждены',''),('missing','Пропущенные минуты',''),('coverage','Покрытие минут','%'),('success','Успех среди подтверждённых','%'),('median_ms','Медиана HTTPS',' мс'),('p95_ms','95-й процентиль HTTPS',' мс'),('slow','Подтверждённые задержки',''),('slow_unknown','Задержка не подтверждена',''),('reference_unknown','Прямой запрос не подтверждён','')] %}
+<tr><td>{{ label }}</td>{% for period in [r.hour,r.day] %}<td>{{ period[key]|ru_number }}{% if period[key] is not none %}{{ unit }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div></div></div>
+{% endfor %}
+<p class="text-muted">Хранение — 7 дней. Неизвестные и пропущенные измерения не являются успешными. При изменении конфигурации или ревизии контрольного профиля история текущего маршрута начинается отдельно.</p>
+{% endblock %}

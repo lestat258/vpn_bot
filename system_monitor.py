@@ -305,18 +305,25 @@ async def monitor_worker(path, *, panel_probe=None, worker_probe=None):
                 obs["opsbackup:archive"]=("Проверка зашифрованного архива","Нет данных")
             if worker_probe is not None:
                 obs.update(worker_probe())
-            from route_canary import sample as sample_canaries
+            from route_canary import collect as collect_canaries
+            from route_quality import record as record_route_quality
             canary_keys=None
             try:
-                canaries=await sample_canaries()
+                batch=await collect_canaries()
+                canaries=batch["observations"]
                 canary_keys=set(canaries)
                 obs.update(canaries)
             except Exception as exc:
+                batch=dict(configuration="invalid",routes=[],reference=None)
                 LOG.warning("Canary configuration or probe unavailable: %s",type(exc).__name__)
                 with closing(read_db(path)) as db:
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_monitor_state'").fetchone():
                         for row in db.execute("SELECT key,label FROM system_monitor_state WHERE key LIKE 'routecanary:%'"):
                             obs[row["key"]]=(row["label"],"Не подтверждён")
+            try:
+                await asyncio.to_thread(record_route_quality,path,batch,now=int(time.time()))
+            except Exception as exc:
+                LOG.warning("Route quality history unavailable: %s",type(exc).__name__)
             await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys,canary_keys=canary_keys)
         except Exception as exc:
             previous=None
