@@ -314,6 +314,9 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
             raise ValueError("Bonus renewal candidate changed")
         if (active,managed,blocked,server_active)!=(1,1,0,1):
             raise ValueError("Subscription or owner administratively unavailable")
+        if payment_id is not None:
+            from marketing_checkout import verify_renewal_target
+            verify_renewal_target(db,payment_id,owner,subscription_id)
         paid=paid_limits(db,payment_id,owner,tariff_id,paid_days) if payment_id is not None else None
         expected=tuple(r[0] for r in db.execute("""
             SELECT inbound_id FROM subscription_inbound_memberships
