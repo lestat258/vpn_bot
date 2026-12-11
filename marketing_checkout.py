@@ -339,11 +339,13 @@ def validate_fulfillment(path,payment_id,metadata,amount,duration):
 
 def verify_renewal_target(db,payment_id,owner,sid):
     """Call under the subscription lock before a paid write."""
-    row=_payment_row(db,payment_id)
+    if not exists(db,TABLE):
+        return
+    row=db.execute("SELECT checkout_id,telegram_id FROM marketing_claims WHERE payment_id=?",(payment_id,)).fetchone()
     if row is None:
         return
     from marketing_renewal_target import verify_live_target
-    if row["telegram_id"]!=owner or verify_live_target(db,row["checkout_id"],owner)!=sid:
+    if row[1]!=owner or verify_live_target(db,row[0],owner)!=sid:
         raise CampaignConflict("Акционный ключ изменился; требуется сверка")
 
 
