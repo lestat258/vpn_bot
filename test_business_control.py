@@ -1,0 +1,64 @@
+import sqlite3
+import unittest
+from datetime import date
+from business_control import sales,control
+
+
+class BusinessControlTests(unittest.TestCase):
+    def setUp(self):
+        self.db=sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE users(telegram_id INTEGER PRIMARY KEY,balance REAL,is_blocked INTEGER);
+            INSERT INTO users VALUES(1,2.50,0),(2,0,0),(3,4,0);
+            CREATE TABLE subscriptions(telegram_id INTEGER,is_active INTEGER,end_date TEXT);
+            INSERT INTO subscriptions VALUES(1,1,'2099-12-01'),(2,1,'2000-01-01');
+            CREATE TABLE payments(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,tariff_id INTEGER,
+                amount_rub REAL,status TEXT,created_at TEXT);
+            INSERT INTO payments VALUES('new',1,1,100,'paid','2026-12-01 10:00:00'),
+                ('renew',1,1,150,'paid','2026-12-01 11:00:00'),
+                ('old',2,1,90,'paid','2026-12-01 12:00:00'),
+                ('refund',2,1,120,'paid','2026-12-01 13:00:00'),
+                ('deposit',1,0,50,'paid','2026-12-01 14:00:00'),
+                ('pending',1,1,10,'pending','2026-12-01 15:00:00');
+            CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,payment_state TEXT,
+                vpn_state TEXT,is_legacy INTEGER,refund_state TEXT,subscription_id INTEGER,tax_state TEXT);
+            INSERT INTO payment_processing VALUES('new','verified','done',0,'none',1,'done'),
+                ('renew','verified','done',0,'none',1,'done'),('refund','verified','done',0,'partial_review',2,'done'),
+                ('deposit','verified','done',0,'none',NULL,'skipped'),
+                ('pending','verified','needs_review',0,'none',NULL,'needs_review');
+            CREATE TABLE purchase_admin_outbox(payment_id TEXT PRIMARY KEY,owner INTEGER,tariff_id INTEGER,
+                amount_kopecks INTEGER,action TEXT,subscription_id INTEGER);
+            INSERT INTO purchase_admin_outbox VALUES('new',1,1,10000,'new_key',1),('renew',1,1,15000,'renew',1),
+                ('refund',2,1,12000,'new_key',2);
+            CREATE TABLE balance_deposit_orders(payment_id TEXT PRIMARY KEY,telegram_id INTEGER,amount_kopecks INTEGER,refunded_kopecks INTEGER);
+            INSERT INTO balance_deposit_orders VALUES('deposit',1,5000,0);
+            CREATE TABLE balance_operations(operation_id TEXT PRIMARY KEY,telegram_id INTEGER,kind TEXT,
+                before_kopecks INTEGER,delta_kopecks INTEGER,after_kopecks INTEGER);
+            INSERT INTO balance_operations VALUES('a',1,'admin_credit',0,200,200),('b',2,'admin_credit',0,0,0);
+        """)
+
+    def test_sales_separate_unknown_and_deposits(self):
+        r=sales(self.db,date(2026,12,1),date(2026,12,1))
+        self.assertEqual((r["new_keys"],r["renewals"],r["unknown"]),(1,1,1))
+        self.assertEqual((r["direct_rub"],r["historical_rub"],r["deposit_rub"]),(250,90,50))
+        self.assertEqual((r["paid_users"],r["without_active_key"]),(2,1))
+
+    def test_control_is_read_only(self):
+        before=self.db.total_changes
+        r=control(self.db)
+        self.assertEqual((r["vpn_review"],r["tax_review"],r["refund_review"]),(1,1,1))
+        self.assertEqual(r["balance_rub"],6.5)
+        self.assertEqual((r["balance_mismatch"],r["balance_without_history"]),(1,1))
+        self.assertEqual(self.db.total_changes,before)
+
+    def test_missing_optional_history_not_guessed(self):
+        self.db.execute("DROP TABLE purchase_admin_outbox")
+        self.db.execute("DROP TABLE balance_deposit_orders")
+        r=sales(self.db,date(2026,12,1),date(2026,12,1))
+        self.assertEqual((r["new_keys"],r["renewals"],r["unknown"]),(0,0,3))
+        self.assertIsNone(r["deposit_rub"])
+
+
+if __name__=="__main__":
+    unittest.main()
