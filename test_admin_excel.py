@@ -43,7 +43,7 @@ class ExcelAndPeriods(unittest.TestCase):
                 db.execute("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?)",(i,str(i),9000000000000000001,1,amount,status,when,origin))
                 db.execute("INSERT INTO payment_processing VALUES(?,0,'verified','done','skipped',?,1,NULL,NULL)",(str(i),refund))
     def test_analytics_report_and_customer_detail(self):
-        from admin_modules.analytics import detail_data,balance_history
+        from business_reports import detail_data,balance_history
         with sqlite3.connect(self.path) as db:
             db.executescript("""
               CREATE TABLE balance_operations(operation_id TEXT PRIMARY KEY,telegram_id INTEGER,kind TEXT,

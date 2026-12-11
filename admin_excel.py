@@ -163,7 +163,7 @@ def full_report(path):
 
 
 def analytics_report(path,period="month",*,today=None):
-    from admin_modules.analytics import analytics_data
+    from business_reports import analytics_data
     data=analytics_data(Path(path),period,today=today)
     def val(value):
         from decimal import Decimal
