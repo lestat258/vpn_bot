@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from balance_ledger import kopecks,rubles
-from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer
+from marketing_schema import CAMPAIGNS,upgrade,percent,list_price,discounted_price,validate_offer,allows_renewals
 
 MSK=ZoneInfo("Europe/Moscow")
 AUDIENCES={"all":"Все пользователи","new":"Без оплаченных покупок","existing":"Ранее оплачивавшие"}
@@ -72,7 +72,7 @@ def terms(start,end):
     return tuple(datetime.combine(d,time.min,MSK).astimezone(timezone.utc).isoformat()
                  for d in (a,b+timedelta(days=1)))
 
-def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0",offer_type=""):
+def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience,max_uses="",discount_percent="0",offer_type="",allow_renewals="0"):
     title=clean(title,80)
     if "\n" in title:
         raise ValueError("Название должно быть одной строкой")
@@ -86,6 +86,7 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
         bonus_days=number(bonus_days or "0",0,0)
     else:
         bonus_days=number(bonus_days,1,365)
+    renewals=number(allow_renewals or "0",0,1)
     if audience not in AUDIENCES:
         raise ValueError("Неизвестная аудитория")
     limit=None if max_uses=="" else number(max_uses,1,100000)
@@ -98,12 +99,12 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
     except (ValueError,TypeError):
         raise ValueError("Выберите действующий платный тариф") from None
     effective=discounted_price(price,discount) if discount else price
-    return (title,description,starts,ends,tariff_id,effective,t["duration_days"],bonus_days,audience,limit,discount,price if discount else None)
+    return (title,description,starts,ends,tariff_id,effective,t["duration_days"],bonus_days,audience,limit,discount,price if discount else None,renewals)
 
 
 def _insert(db,values):
     return db.execute("""INSERT INTO marketing_campaigns(title,description,starts_at,ends_at,tariff_id,
-        price_kopecks,paid_days,bonus_days,audience,max_uses,discount_percent,list_price_kopecks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
+        price_kopecks,paid_days,bonus_days,audience,max_uses,discount_percent,list_price_kopecks,allow_renewals) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",values).lastrowid
 
 
 def create(path,**fields):
@@ -120,6 +121,8 @@ def revision(row):
     values=[row["id"],row["state"],*(row[k] for k in FIELDS)]
     if percent(row):
         values.extend((percent(row),list_price(row)))
+    if allows_renewals(row):
+        values.append("renewals_enabled")
     return hashlib.sha256(json.dumps(values,
         ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
@@ -142,7 +145,7 @@ def edit(path,campaign_id,expected,**fields):
             raise ValueError("Редактировать можно только черновик")
         values=_draft_values(db,**fields)
         db.execute("""UPDATE marketing_campaigns SET title=?,description=?,starts_at=?,ends_at=?,tariff_id=?,
-            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=?,discount_percent=?,list_price_kopecks=? WHERE id=?""",(*values,campaign_id))
+            price_kopecks=?,paid_days=?,bonus_days=?,audience=?,max_uses=?,discount_percent=?,list_price_kopecks=?,allow_renewals=? WHERE id=?""",(*values,campaign_id))
 
 
 def duplicate(path,campaign_id,expected):
@@ -151,7 +154,7 @@ def duplicate(path,campaign_id,expected):
         row=_current(db,campaign_id,expected)
         # Snapshot is preserved until the copy is explicitly edited. Sources
         # and claims are never cloned; old links must not change meaning.
-        values=[row[k] for k in FIELDS]+[percent(row),list_price(row) if percent(row) else None]
+        values=[row[k] for k in FIELDS]+[percent(row),list_price(row) if percent(row) else None,int(allows_renewals(row))]
         values[0]=row["title"][:70]+" (копия)"
         return _insert(db,values)
 
@@ -298,6 +301,7 @@ def overview(path):
         campaigns=[]
         for row in db.execute("SELECT * FROM marketing_campaigns ORDER BY id DESC LIMIT 100"):
             c=dict(row)
+            c["allow_renewals"]=int(allows_renewals(row))
             c["discount_percent"]=percent(row)
             c["list_price_kopecks"]=list_price(row)
             c["start_display"]=datetime.fromisoformat(c["starts_at"]).astimezone(MSK).strftime("%d.%m.%Y")
@@ -367,7 +371,7 @@ def broadcast_prefill(path,code):
         message=(f"🎁 <b>{escape(row['title'])}</b>\n\n"
                  f"{escape(row['description'])}\n\n"
                  f"{terms_text}\n"
-                 f"Новый ключ. Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
+                 f"{'Новый ключ или продление.' if allows_renewals(row) else 'Новый ключ.'} Акция {start}–{end} (МСК). Одно участие, промокоды не суммируются.")
         return {"message":message,"button":("Участвовать в акции",f"https://t.me/{username}?start={code}"),
                 "kind":{"all":"all","new":"never","existing":"paid"}[row["audience"]],
                 "notice":"Черновик рассылки по акции. Проверьте получателей и время отправки. Отправка только после подтверждения; условия проверяются при открытии ссылки."}
