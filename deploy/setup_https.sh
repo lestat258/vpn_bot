@@ -174,7 +174,6 @@ $listen_tls_v6
         proxy_pass http://127.0.0.1:8081;
     }
     location / {
-        client_max_body_size 6m;
         proxy_pass http://127.0.0.1:8000;
     }
 }
