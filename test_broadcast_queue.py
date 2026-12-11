@@ -148,6 +148,48 @@ class BroadcastQueueTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             q.record(self.path,bid,uid,"sent",None,103)
 
+    def test_cancelled_template_preserves_all_fields_and_new_job_is_independent(self):
+        message="<b>Новость</b> {referral_link}"
+        photo=b"jpeg"
+        button=("Поделиться","{referral_share}")
+        ids="1, 2"
+        bid=q.enqueue(self.path,message,"individual",ids,(1,2),photo,button,due_at=200,now=100)
+        q.cancel(self.path,bid,110)
+        before=self.path.read_bytes()
+        saved=q.repeat_content(self.path,bid)
+        self.assertEqual(saved,dict(message=message,photo=photo,button=button,kind="individual",ids=ids,legacy=False))
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertIsNone(q.next_job(self.path,200))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=2")
+        with self.assertRaises(ValueError):
+            q.enqueue(self.path,message,"individual",ids,(1,2),photo,button,now=201)
+        fresh=q.enqueue(self.path,message,"individual",ids,(1,),photo,button,now=201)
+        self.assertNotEqual(bid,fresh)
+        self.assertEqual(self.states(bid),{1:"skipped",2:"skipped"})
+        self.assertEqual(self.states(fresh),{1:"pending"})
+        self.assertEqual(q.next_job(self.path,201)[0],fresh)
+
+    def test_cancelled_photo_only_and_legacy_erased_media(self):
+        bid=q.enqueue(self.path,"","individual","1",(1,),photo=b"jpeg",now=100)
+        q.cancel(self.path,bid,110)
+        self.assertEqual(q.repeat_content(self.path,bid)["photo"],b"jpeg")
+        self.assertEqual(q.repeat_content(self.path,bid)["message"],"")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE broadcast_queue_v23 SET photo=NULL,button_json=NULL,message='' WHERE broadcast_id=?",(bid,))
+            db.execute("UPDATE broadcasts SET message='[Фото] Старая подпись' WHERE id=?",(bid,))
+        saved=q.repeat_content(self.path,bid)
+        self.assertEqual(saved,dict(message="Старая подпись",photo=None,button=None,kind="individual",ids="1",legacy=True))
+        self.assertIsNone(q.next_job(self.path,200))
+
+    def test_repeat_refuses_pending_or_running(self):
+        bid=self.enqueue()
+        with self.assertRaises(ValueError):
+            q.repeat_content(self.path,bid)
+        q.next_job(self.path,100)
+        with self.assertRaises(ValueError):
+            q.repeat_content(self.path,bid)
+
 
 if __name__=="__main__":
     unittest.main()

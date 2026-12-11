@@ -12,6 +12,10 @@
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-danger" type="submit">Отменить рассылку</button>
 </form>
 {% endif %}
+{% if delivery.status=='cancelled' and delivery.completed is not none %}
+<a class="btn btn-primary" href="/broadcast/{{ delivery.id }}/repeat">Повторить рассылку</a>
+<p class="text-muted">Откроется новая форма с сохранёнными данными. Отменённая рассылка не возобновится автоматически.</p>
+{% endif %}
 <p class="text-muted">Доставлено — подтверждение API, не факт прочтения. Неопределённые доставки не повторяются автоматически.</p>
 </div></div>
 <div class="card"><div class="card-body">

@@ -104,7 +104,7 @@
 <td data-label="Доставлено">{{ (b[4] or 0)|ru_number }}</td>
 <td data-label="Не доставлено">{{ b[7]|ru_number if b[7] is not none else 'Нет данных' }}</td>
 <td data-label="Дата (МСК)">{{ b[5]|display_utc_msk }}</td>
-<td data-label="Отправка / журнал">{% if b|length > 8 and b[8] is not none %}<span style="display:block">{{ b[8]|schedule_label }}</span><a style="display:inline-block;white-space:nowrap;overflow-wrap:normal" href="/broadcast/{{ b[0] }}/delivery">Подробнее</a>{% else %}Нет подробного журнала{% endif %}{% if b[3] in ['sent','partial','failed'] %}<div><a href="/broadcast/{{ b[0] }}/repeat">Повторить рассылку</a></div>{% endif %}</td></tr>
+<td data-label="Отправка / журнал">{% if b|length > 8 and b[8] is not none %}<span style="display:block">{{ b[8]|schedule_label }}</span><a style="display:inline-block;white-space:nowrap;overflow-wrap:normal" href="/broadcast/{{ b[0] }}/delivery">Подробнее</a>{% else %}Нет подробного журнала{% endif %}{% if b[3] in ['sent','partial','failed','cancelled'] %}<div><a href="/broadcast/{{ b[0] }}/repeat">Повторить рассылку</a></div>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p>Нет рассылок</p>{% endif %}
 </div></div>

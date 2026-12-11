@@ -125,6 +125,18 @@ class RepeatFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(show.await_args.args[2],AdminBroadcast.audience)
             enqueue.assert_not_called()
 
+    async def test_cancelled_history_is_selectable(self):
+        from admin_broadcast_flow import open_broadcast
+        callback=SimpleNamespace(answer=AsyncMock(),message=object())
+        rows=[(7,"Сохранённое сообщение","all","cancelled",0),(8,"Ожидает","all","pending",0)]
+        with patch("admin_broadcast_flow.recent_history",return_value=rows), \
+             patch("admin_broadcast_flow.render_screen",new_callable=AsyncMock) as screen:
+            await open_broadcast(callback,object(),42,"bc23_history_0",None)
+            buttons=screen.await_args.kwargs["reply_markup"].inline_keyboard
+            flat=[b for row in buttons for b in row]
+            self.assertTrue(any(b.callback_data=="bc23_repeat_7" for b in flat))
+            self.assertFalse(any(b.callback_data=="bc23_repeat_8" for b in flat))
+
     async def test_repeat_blocked_when_form_active(self):
         from admin_broadcast_flow import open_broadcast
         callback=SimpleNamespace(answer=AsyncMock())
