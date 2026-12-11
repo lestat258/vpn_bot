@@ -204,7 +204,9 @@ def cancel(path,bid,now):
             WHERE broadcast_id=? AND state='pending'""",(now,bid))
         update_counts(db,bid)
         db.execute("UPDATE broadcasts SET status='cancelled' WHERE id=?",(bid,))
-        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?,photo=NULL,button_json=NULL,message=''
+        # Cancel delivery, not the reusable template. The completed marker
+        # keeps this job out of next_job; repeat always creates a new job.
+        db.execute("""UPDATE broadcast_queue_v23 SET completed_at=?
             WHERE broadcast_id=?""",(now,bid))
 
 
@@ -248,9 +250,10 @@ def repeat_content(path,bid):
     with closing(sqlite3.connect(path,timeout=10)) as db:
         db.execute("PRAGMA query_only=ON")
         row=db.execute("SELECT message,filter,status FROM broadcasts WHERE id=?",(bid,)).fetchone()
-        if not row or row[2] not in ("sent","partial","failed"):
+        if not row or row[2] not in ("sent","partial","failed","cancelled"):
             raise ValueError("Повтор доступен для завершённых рассылок")
-        text,kind,_=row
+        text,kind,status=row
+        saved=None
         exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broadcast_queue_v23'").fetchone()
         if exists:
             saved=db.execute("""SELECT message,photo,button_json,kind,audience_ids
@@ -259,8 +262,15 @@ def repeat_content(path,bid):
                 message,photo,button,kind,ids=saved
                 return dict(message=message,photo=photo,button=validate_button(*json.loads(button)) if button else None,
                             kind=kind,ids=ids,legacy=False)
+        # Old cancellation explicitly erased media, button and full message
+        # from the queue, but kept the history text and audience selector.
+        # Recover only surviving fields; never pretend to restore lost media.
+        if status=="cancelled" and saved:
+            kind,ids=saved[3],saved[4]
+        else:
+            ids=""
         return dict(message=text.removeprefix("[Фото] "),photo=None,button=None,
-                    kind=kind,ids="",legacy=True)
+                    kind=kind,ids=ids,legacy=True)
 
 
 def recent_history(path):

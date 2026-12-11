@@ -322,7 +322,7 @@ async def repeat_broadcast(request: Request,bid:int):
     except ValueError as exc:
         return page(request,error=str(exc),status=400)
     kind=saved["kind"] if saved["kind"] in AUDIENCES else "active"
-    notice=("Скопирован старый текст. Изображение и кнопка старой версии не сохранены; добавьте их заново."
-            if saved["legacy"] else "Рассылка скопирована. Проверьте получателей и создайте новый предпросмотр. Отправка не запущена.")
+    notice=("Восстановлены сохранившиеся данные старой рассылки. Изображение и кнопка могли быть удалены; при необходимости добавьте их заново. Отправка не запущена."
+            if saved["legacy"] else "Рассылка скопирована вместе с сохранённым содержимым. Проверьте получателей, выберите время и создайте новый предпросмотр. Отправка не запущена.")
     return page(request,message=saved["message"],kind=kind,ids=saved["ids"],button=saved["button"],
                 repeat_id=bid if saved["photo"] is not None else None,notice=notice)

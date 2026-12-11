@@ -251,7 +251,7 @@ async def open_broadcast(callback,state,admin_id,value,current):
             number=int(value.rsplit("_",1)[1])
             if value.startswith(PREFIX+"history_"):
                 rows=await asyncio.to_thread(recent_history,DB_PATH)
-                eligible=[r for r in rows if r[3] in ("sent","partial","failed")]
+                eligible=[r for r in rows if r[3] in ("sent","partial","failed","cancelled")]
                 page_size=8
                 if not 0<=number<=max(0,(len(eligible)-1)//page_size):
                     raise ValueError("Страница недоступна")
@@ -259,6 +259,8 @@ async def open_broadcast(callback,state,admin_id,value,current):
                 buttons=[]
                 for bid,message,kind,status,sent,*_ in visible:
                     title=" ".join(message.split())[:36] or "Фото"
+                    if status=="cancelled":
+                        title="Отменена · "+title
                     buttons.append([(f"#{bid} · {title}",PREFIX+"repeat_"+str(bid))])
                 nav=[]
                 if number>0:
@@ -280,7 +282,7 @@ async def open_broadcast(callback,state,admin_id,value,current):
         await callback.answer()
         fields={k:saved[k] for k in ("message","photo","button","kind","ids")}
         fields.update(started=time.monotonic(),due_at=None)
-        notice=("Скопирован старый текст. Изображение и кнопка старой версии не сохранены.\n" if saved["legacy"] else "Рассылка скопирована без отправки.\n")
+        notice=("Восстановлены сохранившиеся данные. Изображение и кнопка могли быть удалены.\n" if saved["legacy"] else "Рассылка скопирована без отправки.\n")
         await show(callback,state,AdminBroadcast.audience,notice+"Выберите получателей новой рассылки:",audiences_keyboard(fields),fields)
         return
     if value==PREFIX+"open":
