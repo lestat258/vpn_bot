@@ -74,6 +74,21 @@ class RefundTests(unittest.IsolatedAsyncioTestCase):
         await drain_refunds(self.path,self.verifier,canceler=self.canceler)
         self.assertEqual(self.cancels,0)
 
+    async def test_verified_partial_amount_monotonic_and_no_fiscal_replay(self):
+        from refund_evidence import read
+        self.paid()
+        for value in ("0.30","0.70","0.30","0.70"):
+            self.assertEqual(record_refund(self.path,"new",value),"partial_review")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(read(db,"new",1),70)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM subscription_refund_evidence").fetchone()[0],1)
+        await drain_refunds(self.path,self.verifier,canceler=self.canceler)
+        self.assertEqual(self.cancels,0)
+        self.assertEqual(self.state(),("partial_review","done"))
+        record_refund(self.path,"new",1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(read(db,"new",1),100)
+
     async def test_refund_of_queued_receipt_requires_review(self):
         from tax_fulfillment import queue_verified, queued_ids, claim
         queue_verified(self.path,"new")

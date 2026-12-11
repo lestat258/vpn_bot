@@ -61,7 +61,8 @@ async def broadcast_page(request: Request):
         except ValueError as exc:
             return page(request,error=str(exc),status=400)
         return page(request,**initial)
-    return page(request)
+    audience=request.query_params.get("audience","")
+    return page(request,kind="lost_no_refunds" if audience=="lost_no_refunds" else "active")
 
 async def bounded_form_request(request,limit=None):
     """Bound even chunked uploads before handing bytes to the multipart parser."""

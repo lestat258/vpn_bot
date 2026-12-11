@@ -25,7 +25,7 @@
             <div class="col-md-3"><strong>ID:</strong> {{ user[1] }}</div>
             <div class="col-md-3"><strong>Имя:</strong> {{ user[3] or 'Не указано' }}</div>
             <div class="col-md-3"><strong>Username:</strong> @{{ user[2] or 'Нет' }}</div>
-            <div class="col-md-3"><strong>Баланс:</strong> {{ (user[6] or 0)|ru_money }} ₽</div>
+            <div class="col-md-3"><strong>Баланс:</strong> {{ (user[6] or 0)|ru_money }} ₽ · <a href="/analytics/balance/{{ user[1] }}">История</a> · <a href="/users/{{ user[1] }}/balance-adjust">Изменить</a></div>
         </div>
         <div class="row mt-2 user-info-grid">
             <div class="col-md-6"><strong>Регистрация:</strong> {{ user[4]|display_date('Неизвестно', with_time=true) }}</div>

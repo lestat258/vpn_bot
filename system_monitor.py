@@ -1,6 +1,6 @@
 """Independent read-only probes and durable incident transitions.
 
-Only dedicated monitor tables are written. No retries after ambiguous Telegram
+Only dedicated monitor and retention-observation tables are written. No retries after ambiguous Telegram
 delivery. CPU uses counters over the interval, not a momentary sample.
 """
 import asyncio
@@ -252,8 +252,18 @@ async def sample(path, previous=None, *, panel_probe=None):
 
 async def monitor_worker(path, *, panel_probe=None):
     previous=None
+    retention_day=None
     while True:
         started=time.monotonic()
+        try:
+            from retention_history import capture,MSK
+            stamp=datetime.now(timezone.utc)
+            day=stamp.astimezone(MSK).date()
+            if day!=retention_day:
+                await asyncio.to_thread(capture,path,now=stamp)
+                retention_day=day
+        except Exception as exc:
+            LOG.warning("Retention snapshot unavailable: %s",type(exc).__name__)
         try:
             previous,obs,keys=await sample(path,previous,panel_probe=panel_probe)
             await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys)

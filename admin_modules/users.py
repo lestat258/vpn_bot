@@ -343,3 +343,65 @@ async def user_delete_key(request: Request, telegram_id: int, sub_id: int):
         log_admin_action(None,"remove_key",f"Удалён ключ {sub_id} пользователя {telegram_id}")
         return removal_redirect(telegram_id,"Ключ удалён. История платежей сохранена.",success=True)
     return removal_redirect(telegram_id,"Удаление требует сверки. Не повторяйте операцию до проверки.")
+
+
+balance_previews=IssuePreviews()
+
+
+def balance_page(request,telegram_id,*,plan=None,token=None,error=None,status=200):
+    return templates.TemplateResponse("balance_adjust.html",{
+        "request":request,"telegram_id":telegram_id,"plan":plan,"confirm_token":token,
+        "error":error,"csrf":balance_previews.csrf(request.cookies["session_id"])},
+        status_code=status,headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+@users_router.get("/users/{telegram_id}/balance-adjust")
+async def balance_adjust_page(request:Request,telegram_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    return balance_page(request,telegram_id)
+
+
+@users_router.post("/users/{telegram_id}/balance-adjust")
+async def balance_adjust_preview(request:Request,telegram_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not balance_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from web_balance_adjust import prepare
+    try:
+        plan=await asyncio.to_thread(prepare,DB_PATH,session,telegram_id,form.get("action"),form.get("amount"))
+        token=balance_previews.create(session,plan)
+    except (ValueError,TypeError):
+        return balance_page(request,telegram_id,error="Проверьте сумму, пользователя и доступный баланс.",status=400)
+    return balance_page(request,telegram_id,plan=plan,token=token)
+
+
+@users_router.post("/users/{telegram_id}/balance-adjust/confirm")
+async def balance_adjust_confirm(request:Request,telegram_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not balance_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    try:
+        plan=balance_previews.take(session,form.get("confirm_token",""),telegram_id)
+    except ValueError:
+        return balance_page(request,telegram_id,error="Подтверждение устарело.",status=409)
+    if form.get("confirm")!="yes":
+        return balance_page(request,telegram_id)
+    from web_balance_adjust import apply
+    try:
+        balance,changed=await asyncio.to_thread(apply,DB_PATH,session,plan)
+    except ValueError:
+        return balance_page(request,telegram_id,error="Баланс или условия изменились. Создайте новый предпросмотр.",status=409)
+    except Exception as exc:
+        LOG.warning("Web balance adjustment requires review: %s",type(exc).__name__)
+        return balance_page(request,telegram_id,error="Результат не подтверждён. Проверьте историю баланса перед повтором.",status=409)
+    if changed:
+        log_admin_action(plan[1],"balance_adjust",f"Пользователь {telegram_id}: {plan[4]} коп.")
+    from urllib.parse import urlencode
+    return RedirectResponse(f"/users/{telegram_id}?"+urlencode({"success":"Баланс изменён" if changed else "Операция уже учтена"}),status_code=303)

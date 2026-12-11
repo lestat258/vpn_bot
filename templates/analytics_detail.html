@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h1>{{ label }}</h1><a href="/analytics" class="btn btn-secondary">Назад к аналитике</a></div>
+<p class="text-muted">Текущее состояние локальной базы. Просмотр не изменяет подписки, платежи или балансы.</p>
+{% if kind == 'without_active_key' %}<a class="btn btn-primary" href="/broadcast?audience=lost_no_refunds">Подготовить рассылку для этой аудитории</a><p class="text-muted">Перед отправкой будет повторный подсчёт получателей и подтверждение.</p>{% endif %}
+<div class="card"><div class="card-body">
+{% for u in rows %}
+<div style="padding:12px 0;border-bottom:1px solid var(--border-color);overflow-wrap:anywhere">
+<a href="/users/{{ u.owner }}"><strong>{{ u.name or ('@' ~ u.username if u.username else u.owner) }}</strong></a>
+{% if u.username and u.name %}<span class="text-muted"> @{{ u.username }}</span>{% endif %}
+<div class="text-muted">ID: {{ u.owner }}</div>
+{% if customer %}<div>{{ 'Есть действующий ключ' if u.value else 'Нет действующего ключа' }}</div>
+{% else %}<a href="/analytics/balance/{{ u.owner }}">Журнал баланса</a><div>Баланс: {{ u.value|ru_money }}{% if u.value is not none %} ₽{% endif %} · Последняя запись: {{ u.previous|ru_money }}{% if u.previous is not none %} ₽{% endif %}</div>{% endif %}
+</div>
+{% else %}<p>Нет записей на этой странице.</p>{% endfor %}
+<div style="display:flex;gap:12px;align-items:center;margin-top:12px">{% if page>1 %}<a href="?kind={{ kind }}&amp;page={{ page-1 }}">Назад</a>{% endif %}<span>Страница {{ page }}</span>{% if has_next %}<a href="?kind={{ kind }}&amp;page={{ page+1 }}">Далее</a>{% endif %}</div>
+</div></div>
+{% endblock %}

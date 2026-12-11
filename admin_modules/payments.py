@@ -192,3 +192,31 @@ async def link_payment_receipt(request: Request, order_id: int):
     return await render_journal(request,form.get("filter","all"),form.get("page","1"),result,
         month=form.get("month",""),query=form.get("q",""),period=form.get("period",""),
         start=form.get("start",""),end=form.get("end",""),section=normalize_section(form.get("section")))
+
+
+@payments_router.get("/payment-reconciliation",response_class=HTMLResponse)
+async def payment_reconciliation(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    return templates.TemplateResponse("payment_reconciliation.html",{
+        "request":request,"csrf":csrf_token(request),"batch":None},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+
+@payments_router.post("/payment-reconciliation",response_class=HTMLResponse)
+async def payment_reconciliation_submit(request: Request):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    submitted=form.get("csrf","")
+    if not isinstance(submitted,str) or not hmac.compare_digest(submitted.encode(),csrf_token(request).encode()):
+        raise HTTPException(403,detail="Invalid session confirmation")
+    raw=form.get("after","0")
+    if not isinstance(raw,str) or not raw.isascii() or not raw.isdigit() or len(raw)>19 or int(raw)>=2**63:
+        raise HTTPException(400,detail="Некорректный номер заказа")
+    if _check_lock.locked():
+        raise HTTPException(429,detail="Другая проверка уже выполняется")
+    from provider_reconciliation import reconcile_batch
+    async with _check_lock:
+        batch=await reconcile_batch(DB,int(raw))
+    return templates.TemplateResponse("payment_reconciliation.html",{
+        "request":request,"csrf":csrf_token(request),"batch":batch},headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})

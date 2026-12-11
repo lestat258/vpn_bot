@@ -12,6 +12,87 @@ def has(db, table, *required):
     return set(required)<=columns(db,table)
 
 
+# Shared definitions for the dashboard, drill-down and Excel.  A payment's
+# order date is not its settlement timestamp, and a current inactive customer
+# is not a historical churn event.
+PAID_ORDER = """p.status='paid' AND p.tariff_id>0 AND p.amount_rub>0
+    AND COALESCE(j.refund_state,'none')='none'"""
+ACTIVE_KEY = """EXISTS(SELECT 1 FROM subscriptions s WHERE s.telegram_id=u.telegram_id
+    AND s.is_active=1 AND (s.end_date='' OR datetime(s.end_date)>datetime('now')))"""
+
+
+def customer_rows(db, inactive_only=False):
+    """Eligible, nonblocked previously paying customers; no secret fields."""
+    return db.execute("""SELECT u.telegram_id,
+        CASE WHEN """+ACTIVE_KEY+""" THEN 1 ELSE 0 END AS active
+        FROM users u WHERE u.is_blocked=0 AND EXISTS(
+          SELECT 1 FROM payments p LEFT JOIN payment_processing j USING(payment_id)
+          WHERE p.telegram_id=u.telegram_id AND """+PAID_ORDER+""")"""
+        +(" AND NOT "+ACTIVE_KEY if inactive_only else "")+" ORDER BY u.telegram_id")
+
+
+def purchase_metrics(db,first,last):
+    bounds=(first.isoformat(),last.isoformat())
+    amounts=[]
+    buyers={}
+    invalid=0
+    for owner,amount in db.execute("""SELECT p.telegram_id,p.amount_rub
+        FROM payments p LEFT JOIN payment_processing j USING(payment_id)
+        WHERE """+PAID_ORDER+""" AND date(p.created_at,'+3 hours') BETWEEN ? AND ?""",bounds):
+        try:
+            n=kopecks(amount,positive=True)
+        except ValueError:
+            invalid+=1
+            continue
+        amounts.append(n)
+        buyers[owner]=buyers.get(owner,0)+1
+    prior=set()
+    for owner,amount in db.execute("""SELECT p.telegram_id,p.amount_rub
+        FROM payments p LEFT JOIN payment_processing j USING(payment_id)
+        WHERE """+PAID_ORDER+""" AND date(p.created_at,'+3 hours')<?""",(bounds[0],)):
+        try:
+            kopecks(amount,positive=True)
+        except ValueError:
+            continue
+        prior.add(owner)
+    repeat=sum(owner in prior or count>1 for owner,count in buyers.items())
+    returned=len(prior.intersection(buyers))
+    return dict(order_count=len(amounts),buyers=len(buyers),repeat_buyers=repeat,
+        repeat_share=round(100*repeat/len(buyers),1) if buyers else None,
+        average_rub=Decimal(sum(amounts))/Decimal(100*len(amounts)) if amounts else None,
+        previous_buyers=len(prior),returning_buyers=returned,
+        returning_share=round(100*returned/len(prior),1) if prior else None,
+        invalid_amounts=invalid)
+
+
+def balance_rows(db):
+    """Single local journal pass; report anomalies, never repair balances."""
+    history=has(db,"balance_operations","telegram_id","before_kopecks","after_kopecks","delta_kopecks")
+    states={}
+    if history:
+        for owner,before,delta,after in db.execute("""SELECT telegram_id,before_kopecks,delta_kopecks,after_kopecks
+            FROM balance_operations ORDER BY rowid"""):
+            previous,bad=states.get(owner,(None,False))
+            valid=all(type(n) is int for n in (before,delta,after))
+            bad=bad or not valid or (valid and (min(before,after)<0 or after!=before+delta
+                or (previous is not None and before!=previous)))
+            states[owner]=(after if valid else None,bad)
+    for owner,amount in db.execute("SELECT telegram_id,balance FROM users ORDER BY telegram_id"):
+        previous,bad=states.get(owner,(None,False))
+        try:
+            current=kopecks(amount)
+        except ValueError:
+            yield owner,None,previous,"invalid_balances"
+            continue
+        if bad or (previous is not None and previous!=current):
+            state="balance_mismatch"
+        elif owner not in states and current:
+            state="balance_without_history"
+        else:
+            state="ok" if history else "unknown"
+        yield owner,current,previous,state
+
+
 def sales(db, first, last):
     bounds=(first.isoformat(),last.isoformat())
     base="""p.status='paid' AND p.tariff_id>0 AND p.amount_rub>0
@@ -65,13 +146,9 @@ def sales(db, first, last):
             WHERE a.state='done' AND b.kind='auto_renew_reserve' AND b.telegram_id=a.telegram_id
             AND b.delta_kopecks=-a.amount_kopecks AND date(a.created_at,'+3 hours') BETWEEN ? AND ?""",bounds).fetchone()[0]
     if has(db,"subscriptions","telegram_id","is_active","end_date") and has(db,"users","telegram_id","is_blocked"):
-        result["paid_users"],result["without_active_key"]=db.execute("""SELECT COUNT(*),COUNT(CASE WHEN NOT EXISTS(
-            SELECT 1 FROM subscriptions s WHERE s.telegram_id=u.telegram_id AND s.is_active=1
-            AND (s.end_date='' OR datetime(s.end_date)>datetime('now'))) THEN 1 END)
-            FROM users u WHERE u.is_blocked=0 AND EXISTS(SELECT 1 FROM payments p
-                LEFT JOIN payment_processing j USING(payment_id) WHERE p.telegram_id=u.telegram_id
-                AND p.status='paid' AND p.amount_rub>0 AND p.tariff_id>0
-                AND COALESCE(j.refund_state,'none')='none')""").fetchone()
+        customers=list(customer_rows(db))
+        result["paid_users"]=len(customers)
+        result["without_active_key"]=sum(not active for _,active in customers)
     return result
 
 
@@ -86,31 +163,15 @@ def control(db):
             COUNT(CASE WHEN refund_state IN ('partial_review','full_review') THEN 1 END)
             FROM payment_processing WHERE is_legacy=0""").fetchone()
     if has(db,"users","telegram_id","balance"):
-        total=0
-        invalid=0
+        total=invalid=mismatches=unknown=0
         history=has(db,"balance_operations","telegram_id","before_kopecks","after_kopecks","delta_kopecks")
-        mismatches=unknown=0
-        for owner,amount in db.execute("SELECT telegram_id,balance FROM users"):
-            try:
-                current=kopecks(amount)
-            except ValueError:
+        for _,current,_,state in balance_rows(db):
+            if current is None:
                 invalid+=1
                 continue
             total+=current
-            previous=None
-            bad=False
-            if history:
-                for before,delta,after in db.execute("""SELECT before_kopecks,delta_kopecks,after_kopecks
-                    FROM balance_operations WHERE telegram_id=? ORDER BY rowid""",(owner,)):
-                    if (any(type(n) is not int for n in (before,delta,after))
-                        or min(before,after)<0 or after!=before+delta
-                        or (previous is not None and before!=previous)):
-                        bad=True
-                    previous=after
-            if bad or (previous is not None and previous!=current):
-                mismatches+=1
-            elif previous is None and current:
-                unknown+=1
+            mismatches+=state=="balance_mismatch"
+            unknown+=state=="balance_without_history"
         result.update(balance_rub=Decimal(total)/100 if not invalid else None,
                       invalid_balances=invalid,balance_mismatch=mismatches if history else None,
                       balance_without_history=unknown)

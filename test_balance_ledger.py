@@ -286,3 +286,49 @@ class BalanceTests(unittest.TestCase):
             db.execute("DELETE FROM balance_operations WHERE kind='deposit_refund_adjust'")
         with self.assertRaises(ValueError):
             admin_adjust(self.path,"w",42,99,"1",withdraw=True)
+
+
+class WebAdjustmentTests(unittest.TestCase):
+    def setUp(self):
+        import test_balance_ledger as fixtures
+        from web_admin_sessions import create,credentials
+        self.f=fixtures.BalanceTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        self.path=self.f.path
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO settings VALUES(?,?)",[("admin_id","99"),("admin_username","admin"),("admin_password","test-hash"),("first_login","false")])
+        self.session=create(self.path,credentials(self.path),False)[0]
+        self.f.credit()
+
+    def test_preview_and_exact_once(self):
+        from web_balance_adjust import prepare,apply
+        from pathlib import Path
+        before=Path(self.path).read_bytes()
+        plan=prepare(self.path,self.session,42,"withdraw","2,50")
+        self.assertEqual(before,Path(self.path).read_bytes())
+        self.assertEqual(apply(self.path,self.session,plan),(800,True))
+        self.assertEqual(apply(self.path,self.session,plan),(800,False))
+        self.assertEqual(self.f.read("SELECT kind,delta_kopecks,actor_id FROM balance_operations ORDER BY rowid"),
+            [("deposit",1050,None),("admin_withdraw",-250,99)])
+
+    def test_stale_even_if_balance_returns_to_same_value(self):
+        from web_balance_adjust import prepare,apply
+        plan=prepare(self.path,self.session,42,"credit","1")
+        admin_adjust(self.path,"other1",42,99,"1")
+        admin_adjust(self.path,"other2",42,99,"1",withdraw=True)
+        with self.assertRaises(ValueError):
+            apply(self.path,self.session,plan)
+        self.assertEqual(self.f.read("SELECT balance FROM users WHERE telegram_id=42"),[(10.5,)])
+
+    def test_revoked_session_and_refund_hold(self):
+        from web_balance_adjust import prepare,apply
+        from web_admin_sessions import revoke
+        plan=prepare(self.path,self.session,42,"withdraw","2")
+        record_deposit_change(self.path,"new",self.f.meta,refund="2.00")
+        with self.assertRaises(ValueError):
+            apply(self.path,self.session,plan)
+        revoke(self.path,self.session)
+        with self.assertRaises(ValueError):
+            apply(self.path,self.session,plan)
+        self.assertEqual(self.f.read("SELECT balance FROM users WHERE telegram_id=42"),[(10.5,)])

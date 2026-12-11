@@ -103,6 +103,21 @@ class DepositFiscalTests(unittest.TestCase):
         self.assertEqual(self.state(),"needs_review")
         self.assertEqual(self.sql("SELECT count(*) FROM tax_receipts"),[(0,)])
 
+    def test_fiscal_audit_read_only_and_refund_visible(self):
+        from fiscal_audit import audit
+        self.f.credit()
+        self.assertEqual(audit(self.path)["counts"]["review"],1)
+        issuer=AsyncMock(return_value=("synthetic-receipt","https://example.invalid/receipt"))
+        self.assertTrue(asyncio.run(process_tax_receipt("new",db_path=self.path,issuer=issuer,notifier=AsyncMock())))
+        from pathlib import Path
+        before=Path(self.path).read_bytes()
+        result=audit(self.path)
+        self.assertEqual(result["counts"]["recorded"],1)
+        self.assertNotIn("synthetic-receipt",str(result))
+        self.assertEqual(before,Path(self.path).read_bytes())
+        record_deposit_change(self.path,"new",self.f.meta,refund="2.00")
+        self.assertEqual(audit(self.path,"review")["counts"]["review"],1)
+
     def test_refund_after_receipt_preserves_receipt_for_manual_review(self):
         self.f.credit()
         issuer=AsyncMock(return_value=("synthetic-receipt","https://example.invalid/receipt"))

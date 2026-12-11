@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import date
 from io import BytesIO
 from admin_date_range import date_range
-from admin_excel import payment_report,user_report,full_report,workbook
+from admin_excel import payment_report,user_report,full_report,workbook,analytics_report
 from payment_admin_view import load_journal
 from openpyxl import load_workbook
 
@@ -42,6 +42,34 @@ class ExcelAndPeriods(unittest.TestCase):
             ],1):
                 db.execute("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?)",(i,str(i),9000000000000000001,1,amount,status,when,origin))
                 db.execute("INSERT INTO payment_processing VALUES(?,0,'verified','done','skipped',?,1,NULL,NULL)",(str(i),refund))
+    def test_analytics_report_and_customer_detail(self):
+        from business_reports import detail_data,balance_history
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+              CREATE TABLE balance_operations(operation_id TEXT PRIMARY KEY,telegram_id INTEGER,kind TEXT,
+                before_kopecks INTEGER,delta_kopecks INTEGER,after_kopecks INTEGER,created_at TEXT);
+              INSERT INTO balance_operations VALUES('a',9000000000000000001,'admin_credit',0,200,200,'2026-11-02');
+              UPDATE subscriptions SET is_active=0;
+            """)
+        before=self.path.read_bytes()
+        book=load_workbook(BytesIO(analytics_report(self.path,"month",today=date(2026,12,1))))
+        rows=dict(book["Повторные покупки"].values)
+        self.assertEqual(rows["Платные заказы подписок"],2)
+        self.assertEqual(rows["Средний чек, руб."],120)
+        from business_reports import analytics_data,telegram_summary
+        summary=telegram_summary(analytics_data(self.path,"month",today=date(2026,12,1)))
+        self.assertIn("Средний чек подписки: 120,00 ₽",summary)
+        self.assertIn("Повторных покупателей: 1",summary)
+        self.assertEqual(rows["Повторные покупатели"],1)
+        self.assertEqual(len(detail_data(self.path,"without_active_key")["rows"]),1)
+        self.assertEqual(detail_data(self.path,"balance_mismatch")["rows"][0]["owner"],9000000000000000001)
+        hist=balance_history(self.path,9000000000000000001)
+        self.assertEqual(hist["operations"][0]["delta"],2)
+        self.assertEqual(before,self.path.read_bytes())
+        for sheet in book:
+            for row in sheet.values:
+                self.assertFalse(any("SECRET-" in str(v) or "secret.invalid" in str(v) for v in row))
+
     def test_calendar(self):
         today=date(2026,12,1)
         for period,bounds in [("week",("2026-11-30","2026-12-06")),("month",("2026-12-01","2026-12-31")),("quarter",("2026-10-01","2026-12-31")),("year",("2026-01-01","2026-12-31"))]:
