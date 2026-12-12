@@ -70,6 +70,33 @@ class ExcelAndPeriods(unittest.TestCase):
             for row in sheet.values:
                 self.assertFalse(any("SECRET-" in str(v) or "secret.invalid" in str(v) for v in row))
 
+    def test_period_comparison_export_matches_web_data(self):
+        from business_reports import analytics_data
+        from admin_number_format import register_number_filters
+        from date_display import display_date
+        from jinja2 import Environment,FileSystemLoader,select_autoescape
+        before=self.path.read_bytes()
+        data=analytics_data(self.path,"month",today=date(2026,12,2))
+        comparison=data["comparison"]
+        self.assertEqual(comparison["days"],1)
+        book=load_workbook(BytesIO(analytics_report(self.path,"month",today=date(2026,12,2))))
+        rows={r[0]:r[1:] for r in book["Динамика продаж"].values}
+        self.assertEqual(rows["Начало МСК"][:2],("2026-12-01","2026-11-30"))
+        for r in comparison["rows"]:
+            expected=tuple(float(v) if v is not None else None for v in (r["current"],r["previous"],r["change"]))
+            self.assertEqual(rows[r["label"]],expected)
+        # Render the exact block in isolation; base navigation needs a web request.
+        env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
+        register_number_filters(env)
+        env.filters["display_date"]=display_date
+        source=Path("templates/analytics.html").read_text()
+        block=source.split("{% if comparison is defined %}",1)[1].split("{% if retention is defined %}",1)[0]
+        html=env.from_string("{% if comparison is defined %}"+block).render(comparison=comparison)
+        self.assertIn("Динамика продаж",html)
+        self.assertIn("Платные заказы подписок",html)
+        self.assertIn("240,00",html)
+        self.assertEqual(before,self.path.read_bytes())
+
     def test_calendar(self):
         today=date(2026,12,1)
         for period,bounds in [("week",("2026-11-30","2026-12-06")),("month",("2026-12-01","2026-12-31")),("quarter",("2026-10-01","2026-12-31")),("year",("2026-01-01","2026-12-31"))]:
