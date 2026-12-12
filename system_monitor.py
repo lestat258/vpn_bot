@@ -348,8 +348,10 @@ def history(path, now=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_monitor_heartbeat'").fetchone():
             return result
         row=db.execute("SELECT checked_at FROM system_monitor_heartbeat WHERE id=1").fetchone()
-        result["heartbeat"]=row[0] if row else None
-        result["fresh"]=bool(row and 0 <= now-row[0] <= MAX_GAP)
+        stamp=row[0] if row else None
+        valid=type(stamp) in (int,float) and math.isfinite(stamp)
+        result["heartbeat"]=stamp if valid else None
+        result["fresh"]=bool(valid and 0 <= now-stamp <= MAX_GAP)
         result["states"]=[dict(row) for row in db.execute("SELECT key,label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
         result["events"]=[dict(row) for row in db.execute("SELECT key,label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
     return result
