@@ -185,8 +185,16 @@ def analytics_report(path,period="month",*,today=None):
         "balance_without_history":"Ненулевые балансы без истории","invalid_balances":"Некорректные балансы",
         "vpn_review":"VPN-операции на сверке","tax_review":"Чеки на сверке","refund_review":"Возвраты на сверке",
         "deposit_refund_review":"Несверенные возвраты пополнений","referral_review":"Реферальные записи на сверке"})]
+    comparison=data["comparison"]
+    comparison_rows=[(r["label"],val(r["current"]),val(r["previous"]),val(r["change"])) for r in comparison["rows"]]
     return workbook([("Сводка",("Показатель","Значение"),summary),
         *((name,("Показатель","Значение"),[(label,val(metrics.get(key))) for key,label in labels.items()]) for name,metrics,labels in sections),
+        ("Динамика продаж",("Показатель","Текущий","Предыдущий","Изменение, %"),[
+            ("Начало МСК",comparison["current_first"],comparison["previous_first"],None),
+            ("Конец МСК",comparison["current_last"],comparison["previous_last"],None),
+            ("Завершённых дней",comparison["days"],comparison["days"],None),
+            *comparison_rows,
+            ("Некорректные суммы",comparison["invalid_current"],comparison["invalid_previous"],None)]),
         ("Оплаты по дням",("Дата МСК","Руб."),data["payments_daily"]),
         ("Действующие тарифы",("Тариф","Ключей"),data["top_tariffs"]),
         ("Удержание по дням",("Дата МСК","Время наблюдения UTC","Аудитория","С ключом","Сопоставимо","Потеряли ключ","Вернулись","Вне аудитории","Доля потерь, %"),
@@ -197,4 +205,5 @@ def analytics_report(path,period="month",*,today=None):
           ("Повторные покупки","Предыдущая оплата до периода или не менее двух заказов за период."),
           ("Действующие ключи","Текущий снимок; отсутствие ключа не является историческим оттоком."),
           ("История удержания","Снимки фактического состояния; сравниваются только соседние даты. Доля потерь — среди ранее активных, оставшихся в аудитории. Не окончательный уход."),
+          ("Динамика продаж","Соседние равные периоды завершённых дней МСК. Платные заказы подписок по дате создания, без пополнений и известных возвратов. Нулевая база или некорректные суммы: процент не рассчитан."),
           ("Пустые ячейки","Данные недоступны или знаменатель равен нулю; не нулевое значение.")])])
