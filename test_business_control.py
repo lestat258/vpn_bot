@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 from datetime import date
-from business_control import sales,control,customer_rows,purchase_metrics,balance_rows
+from business_control import sales,control,customer_rows,purchase_metrics,balance_rows,period_comparison
 
 
 class BusinessControlTests(unittest.TestCase):
@@ -111,6 +111,36 @@ class BusinessControlTests(unittest.TestCase):
         r=sales(self.db,date(2026,12,1),date(2026,12,1))
         self.assertEqual((r["new_keys"],r["renewals"],r["unknown"]),(0,0,3))
         self.assertIsNone(r["deposit_rub"])
+
+
+
+    def test_comparison_equal_completed_days_and_valid_amounts(self):
+        self.db.executemany("INSERT INTO payments VALUES(?,?,?,?,?,?)",[
+            ("prior",1,1,170,"paid","2026-11-30 20:59:59"),
+            ("today",3,1,500,"paid","2026-12-01 21:00:00"),
+        ])
+        before=self.db.total_changes
+        r=period_comparison(self.db,date(2026,12,1),date(2026,12,2))
+        self.assertEqual((r["days"],r["current_first"],r["current_last"],r["previous_first"],r["previous_last"]),
+            (1,"2026-12-01","2026-12-01","2026-11-30","2026-11-30"))
+        self.assertEqual([(x["current"],x["previous"]) for x in r["rows"][:3]],[(3,1),(2,1),(340,170)])
+        self.assertEqual(r["rows"][2]["change"],100)
+        self.assertEqual(self.db.total_changes,before)
+
+    def test_comparison_no_completed_days_or_zero_baseline(self):
+        r=period_comparison(self.db,date(2026,12,1),date(2026,12,1))
+        self.assertEqual(r["days"],0)
+        self.assertEqual(r["rows"],[])
+        r=period_comparison(self.db,date(2026,12,1),date(2026,12,2))
+        self.assertTrue(all(x["change"] is None for x in r["rows"]))
+        self.assertIsNone(r["rows"][3]["previous"])
+
+    def test_comparison_invalid_amount_suppresses_growth(self):
+        self.db.execute("INSERT INTO payments VALUES('bad',1,1,1.001,'paid','2026-12-01')")
+        self.db.execute("INSERT INTO payments VALUES('prior',1,1,100,'paid','2026-11-30')")
+        r=period_comparison(self.db,date(2026,12,1),date(2026,12,2))
+        self.assertEqual(r["invalid_current"],1)
+        self.assertTrue(all(x["change"] is None for x in r["rows"]))
 
 
 if __name__=="__main__":
