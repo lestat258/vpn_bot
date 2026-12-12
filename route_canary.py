@@ -35,10 +35,13 @@ def configuration(env=None):
     names=set()
     ports=set()
     for row in rows:
-        if not isinstance(row,dict) or not {"name","port"}<=set(row)<= {"name","port","max_ms"}:
+        if not isinstance(row,dict) or not {"name","port"}<=set(row)<= {"name","port","max_ms","profile"}:
             raise ValueError("Invalid canary entry")
         name,port=row["name"],row["port"]
         max_ms=row.get("max_ms")
+        profile=row.get("profile","")
+        if not isinstance(profile,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{0,64}",profile):
+            raise ValueError("Invalid canary profile revision")
         if max_ms is not None and (type(max_ms) is not int or not 100<=max_ms<=6000):
             raise ValueError("Invalid canary latency threshold")
         if (not isinstance(name,str) or not re.fullmatch(r"[\w .-]{1,48}",name) or name in names
@@ -46,7 +49,7 @@ def configuration(env=None):
             raise ValueError("Invalid canary listener")
         names.add(name)
         ports.add(port)
-        identity=hashlib.sha256(json.dumps([name,port,url,max_ms],ensure_ascii=True).encode()).hexdigest()[:24]
+        identity=hashlib.sha256(json.dumps([name,port,url,max_ms]+([profile] if profile else []),ensure_ascii=True).encode()).hexdigest()[:24]
         result.append((identity,name,port,max_ms))
     return url,result
 
@@ -81,21 +84,48 @@ async def request(url,port=None):
             await proc.wait()
 
 
-async def sample(*,env=None,probe=request):
+def normalized(result):
+    if not isinstance(result,(tuple,list)) or len(result)!=2:
+        return "unknown",None
+    status,elapsed=result
+    if status=="ok" and type(elapsed) in (int,float) and math.isfinite(elapsed) and 0<=elapsed<=TIMEOUT*1000:
+        return "ok",round(elapsed)
+    return ("failed",None) if status=="failed" else ("unknown",None)
+
+
+async def collect(*,env=None,probe=request):
+    """Record qualified availability separately from degradation and raw outcome."""
     url,rows=configuration(env)
     if not rows:
-        return {}
-    # At most eight dedicated listeners and one direct reference per cycle.
-    reference,*results=await asyncio.gather(probe(url),*(probe(url,port) for _,_,port,_ in rows))
+        return {"configuration":"disabled","reference":None,"routes":[],"observations":{}}
+    results=await asyncio.gather(probe(url),*(probe(url,port) for _,_,port,_ in rows),return_exceptions=True)
+    reference=normalized(results[0])
     out={}
-    for (identity,name,_,max_ms),(status,elapsed) in zip(rows,results):
+    measurements=[]
+    for (identity,name,_,max_ms),result in zip(rows,results[1:]):
+        status,elapsed=normalized(result)
+        availability="ok" if status=="ok" else "failed" if status=="failed" and reference[0]=="ok" else "unknown"
+        quality="unknown"
         if status=="ok":
-            if max_ms is not None and elapsed>max_ms:
-                value=("Медленный контрольный запрос · "+str(elapsed)+" мс" if reference[0]=="ok" and reference[1]<=max_ms
-                       else "Задержка не подтверждена · "+str(elapsed)+" мс")
-            else:
+            if max_ms is None:
+                quality="not_configured"
                 value="HTTPS 204 · "+str(elapsed)+" мс"
+            elif elapsed<=max_ms:
+                quality="normal"
+                value="HTTPS 204 · "+str(elapsed)+" мс"
+            elif reference[0]=="ok" and reference[1]<=max_ms:
+                quality="slow"
+                value="Медленный контрольный запрос · "+str(elapsed)+" мс"
+            else:
+                value="Задержка не подтверждена · "+str(elapsed)+" мс"
         else:
-            value="Проверка не прошла" if status=="failed" and reference[0]=="ok" else "Не подтверждён"
+            value="Проверка не прошла" if availability=="failed" else "Не подтверждён"
         out["routecanary:"+identity]=("Контрольный туннель · "+name,value)
-    return out
+        measurements.append(dict(identity=identity,name=name,threshold=max_ms,raw=status,
+                                 state=availability,elapsed_ms=elapsed,quality=quality))
+    return dict(configuration="enabled",reference=dict(state=reference[0],elapsed_ms=reference[1]),
+                routes=measurements,observations=out)
+
+
+async def sample(*,env=None,probe=request):
+    return (await collect(env=env,probe=probe))["observations"]

@@ -1,6 +1,7 @@
 """Independent local service watchdog; no panel requests or service mutations."""
 import asyncio
 import logging
+import math
 import os
 import socket
 import subprocess
@@ -63,6 +64,8 @@ def backup_state(unit, now):
         return BAD
     if unit.get("ExecMainStatus") not in ("0",None,""):
         return BAD
+    if unit.get("Result") != "success" or unit.get("ExecMainStatus") != "0":
+        return UNKNOWN
     try:
         stamp=datetime.strptime(unit["ExecMainExitTimestamp"],"%a %Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc).timestamp()
     except (KeyError,ValueError):
@@ -78,8 +81,11 @@ def heartbeat_state(path, now):
         row=db.execute("SELECT checked_at FROM system_monitor_heartbeat WHERE id=1").fetchone() if exists else None
         if not row:
             return STALE
-        age=now-row[0]
-        return UNKNOWN if age<0 else GOOD if age<=180 else STALE
+        stamp=row[0]
+    if type(stamp) not in (int,float) or not math.isfinite(stamp):
+        return UNKNOWN
+    age=now-stamp
+    return UNKNOWN if age<0 else GOOD if age<=180 else STALE
 
 
 def maintenance_window(path, busy, now):
@@ -129,16 +135,32 @@ async def cycle(path, profile, *, now=None, reader=read_unit, busy_probe=release
         raise ValueError("Unknown watchdog profile")
     _,_,units,backup=PROFILES[profile]
     now=time.time() if now is None else now
-    results=await asyncio.gather(*(asyncio.to_thread(reader,u) for u in (*units,backup)))
+    async def probe(u):
+        try:
+            value=await asyncio.to_thread(reader,u)
+            return value if isinstance(value,dict) else {}
+        except Exception as exc:
+            LOG.warning("Watchdog unit observation unavailable: %s (%s)",u,type(exc).__name__)
+            return {}
+    results=await asyncio.gather(*(probe(u) for u in (*units,backup)))
     raw=dict(zip((*units,backup),results))
     states={u:service_state(raw[u]) for u in units}
     webhook=units[2]
-    heartbeat=await asyncio.to_thread(heartbeat_state,path,now)
+    try:
+        heartbeat=await asyncio.to_thread(heartbeat_state,path,now)
+    except Exception as exc:
+        LOG.warning("Watchdog heartbeat unavailable: %s",type(exc).__name__)
+        heartbeat=UNKNOWN
     # A known webhook outage already explains missing monitor data.
     if states[webhook]!=GOOD:
         heartbeat=UNKNOWN
     unhealthy=any(v==BAD for v in states.values()) or heartbeat==STALE
-    busy=await busy_probe() if unhealthy else False
+    busy=False
+    if unhealthy:
+        try:
+            busy=(await asyncio.wait_for(busy_probe(),4)) is True
+        except Exception as exc:
+            LOG.warning("Watchdog maintenance status unavailable: %s",type(exc).__name__)
     suppress=await asyncio.to_thread(maintenance_window,path,busy,now)
     observations={"watchdog:service:"+u:("Служба · "+u,UNKNOWN if suppress else state)
                   for u,state in states.items()}

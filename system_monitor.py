@@ -305,18 +305,25 @@ async def monitor_worker(path, *, panel_probe=None, worker_probe=None):
                 obs["opsbackup:archive"]=("Проверка зашифрованного архива","Нет данных")
             if worker_probe is not None:
                 obs.update(worker_probe())
-            from route_canary import sample as sample_canaries
+            from route_canary import collect as collect_canaries
+            from route_quality import record as record_route_quality
             canary_keys=None
             try:
-                canaries=await sample_canaries()
+                batch=await collect_canaries()
+                canaries=batch["observations"]
                 canary_keys=set(canaries)
                 obs.update(canaries)
             except Exception as exc:
+                batch=dict(configuration="invalid",routes=[],reference=None)
                 LOG.warning("Canary configuration or probe unavailable: %s",type(exc).__name__)
                 with closing(read_db(path)) as db:
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_monitor_state'").fetchone():
                         for row in db.execute("SELECT key,label FROM system_monitor_state WHERE key LIKE 'routecanary:%'"):
                             obs[row["key"]]=(row["label"],"Не подтверждён")
+            try:
+                await asyncio.to_thread(record_route_quality,path,batch,now=int(time.time()))
+            except Exception as exc:
+                LOG.warning("Route quality history unavailable: %s",type(exc).__name__)
             await asyncio.to_thread(record_cycle,path,obs,now=time.time(),checked_keys=keys,canary_keys=canary_keys)
         except Exception as exc:
             previous=None
@@ -341,8 +348,10 @@ def history(path, now=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_monitor_heartbeat'").fetchone():
             return result
         row=db.execute("SELECT checked_at FROM system_monitor_heartbeat WHERE id=1").fetchone()
-        result["heartbeat"]=row[0] if row else None
-        result["fresh"]=bool(row and 0 <= now-row[0] <= MAX_GAP)
+        stamp=row[0] if row else None
+        valid=type(stamp) in (int,float) and math.isfinite(stamp)
+        result["heartbeat"]=stamp if valid else None
+        result["fresh"]=bool(valid and 0 <= now-stamp <= MAX_GAP)
         result["states"]=[dict(row) for row in db.execute("SELECT key,label,active,value,checked_at FROM system_monitor_state ORDER BY key")]
         result["events"]=[dict(row) for row in db.execute("SELECT key,label,kind,value,occurred_at,delivery FROM system_monitor_events ORDER BY id DESC LIMIT 50")]
     return result
