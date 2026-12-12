@@ -104,3 +104,44 @@ class WatchdogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backup_state({**u,"ExecMainExitTimestamp":"n/a"},now),UNKNOWN)
         self.assertEqual(backup_state({**u,"ActiveState":"activating"},now),UNKNOWN)
         self.assertEqual(service_state({}),UNKNOWN)
+
+    async def test_unit_probe_exception_does_not_hide_other_service_failure(self):
+        self.raw[self.units[0]]["ActiveState"]="failed"
+        def reader(unit):
+            if unit==self.units[1]:
+                raise RuntimeError("synthetic unavailable")
+            return self.reader(unit)
+        for t in (100,160,220):
+            record_cycle(self.path,{},now=t)
+            await cycle(self.path,"test",now=t,reader=reader,busy_probe=self.busy,sender=self.sender)
+        state=history(self.path)["states"]
+        self.assertEqual(next(x for x in state if x["key"]=="watchdog:service:"+self.units[1])["value"],UNKNOWN)
+        self.assertEqual([x["kind"] for x in self.events()],["opened"])
+        self.assertIn(self.units[0],self.events()[0]["label"])
+
+    async def test_busy_probe_failure_does_not_suppress_outage(self):
+        self.raw[self.units[0]]["ActiveState"]="failed"
+        self.busy.side_effect=RuntimeError("synthetic unavailable")
+        for t in (100,160,220):
+            await self.tick(t)
+        self.assertEqual([x["kind"] for x in self.events()],["opened"])
+
+    async def test_corrupt_heartbeat_does_not_hide_service_failure(self):
+        self.raw[self.units[0]]["ActiveState"]="failed"
+        record_cycle(self.path,{},now=100)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE system_monitor_heartbeat SET checked_at='invalid'")
+        for t in (100,160,220):
+            await self.tick(t,heartbeat=False)
+        self.assertEqual([x["kind"] for x in self.events()],["opened"])
+        states=history(self.path)["states"]
+        self.assertEqual(next(x for x in states if x["key"]=="watchdog:heartbeat")["value"],UNKNOWN)
+
+    def test_backup_missing_result_is_not_success(self):
+        now=datetime(2026,12,10,tzinfo=timezone.utc).timestamp()
+        u={"LoadState":"loaded","ActiveState":"inactive","Result":"success",
+           "ExecMainStatus":"0","ExecMainExitTimestamp":"Wed 2026-12-09 00:00:10 UTC"}
+        for field in ("Result","ExecMainStatus"):
+            incomplete=dict(u)
+            del incomplete[field]
+            self.assertEqual(backup_state(incomplete,now),UNKNOWN)
