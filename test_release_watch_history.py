@@ -133,7 +133,9 @@ class HistoryTests(unittest.TestCase):
             event={"id":ident,"action":"install" if i%2==0 else "rollback",
                    "revision":B,"installed":B if i%2==0 else A,"outcome":"succeeded",
                    "at":f"2026-11-30T14:{i:02d}:00+00:00"}
-            (self.directory/(ident+".json")).write_text(json.dumps(event))
+            record=self.directory/(ident+".json")
+            record.write_text(json.dumps(event))
+            record.chmod(0o600)
 
     def test_paginated_history_and_moscow_timestamp(self):
         events=history.load(self.directory,owner=os.getuid())
