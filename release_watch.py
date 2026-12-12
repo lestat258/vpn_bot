@@ -52,6 +52,31 @@ def plan(discovery, status, previous, installed_before):
     return notices
 
 
+async def refresh_pending(discovery, status, *, installed_before=(), refresh=None):
+    """Ask the existing bounded downloader to stage a missing package.
+
+    No installation, arbitrary revision request, privilege or retry loop.
+    Preserve an admitted package and never reoffer a deliberately rolled-back
+    version. Acknowledgment means requested, not downloaded or verified.
+    """
+    release_check.validate(discovery)
+    status=control.validate(status,"status",None)
+    remote=discovery["candidate"]
+    if (status["state"]!="ready" or status["recovery_required"] or
+            discovery["installed"]!=status["installed"] or status["installable"] or
+            not remote or remote==status["installed"] or remote in installed_before):
+        return "not_needed"
+    if refresh is None:
+        async def refresh():
+            return await control.query("refresh")
+    try:
+        outcome=control.validate(await asyncio.wait_for(refresh(),10),"refresh",None)
+    except Exception as exc:
+        LOG.warning("Release refresh not confirmed: %s",type(exc).__name__)
+        return "unconfirmed"
+    return outcome["state"]
+
+
 async def cycle(journal, discovery, status, sender, *, installed_before=(), notes_loader=None):
     counts={"sent":0,"unconfirmed":0}
     release_check.validate(discovery)
@@ -131,6 +156,8 @@ async def main():
         raise RuntimeError("Unexpected release channel")
     status=await control.query()
     previous={e["installed"] for e in load_history() if e["action"]=="install" and e["outcome"]=="succeeded"}
+    refresh_state=await refresh_pending(discovery,status,installed_before=previous)
+    print("Release staging:",refresh_state)
     admin=int(get_setting("admin_id"))
     if admin<=0:
         raise RuntimeError("Invalid administrator")
