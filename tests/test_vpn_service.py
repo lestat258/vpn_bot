@@ -12,6 +12,7 @@ sys.path.insert(0, '/opt/vpn-bot/tests')
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
 from vpn_issue_journal import ensure_schema
+from manual_key_terms import ensure_schema as ensure_terms_schema
 from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
@@ -46,6 +47,7 @@ class TestVPNService(unittest.TestCase):
                 INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
             """)
             ensure_schema(db)
+            ensure_terms_schema(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
@@ -84,9 +86,13 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance = Mock()
         clients = []
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
-            {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
+            {'id': 1, 'enable': True, 'protocol': 'vless', 'disableFlow': False,
+             'streamSettings': {'network': 'tcp', 'security': 'reality'},
+             'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, **kwargs):
+            if path == '/panel/api/server/status':
+                return {'success': True, 'obj': {'panelVersion': '3.12.0'}}
             if path == '/panel/api/clients/add':
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
@@ -103,12 +109,26 @@ class TestVPNService(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result['success'])
+        self.assertTrue(result['success'], result.get('error'))
         self.assertIn('test_subid', result['link'])
         self.assertEqual(sum(call.args[1] == '/panel/api/clients/add' for call in mock_xui_instance._request.call_args_list), 1)
         with sqlite3.connect(self.temp_db) as db:
             self.assertEqual(db.execute('SELECT state FROM vpn4us_issue_journal').fetchone(), ('verified',))
+            self.assertEqual(db.execute('SELECT traffic_gb,ip_limit,issued_days FROM manual_subscription_terms').fetchone(), (10.0,3,30))
+            self.assertEqual(db.execute('SELECT source FROM subscription_expiry_evidence').fetchone(), ('issue',))
             self.assertEqual(db.execute('SELECT server_id,inbound_id FROM subscription_inbound_memberships').fetchall(), [(1,1)])
+
+    @patch('services.vpn_service.server_manager')
+    @patch('services.vpn_service.XUIClient')
+    def test_missing_terms_schema_blocks_before_panel_access(self, mock_xui, mock_server_manager):
+        with sqlite3.connect(self.temp_db) as db:
+            db.execute("DROP TABLE manual_subscription_terms")
+        result = asyncio.run(vpn_service.create_subscription(
+            telegram_id=self.user_id, tariff_id=self.tariff_id, days=30))
+        self.assertFalse(result['success'])
+        self.assertEqual(result['error'], 'Manual issuance schema is not installed')
+        mock_xui.assert_not_called()
+        mock_server_manager.get_best_server.assert_not_called()
 
     @patch('services.vpn_service.server_manager')
     @patch('services.vpn_service.XUIClient')

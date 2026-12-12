@@ -1,9 +1,12 @@
 name: vpn4us full offline regressions
 on:
+  push:
+    branches: [automation/v450-cumulative-acceptance]
   pull_request:
     branches:
       - feature/installer-https
       - feature/secure-db-backup
+      - 'automation/v344-*'
 permissions:
   contents: read
 jobs:
@@ -18,7 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt openpyxl==3.1.5 et-xmlfile==2.0.0
       - name: Run isolated full regression suite
         shell: bash
         run: |
@@ -28,17 +31,24 @@ jobs:
           mkdir -p "$testdir/data"
           env -i PATH="$PATH" HOME="$testdir" VPN4US_DATA_DIR="$testdir/data" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python)" -m unittest \
-            test_admin_form_navigation test_promo_archive test_promo_checkout \
+            test_release_watch_history test_release_control_client test_release_check test_route_quality test_financial_daily test_operations_audit test_panel_quality test_provider_reconciliation test_business_control test_marketing_renewal_target test_date_display test_marketing_checkout test_marketing_campaigns test_marketing_analytics test_admin_excel test_ui_wiring test_admin_broadcast_flow test_broadcast_queue test_broadcast_drafts test_broadcast_content test_broadcast_personalization test_broadcast_schedule \
+            test_mobile_navigation_layout test_admin_user_list test_admin_focus_policy test_admin_form_navigation test_promo_archive test_promo_checkout \
             test_promo_reservations test_promo_form_navigation test_deposit_form_navigation \
             test_referral_schema test_persistent_navigation test_install_navigation \
             test_screen_navigation test_admin_balance_navigation test_balance_ledger \
             test_renewal_checkout test_subscription_renewal test_credential_formats \
-            test_system_monitor test_dashboard_metrics test_admin_pwa_alerts \
-            test_payment_receipt_resend test_payment_admin_check test_payment_admin_view \
+            test_system_monitor test_monitoring_view test_server_telemetry test_runtime_watchdog test_dashboard_metrics test_admin_pwa_alerts \
+            test_payment_receipt_resend test_payment_receipt_link test_payment_admin_check test_payment_admin_view \
             test_refund_fulfillment test_tax_fulfillment test_payment_ledger \
             test_payment_fulfillment test_release_invariants test_callback_navigation \
             test_auto_renewal test_auto_renewal_review test_tax_settings_policy \
-            test_deposit_fiscalization test_referral_accrual test_referral_settings_policy test_referral_redemption
+            test_deposit_fiscalization test_referral_accrual test_referral_settings_policy test_referral_redemption \
+            test_payment_review_notices test_tariff_schedule test_idle_queue_transactions test_operation_lock \
+            test_dynamic_memberships test_lifecycle_sync test_missing_key_restore \
+            test_expired_key_archive test_expired_key_restore test_historical_attestation \
+            test_admin_key_removal test_admin_key_edit test_subscription_traffic \
+            test_key_inventory test_manual_key_terms test_orphan_key_removal \
+            test_batch_key_recovery test_sync_admin test_web_key_issue test_inbound_visibility test_https_upload_limit test_inbound_refresh_handler
       - name: Run new isolated regression modules
         shell: bash
         run: |
