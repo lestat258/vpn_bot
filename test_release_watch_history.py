@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import json
 
 import release_history as history
-from release_watch import cycle, update_keyboard, watcher_channel
+from release_watch import cycle, update_keyboard, watcher_channel, refresh_pending
 
 A="a"*40
 B="b"*40
@@ -83,6 +83,46 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.sender.assert_awaited_once()
 
 
+
+class RefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unadmitted_new_revision_requests_refresh(self):
+        refresh=AsyncMock(return_value={"state":"refresh_requested"})
+        self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),"refresh_requested")
+        refresh.assert_awaited_once_with()
+
+    async def test_never_refresh_current_busy_recovery_or_old_revision(self):
+        refresh=AsyncMock()
+        cases=[
+            (discovery(A),ready(),()),
+            (discovery(None),ready(),()),
+            (discovery(),{"state":"busy"},()),
+            (discovery(),{"state":"rejected"},()),
+            (discovery(),{**ready(),"recovery_required":True},()),
+            (discovery(),ready(installed=C),()),
+            (discovery(),ready(B),()),
+            (discovery(),ready(C),()),
+            (discovery(),ready(),(B,)),
+        ]
+        for remote,status,history in cases:
+            self.assertEqual(await refresh_pending(remote,status,installed_before=history,refresh=refresh),"not_needed")
+        refresh.assert_not_awaited()
+
+    async def test_acknowledgment_is_not_installation_and_failure_is_not_retried(self):
+        for result in ({"state":"busy"},{"state":"rejected"}):
+            refresh=AsyncMock(return_value=result)
+            self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),result["state"])
+            refresh.assert_awaited_once_with()
+        for refresh in (AsyncMock(side_effect=TimeoutError()),AsyncMock(return_value={"state":"succeeded"})):
+            self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),"unconfirmed")
+            refresh.assert_awaited_once_with()
+
+    async def test_invalid_discovery_never_requests_refresh(self):
+        refresh=AsyncMock()
+        with self.assertRaises(ValueError):
+            await refresh_pending(discovery("invalid"),ready(),refresh=refresh)
+        refresh.assert_not_awaited()
+
+
 class HistoryTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -93,7 +133,9 @@ class HistoryTests(unittest.TestCase):
             event={"id":ident,"action":"install" if i%2==0 else "rollback",
                    "revision":B,"installed":B if i%2==0 else A,"outcome":"succeeded",
                    "at":f"2026-11-30T14:{i:02d}:00+00:00"}
-            (self.directory/(ident+".json")).write_text(json.dumps(event))
+            record=self.directory/(ident+".json")
+            record.write_text(json.dumps(event))
+            record.chmod(0o600)
 
     def test_paginated_history_and_moscow_timestamp(self):
         events=history.load(self.directory,owner=os.getuid())
