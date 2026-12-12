@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import json
 
 import release_history as history
-from release_watch import cycle, update_keyboard, watcher_channel
+from release_watch import cycle, update_keyboard, watcher_channel, refresh_pending
 
 A="a"*40
 B="b"*40
@@ -81,6 +81,46 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["unconfirmed"],1)
         self.assertEqual((await cycle(self.db,discovery(),ready(C),self.sender))["sent"],0)
         self.sender.assert_awaited_once()
+
+
+
+class RefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unadmitted_new_revision_requests_refresh(self):
+        refresh=AsyncMock(return_value={"state":"refresh_requested"})
+        self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),"refresh_requested")
+        refresh.assert_awaited_once_with()
+
+    async def test_never_refresh_current_busy_recovery_or_old_revision(self):
+        refresh=AsyncMock()
+        cases=[
+            (discovery(A),ready(),()),
+            (discovery(None),ready(),()),
+            (discovery(),{"state":"busy"},()),
+            (discovery(),{"state":"rejected"},()),
+            (discovery(),{**ready(),"recovery_required":True},()),
+            (discovery(),ready(installed=C),()),
+            (discovery(),ready(B),()),
+            (discovery(),ready(C),()),
+            (discovery(),ready(),(B,)),
+        ]
+        for remote,status,history in cases:
+            self.assertEqual(await refresh_pending(remote,status,installed_before=history,refresh=refresh),"not_needed")
+        refresh.assert_not_awaited()
+
+    async def test_acknowledgment_is_not_installation_and_failure_is_not_retried(self):
+        for result in ({"state":"busy"},{"state":"rejected"}):
+            refresh=AsyncMock(return_value=result)
+            self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),result["state"])
+            refresh.assert_awaited_once_with()
+        for refresh in (AsyncMock(side_effect=TimeoutError()),AsyncMock(return_value={"state":"succeeded"})):
+            self.assertEqual(await refresh_pending(discovery(),ready(),refresh=refresh),"unconfirmed")
+            refresh.assert_awaited_once_with()
+
+    async def test_invalid_discovery_never_requests_refresh(self):
+        refresh=AsyncMock()
+        with self.assertRaises(ValueError):
+            await refresh_pending(discovery("invalid"),ready(),refresh=refresh)
+        refresh.assert_not_awaited()
 
 
 class HistoryTests(unittest.TestCase):
