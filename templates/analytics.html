@@ -103,6 +103,27 @@
     </div>
 </div>
 {% endif %}
+
+{% if comparison is defined %}
+<div class="card">
+  <div class="card-header">Динамика продаж · сравнение периодов</div>
+  <div class="card-body">
+  {% if comparison.days %}
+    <p class="text-muted">Завершённые дни (МСК): {{ comparison.current_first|display_date }} — {{ comparison.current_last|display_date }} и {{ comparison.previous_first|display_date }} — {{ comparison.previous_last|display_date }}. По {{ comparison.days|ru_number }} дней.</p>
+    <div style="overflow-x:auto"><table class="table">
+      <thead><tr><th>Показатель</th><th>Текущий</th><th>Предыдущий</th><th>Изменение, %</th></tr></thead>
+      <tbody>{% for r in comparison.rows %}<tr><td>{{ r.label }}</td>
+      <td>{{ (r.current|ru_money) if r.money else (r.current|ru_number) }}</td>
+      <td>{{ (r.previous|ru_money) if r.money else (r.previous|ru_number) }}</td>
+      <td>{% if r.change is not none and r.change > 0 %}+{% endif %}{{ r.change|ru_number }}{% if r.change is not none %}%{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if comparison.invalid_current or comparison.invalid_previous %}<p class="text-muted">Некорректные суммы исключены: текущий период — {{ comparison.invalid_current|ru_number }}, предыдущий — {{ comparison.invalid_previous|ru_number }}. Процентные изменения не рассчитаны.</p>{% endif %}
+  {% else %}<p>В выбранном периоде пока нет завершённых календарных дней.</p>{% endif %}
+    <details class="text-muted"><summary>Методика сравнения</summary><p>Два соседних периода одинаковой длительности; сегодняшний день исключён. Только локальные оплаченные заказы подписок по дате создания, без пополнений и известных возвратов. Процент не рассчитывается при нулевой базе или недостоверных суммах. Это не сверка с платёжным провайдером.</p></details>
+  </div>
+</div>
+{% endif %}
+
 {% if retention is defined %}
 <div class="card"><div class="card-header">Динамика удержания · наблюдения</div><div class="card-body">
 <p class="text-muted">Ежедневные снимки незаблокированных ранее плативших клиентов. Утрата ключа — переход между соседними наблюдениями, а не окончательный уход клиента. Пропущенные дни и исключённые из аудитории клиенты не считаются оттоком.</p>
