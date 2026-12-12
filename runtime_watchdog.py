@@ -85,7 +85,7 @@ def heartbeat_state(path, now):
     if type(stamp) not in (int,float) or not math.isfinite(stamp):
         return UNKNOWN
     age=now-stamp
-        return UNKNOWN if age<0 else GOOD if age<=180 else STALE
+    return UNKNOWN if age<0 else GOOD if age<=180 else STALE
 
 
 def maintenance_window(path, busy, now):
