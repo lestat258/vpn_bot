@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 from marketing_analytics import acquisition
-from business_control import sales,control,purchase_metrics,customer_rows,balance_rows,has
+from business_control import sales,control,purchase_metrics,customer_rows,balance_rows,has,period_comparison
 
 PERIODS = {"7":7,"30":30,"90":90}
 def analytics_data(path, period="month", *, today=None):
@@ -42,9 +42,10 @@ def analytics_data(path, period="month", *, today=None):
         sales_summary=sales(db,first,today)
         financial_control=control(db)
         purchases=purchase_metrics(db,first,today)
+        comparison=period_comparison(db,first,today)
         from retention_history import report
         retention=report(db,first,today)
-    return dict(retention=retention,purchases=purchases,first=first.isoformat(),last=today.isoformat(),marketing=marketing,sales_summary=sales_summary,financial_control=financial_control,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
+    return dict(comparison=comparison,retention=retention,purchases=purchases,first=first.isoformat(),last=today.isoformat(),marketing=marketing,sales_summary=sales_summary,financial_control=financial_control,period=period,period_label=period_label,active_keys=active_keys,total_refunds=payments[3],payments_daily=[((first+timedelta(days=i)).isoformat(),daily.get((first+timedelta(days=i)).isoformat(),0)) for i in range(length)],
         top_tariffs=tariffs,total_users=users[0],unblocked_users=users[1],active_users=users[2],
         total_payments=payments[0],free_activations=payments[2],total_revenue=payments[1])
 
