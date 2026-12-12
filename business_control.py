@@ -191,3 +191,50 @@ def control(db):
                 if exists(db,"referral_accrual_restorations") else "")
         result["referral_review"]+=db.execute("SELECT COUNT(*) FROM referral_accrual_failures f"+closed).fetchone()[0]
     return result
+
+
+def period_comparison(db, first, today):
+    """Compare equal consecutive completed calendar-day windows (MSK).
+
+    Local paid subscription orders, excluding deposits and known refunds.
+    The current incomplete day is deliberately excluded. No extrapolation.
+    """
+    from datetime import timedelta
+    days=(today-first).days
+    result=dict(days=max(0,days),current_first=None,current_last=None,
+                previous_first=None,previous_last=None,rows=[],invalid_current=0,invalid_previous=0)
+    if days<=0:
+        return result
+    last=today-timedelta(days=1)
+    previous_first=first-timedelta(days=days)
+    previous_last=first-timedelta(days=1)
+    result.update(current_first=first.isoformat(),current_last=last.isoformat(),
+                  previous_first=previous_first.isoformat(),previous_last=previous_last.isoformat())
+    def aggregate(start,end):
+        total=count=invalid=0
+        buyers=set()
+        for owner,amount in db.execute("""SELECT p.telegram_id,p.amount_rub
+            FROM payments p LEFT JOIN payment_processing j USING(payment_id)
+            WHERE """+PAID_ORDER+""" AND date(p.created_at,'+3 hours') BETWEEN ? AND ?""",
+            (start.isoformat(),end.isoformat())):
+            try:
+                value=kopecks(amount,positive=True)
+            except ValueError:
+                invalid+=1
+                continue
+            count+=1
+            total+=value
+            buyers.add(owner)
+        return (count,len(buyers),Decimal(total)/100,
+                Decimal(total)/Decimal(100*count) if count else None),invalid
+    current,bad_current=aggregate(first,last)
+    previous,bad_previous=aggregate(previous_first,previous_last)
+    result.update(invalid_current=bad_current,invalid_previous=bad_previous)
+    for (label,money),a,b in zip(
+            (("Платные заказы подписок",False),("Покупатели",False),
+             ("Сумма заказов, руб.",True),("Средний чек, руб.",True)),current,previous):
+        # A partial data set or zero denominator cannot support a growth rate.
+        valid=not (bad_current or bad_previous) and a is not None and b is not None
+        change=(round((Decimal(a)-Decimal(b))*100/Decimal(b),1) if valid and b>0 else None)
+        result["rows"].append(dict(label=label,money=money,current=a,previous=b,change=change))
+    return result
