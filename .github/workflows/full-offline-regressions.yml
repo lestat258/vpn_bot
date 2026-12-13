@@ -41,6 +41,10 @@ jobs:
           git show FETCH_HEAD:deploy/setup_https.sh > deploy/setup_https.sh
           test "$(git hash-object deploy/setup_https.sh)" = 1fc49d7ba42b4b84b531d7b6e16c0ed1fbae10c3
           echo "Using the exact HTTPS installer fixture from the previous V45.0 acceptance; CI only"
+          test "$(git hash-object tests/test_vpn_service.py)" = 7ffa9f0928b5da7226c1e34743954458ccce9ca7
+          git show FETCH_HEAD:tests/test_vpn_service.py > tests/test_vpn_service.py
+          test "$(git hash-object tests/test_vpn_service.py)" = 201ff4f86453e22cd2c615eea1cde32ef9a4e570
+          echo "Reused V45.0 synthetic issuance schema and panel fixtures, including missing-schema rejection test"
       - name: Run isolated full regression suite
         shell: bash
         run: |
