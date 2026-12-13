@@ -19,6 +19,7 @@ jobs:
       - name: Check upload, welcome, reply keyboard and navigation
         run: |
           export VPN4US_DATA_DIR="$(mktemp -d)"
+          python -m compileall -q welcome_banner.py handlers/users.py screen_navigation.py admin_modules/settings.py
           python -m unittest -v test_welcome_banner test_screen_navigation test_callback_navigation test_expiry_reminders
           python - <<'PY'
           from fastapi import FastAPI
