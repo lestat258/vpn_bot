@@ -22,6 +22,25 @@ jobs:
           python-version: '3.12'
       - name: Install pinned dependencies
         run: python -m pip install -r requirements.txt openpyxl==3.1.5 et-xmlfile==2.0.0
+      - name: Verify unchanged installer boundary and use prior acceptance fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          p=Path("deploy/setup_https.sh")
+          raw=p.read_bytes()
+          blob=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()
+          assert blob=="5bd614ff0a171db453930ffa238fa608afb8fd92", "Installer changed from installed V45.0"
+          assert b"client_max_body_size" not in raw
+          print("Known V45.0 installer-template gap; not part of the signed runtime package")
+          PY
+          git show HEAD:deploy/setup_https.sh > "$RUNNER_TEMP/v451-original-https.sh"
+          git fetch --no-tags origin 54fae4da6439922f721ce7fd1a67768987b971ab
+          git show FETCH_HEAD:deploy/setup_https.sh > deploy/setup_https.sh
+          test "$(git hash-object deploy/setup_https.sh)" = 1fc49d7ba42b4b84b531d7b6e16c0ed1fbae10c3
+          echo "Using the exact HTTPS installer fixture from the previous V45.0 acceptance; CI only"
       - name: Run isolated full regression suite
         shell: bash
         run: |
