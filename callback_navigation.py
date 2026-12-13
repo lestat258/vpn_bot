@@ -133,7 +133,7 @@ def notice_button(message, value):
         return text.startswith(UPDATE_NOTICE_PREFIXES + UPDATE_DISCOVERY_PREFIXES)
     if re.fullmatch(r"upd_notice_[0-9a-f]{40}", value):
         return text.startswith(UPDATE_NOTICE_PREFIXES) and ("\nНовая версия: " + value[-40:][:12] + "\n") in text
-    if value == "expiry_renew_select":
+    if value == "expiry_renew_select" or re.fullmatch(r"expiry_renew_key_[1-9][0-9]{0,18}", value):
         return text.startswith(EXPIRY_RENEW_PREFIXES)
     if purchase_profile(value):
         return text.startswith(PURCHASE_NOTICE_PREFIXES)
@@ -194,6 +194,9 @@ class CurrentCallbackNavigation(BaseMiddleware):
                     # Only the read-only installation entry point is decoded.
                     # Keep the original marker on the message for preservation.
                     event=event.model_copy(update={"data":value.removeprefix("notice_")})
+                elif re.fullmatch(r"expiry_renew_key_[1-9][0-9]{0,18}", value):
+                    # Only open a targeted tariff screen. No invoice or mutation.
+                    event=event.model_copy(update={"data":"renew_from_key_" + value.removeprefix("expiry_renew_key_")})
                 elif purchase_profile(value):
                     # Route to the existing administrator-only profile handler.
                     event=event.model_copy(update={"data":"user_" + value.removeprefix("notice_admin_user_")})

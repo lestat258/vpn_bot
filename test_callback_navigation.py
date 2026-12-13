@@ -227,6 +227,21 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handler.await_count,3)
         await self.rejected(self.event("expiry_renew_select",from_user=Object(id=43)))
 
+    async def test_targeted_expiry_notice_routes_only_to_exact_key(self):
+        value="expiry_renew_key_83"
+        self.message.reply_markup=self.keyboard(value,"extend_tariff_1_83")
+        await self.rejected(self.event(value))
+        for headline in guard.EXPIRY_RENEW_PREFIXES:
+            self.message.text=headline+"Ключ 83"
+            await self.dispatch(self.event(value))
+            decoded=self.handler.await_args.args[0]
+            self.assertEqual(decoded.data,"renew_from_key_83")
+            self.assertTrue(nav.significant_message(decoded.message))
+            await self.rejected(self.event("extend_tariff_1_83"))
+            await self.rejected(self.event("expiry_renew_key_84"))
+            await self.rejected(self.event(value,from_user=Object(id=43)))
+        self.assertEqual(self.handler.await_count,3)
+
     async def test_update_notice_allows_confirmation_entry_only(self):
         target="a"*40
         entry="upd_notice_"+target
