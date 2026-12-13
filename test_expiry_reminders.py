@@ -43,6 +43,7 @@ class ReminderTests(unittest.IsolatedAsyncioTestCase):
         for call in self.sender.await_args_list:
             self.assertIn("user&lt;&amp;&gt;",call.args[1])
             self.assertNotIn("Ключ №1",call.args[1])
+            self.assertEqual(call.args[2],1)
         self.assertEqual((await run_cycle(self.db,self.sender,clock=self.clock("2026-12-04T07:00:00")))["sent"],0)
 
     async def test_renewal_creates_new_cycle(self):
@@ -64,6 +65,13 @@ class ReminderTests(unittest.IsolatedAsyncioTestCase):
         from expiry_reminders import renewal_keyboard
         button=renewal_keyboard().inline_keyboard[0][0]
         self.assertEqual((button.text,button.callback_data),("🔄 Продлить","expiry_renew_select"))
+        for sid in (1, 42, 9223372036854775807):
+            button=renewal_keyboard(sid).inline_keyboard[0][0]
+            self.assertEqual(button.callback_data,f"expiry_renew_key_{sid}")
+            self.assertLessEqual(len(button.callback_data.encode()),64)
+        for invalid in (0,-1,True,"42",9223372036854775808):
+            with self.assertRaises(ValueError):
+                renewal_keyboard(invalid)
 
     def test_calendar_boundary(self):
         now=datetime.fromisoformat("2026-11-30T22:00:00+00:00")

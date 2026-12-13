@@ -91,7 +91,7 @@ async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):
             continue
         days=next(d for d,k in KINDS.items() if k==kind)
         try:
-            await asyncio.wait_for(sender(row[1],message(row,days,path)),timeout=20)
+            await asyncio.wait_for(sender(row[1],message(row,days,path),row[0]),timeout=20)
         except Exception as exc:
             LOG.warning("Expiry reminder delivery not confirmed: %s",type(exc).__name__)
             state="unconfirmed"
@@ -116,9 +116,12 @@ def status(path):
         return counts,row[0] if row else None
 
 
-def renewal_keyboard():
+def renewal_keyboard(subscription_id=None):
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Продлить", callback_data="expiry_renew_select")]])
+    if subscription_id is not None and (type(subscription_id) is not int or not 1 <= subscription_id <= 9223372036854775807):
+        raise ValueError("Invalid subscription ID")
+    action = "expiry_renew_select" if subscription_id is None else f"expiry_renew_key_{subscription_id}"
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔄 Продлить", callback_data=action)]])
 
 
 async def main():
@@ -129,8 +132,8 @@ async def main():
     from bot_icons import attach_icon_skin
     bot=attach_icon_skin(Bot(token=decrypt(get_setting("bot_token"))))
     try:
-        async def send(owner,text):
-            await bot.send_message(owner,text,parse_mode="HTML",reply_markup=renewal_keyboard())
+        async def send(owner,text,subscription_id):
+            await bot.send_message(owner,text,parse_mode="HTML",reply_markup=renewal_keyboard(subscription_id))
         result=await run_cycle(DB_PATH,send)
         print("Expiry reminders:",result)
     finally:
