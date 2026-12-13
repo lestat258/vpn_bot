@@ -114,7 +114,7 @@ async def cmd_start(message: types.Message):
 
     # The welcome itself carries the permanent keyboard. Do not send a
     # second service message or a redundant inline main-menu button.
-    await render_home(message,welcome_text,
+    await render_home(message,welcome_text, welcome_banner=True,
                       keyboard=get_main_keyboard(message.from_user.id),
                       parse_mode="HTML", disable_web_page_preview=True)
 

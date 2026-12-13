@@ -230,7 +230,9 @@ async def bot_texts_page(request: Request):
     from customer_texts import editor_groups
     stored = get_all_settings()
     from bot_emoji_style import normalize_template
-    return templates.TemplateResponse("bot_texts.html", {"request": request, "settings": {k: normalize_template(stored.get(k) or v) for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "groups":editor_groups(), "csrf": activation_token(request)})
+    from welcome_banner import read_banner
+    enabled, image = await asyncio.to_thread(read_banner)
+    return templates.TemplateResponse("bot_texts.html", {"banner_enabled": enabled, "banner_exists": bool(image), "request": request, "settings": {k: normalize_template(stored.get(k) or v) for k,v in DEFAULT_TEXTS.items()}, "defaults": DEFAULT_TEXTS, "groups":editor_groups(), "csrf": activation_token(request)})
 
 @settings_router.post("/bot-texts")
 async def save_bot_texts(request: Request):
@@ -265,3 +267,36 @@ async def save_bot_texts(request: Request):
                              updates.items())
     log_admin_action(None, 'edit_texts', 'Изменение текстов бота')
     return RedirectResponse("/bot-texts?saved=1", status_code=302)
+
+
+@settings_router.get('/bot-texts/banner')
+async def banner_preview(request: Request):
+    from fastapi.responses import Response
+    from welcome_banner import read_banner
+    if not check_auth(request):
+        return Response(status_code=403)
+    _, image = await asyncio.to_thread(read_banner)
+    return Response(image, media_type='image/jpeg', status_code=200 if image else 404,
+                    headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@settings_router.post('/bot-texts/banner')
+async def update_banner(request: Request):
+    from welcome_banner import LIMIT, save_banner
+    from html import escape
+    if not check_auth(request):
+        return RedirectResponse('/', status_code=303)
+    async with request.form(max_files=1, max_fields=6) as form:
+        if not hmac.compare_digest(activation_token(request).encode(), str(form.get('csrf', '')).encode()):
+            return HTMLResponse('Обновите страницу.', status_code=403)
+        action = form.get('action')
+        upload = form.get('image')
+        data = None
+        if action == 'save' and getattr(upload, 'filename', ''):
+            data = await upload.read(LIMIT + 1)
+        try:
+            await asyncio.to_thread(save_banner, action, form.get('enabled') == '1', data)
+        except ValueError as exc:
+            return HTMLResponse(escape(str(exc))+' <a href="/bot-texts">Вернуться</a>', status_code=400)
+    log_admin_action(None, 'edit_texts', 'Изменён баннер /start')
+    return RedirectResponse('/bot-texts?banner=1', status_code=303)

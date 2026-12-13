@@ -5,6 +5,36 @@
     <h2>💬 Тексты бота</h2>
 </div>
 
+{% if banner_exists is defined %}
+{% if request.query_params.get("banner") == "1" %}<div class="alert alert-success" role="status">Баннер сохранён.</div>{% endif %}
+<section class="card" style="margin-bottom:20px">
+  <div class="card-header">Баннер приветствия /start</div>
+  <div class="card-body">
+    <form action="/bot-texts/banner" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <img id="welcome-preview" src="{% if banner_exists %}/bot-texts/banner{% endif %}" alt="Баннер VPN4US" {% if not banner_exists %}hidden{% endif %} style="max-width:100%;width:480px;border-radius:12px">
+      <p><label>Заменить изображение <input id="welcome-upload" type="file" name="image" accept="image/png,image/jpeg" style="max-width:100%"></label></p>
+      <p>PNG или JPEG до 5 МБ. Рекомендуем 1280 × 720. Если подпись слишком длинная, бот отправит только текст.</p>
+      <p><label><input id="welcome-toggle" type="checkbox" name="enabled" value="1" {% if banner_enabled %}checked{% endif %}> Показывать при запуске</label></p>
+      <button class="btn btn-primary" type="submit" name="action" value="save">Сохранить баннер</button>
+      {% if banner_exists %}<button class="btn btn-danger" type="submit" name="action" value="delete" onclick="return confirm('Удалить баннер приветствия?')">Удалить баннер</button>{% endif %}
+      <p>Изменения текстов ниже сохраняются отдельно.</p>
+    </form>
+  </div>
+</section>
+<script>
+document.getElementById('welcome-upload').addEventListener('change',function(){
+ const img=document.getElementById('welcome-preview'),file=this.files[0];
+ if(!file)return;
+ if(file.size>5242880 || !['image/png','image/jpeg'].includes(file.type)){
+   this.value=''; alert('Выберите PNG или JPEG до 5 МБ.');return;
+ }
+ const reader=new FileReader();
+ reader.onload=()=>{img.src=reader.result;img.hidden=false;document.getElementById('welcome-toggle').checked=true};
+ reader.readAsDataURL(file);
+});
+</script>
+{% endif %}
 <details class="alert alert-info editor-help"><summary>Правила редактирования сообщений</summary><div>
     <strong>ℹ️</strong> Одно поле = одно сообщение. Поддерживается HTML.
     Показаны действующие сообщения. Переменные в фигурных скобках заменяются актуальными данными. Не удаляйте обязательные переменные. Предпросмотр использует демонстрационные значения, ссылки неактивны. Пустые поля не перезаписывают текст.
