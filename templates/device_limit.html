@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h2>Устройства ключа{% if view %} {{ view.name }}{% endif %}</h2><p class="text-muted mb-0">№{{ sub_id }}</p>
+    <a class="btn btn-secondary" href="/users/{{ telegram_id }}">← Назад</a>
+</div>
+{% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert alert-success">{{ notice }}</div>{% endif %}
+{% if view %}
+<div class="card mb-3"><div class="card-header">Текущий лимит</div><div class="card-body">
+    <p>Зарегистрировано: <strong>{{ view.registered }}{% if view.limit %} из {{ view.limit }}{% endif %}</strong></p>
+    {% if view.limit %}<p>Свободно: {{ [0, view.limit - view.registered]|max }}</p>{% else %}<p>Без ограничения</p>{% endif %}
+    <p class="text-muted">Каждое приложение учитывается отдельно. Список не показывает подключения онлайн.</p>
+    {% if view.devices %}
+    <div class="table-responsive"><table class="table table-striped mobile-records">
+        <thead><tr><th>Устройство</th><th>Приложение</th><th>Обновление (МСК)</th><th>Статус</th></tr></thead>
+        <tbody>{% for d in view.devices %}<tr><td data-label="Устройство">{{ d.model }}</td><td data-label="Приложение">{{ d.app }}</td><td data-label="Обновление (МСК)">{{ d.last }}</td><td data-label="Статус">{% if d.blocked %}Заблокировано{% else %}Зарегистрировано{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p>Нет зарегистрированных устройств.</p>{% endif %}
+</div></div>
+{% if plan %}
+<div class="card"><div class="card-header">Подтвердите изменение</div><div class="card-body">
+    <p>Лимит: {{ plan.old or 'Без ограничения' }} → <strong>{{ plan.desired }}</strong></p>
+    <p>Зарегистрировано: {{ plan.registered }}. UUID, срок действия, трафик и IP-лимит не меняются.</p>
+    {% if plan.old and plan.desired < plan.old %}<div class="alert alert-warning">На TEST при уменьшении приостановите обновления подписки во всех приложениях. Перед записью реестр проверяется повторно, но панель может автоматически удалить лишние записи при одновременной регистрации.</div>{% endif %}
+    <form method="post" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/devices/confirm">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm_token" value="{{ confirm_token }}">
+        {% if plan.old and plan.desired < plan.old %}<label class="d-block mb-3"><input type="checkbox" name="pause_confirm" value="yes" required> Обновления подписки приостановлены</label>{% endif %}
+        <button class="btn btn-success w-100" type="submit">Подтвердить</button>
+    </form>
+</div></div>
+{% elif view.lab and (view.limit > 0 or view.decision == 'candidate') %}
+<div class="card"><div class="card-header">Индивидуальный лимит (TEST)</div><div class="card-body">
+    <form method="post" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/devices">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fingerprint" value="{{ view.fingerprint }}">
+        <label for="device-limit" class="form-label">Новый лимит</label>
+        <input id="device-limit" name="limit" class="form-control mb-2" type="number" min="{{ [1, view.registered + 1]|max if view.limit else 5 }}" max="{{ 100 if view.limit else 5 }}" value="{{ view.limit if view.limit else 5 }}" required>
+        <p>При уменьшении оставьте хотя бы одно свободное место. Изменения проходят повторную проверку.</p>
+        <button class="btn btn-primary w-100" type="submit">Проверить изменение</button>
+    </form>
+</div></div>
+{% else %}
+<p class="text-muted">Изменение недоступно: нужна проверка ключа или завершение тестирования.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -54,7 +54,7 @@ class ContentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.send_photo.await_args.kwargs["chat_id"],123)
         self.assertEqual(bot.send_photo.await_args.kwargs["reply_markup"].inline_keyboard[0][0].text,button[0])
 
-    async def test_only_own_bot_text_campaign_is_callback(self):
+    async def test_own_bot_text_and_photo_campaign_is_callback(self):
         bot=AsyncMock()
         bot.me.return_value=SimpleNamespace(username="fixture_bot")
         code="m_"+"a"*24
@@ -64,7 +64,9 @@ class ContentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item.callback_data,"campaign_open_"+code)
         self.assertIsNone(item.url)
         await deliver_content(bot,123,"campaign",b"photo",("Открыть",url))
-        self.assertEqual(bot.send_photo.await_args.kwargs["reply_markup"].inline_keyboard[0][0].url,url)
+        photo_button=bot.send_photo.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(photo_button.callback_data,"campaign_open_"+code)
+        self.assertIsNone(photo_button.url)
         for external in (url.replace("fixture_bot","another_bot"),url+"&x=1"):
             await deliver_content(bot,123,"campaign",None,("Открыть",external))
             self.assertEqual(bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0].url,external)

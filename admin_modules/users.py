@@ -441,3 +441,73 @@ async def key_diagnostics_run(request:Request,telegram_id:int,sub_id:int,csrf:st
     return templates.TemplateResponse("key_diagnostics.html",{"request":request,"owner":telegram_id,
         "sid":sub_id,"csrf":key_previews.csrf(request.cookies["session_id"]),"result":result},
         headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
+
+# ============ ЛИМИТ УСТРОЙСТВ ============
+
+device_previews = IssuePreviews()
+
+def device_limit_page(request,telegram_id,sub_id,*,view=None,plan=None,token=None,error=None,notice=None,status=200):
+    return templates.TemplateResponse("device_limit.html",{
+        "request":request,"telegram_id":telegram_id,"sub_id":sub_id,"view":view,
+        "plan":plan,"confirm_token":token,"error":error,"notice":notice,
+        "csrf":device_previews.csrf(request.cookies["session_id"])
+    },status_code=status,headers={"Cache-Control":"no-store"})
+
+
+@users_router.get("/users/{telegram_id}/keys/{sub_id}/devices")
+async def device_limit_get(request:Request,telegram_id:int,sub_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    from device_migration import limit_view
+    try:
+        view=await asyncio.to_thread(limit_view,DB_PATH,sub_id,telegram_id)
+    except Exception as exc:
+        LOG.warning("Device limit preview held: %s",type(exc).__name__)
+        return device_limit_page(request,telegram_id,sub_id,error="Ключ требует проверки или не подходит для изменения лимита.",status=409)
+    return device_limit_page(request,telegram_id,sub_id,view=view)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/devices")
+async def device_limit_prepare(request:Request,telegram_id:int,sub_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not device_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from device_migration import limit_view,prepare_limit
+    try:
+        view=await asyncio.to_thread(limit_view,DB_PATH,sub_id,telegram_id)
+        if form.get("fingerprint")!=view["fingerprint"]:
+            raise ValueError("Stale form")
+        plan=prepare_limit(view,form.get("limit"))
+        token=device_previews.create(session,(telegram_id,sub_id,plan))
+    except Exception as exc:
+        LOG.warning("Device limit form held: %s",type(exc).__name__)
+        return device_limit_page(request,telegram_id,sub_id,error="Лимит не изменён. Проверьте условия и откройте форму заново.",status=409)
+    return device_limit_page(request,telegram_id,sub_id,view=view,plan=plan,token=token)
+
+
+@users_router.post("/users/{telegram_id}/keys/{sub_id}/devices/confirm")
+async def device_limit_confirm(request:Request,telegram_id:int,sub_id:int):
+    if not check_auth(request):
+        return RedirectResponse("/",status_code=303)
+    form=await request.form()
+    session=request.cookies["session_id"]
+    if not device_previews.check(session,form.get("csrf","")):
+        return PlainTextResponse("Invalid CSRF token",status_code=403)
+    from device_migration import apply_lab_plan,limit_view
+    try:
+        _,target_id,plan=device_previews.take(session,form.get("confirm_token",""),telegram_id)
+        if target_id!=sub_id or plan["sid"]!=sub_id or plan["owner"]!=telegram_id:
+            raise ValueError("Wrong target")
+        if plan["old"]>0 and plan["desired"]<plan["old"] and form.get("pause_confirm")!="yes":
+            raise ValueError("Pause acknowledgement missing")
+        result=await asyncio.to_thread(apply_lab_plan,DB_PATH,plan)
+        if result!="done":
+            return device_limit_page(request,telegram_id,sub_id,error="Результат требует сверки. Повтор заблокирован.",status=409)
+    except Exception as exc:
+        LOG.warning("Device limit confirmation held: %s",type(exc).__name__)
+        return device_limit_page(request,telegram_id,sub_id,error="Не удалось подтвердить изменение. Проверьте текущий лимит и журнал.",status=409)
+    log_admin_action(None,"device_limit_lab",f"TEST: ключ {sub_id}, лимит {plan['old']} → {plan['desired']}")
+    return RedirectResponse(f"/users/{telegram_id}/keys/{sub_id}/devices",status_code=303)

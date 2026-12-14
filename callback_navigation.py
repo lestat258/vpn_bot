@@ -36,7 +36,8 @@ UPDATE_RESULT_PREFIXES = (
 )
 UPDATE_DISCOVERY_PREFIXES = ("📦 Новый коммит в канале VPN4US · TEST\n", "📦 Новый коммит в канале VPN4US · STABLE\n")
 UPDATE_MESSAGE_PREFIXES = UPDATE_NOTICE_PREFIXES + UPDATE_RESULT_PREFIXES + UPDATE_DISCOVERY_PREFIXES
-NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES
+DEVICE_NOTICE_PREFIX="⚠️ Достигнут лимит устройств"
+NOTICE_PREFIXES += EXPIRY_RENEW_PREFIXES + UPDATE_MESSAGE_PREFIXES + (DEVICE_NOTICE_PREFIX,)
 KEY_NOTICE_PREFIXES=("✅ Пробная подписка создана!", "✅ Ваш VPN-ключ!",
                      "✅ Подписка продлена!", "🎉 Администратор выдал вам ключ!")
 DURABLE_INSTALL_PREFIX="notice_install_key_"
@@ -115,9 +116,10 @@ def displayed(message, value):
 
 
 def campaign_notice(message,value):
-    """A read-only entry point on an actual bot-owned text broadcast."""
+    """A read-only entry point on an actual bot-owned text or photo broadcast."""
     return (isinstance(value,str) and re.fullmatch(r"campaign_open_m_[a-f0-9]{24}",value) is not None
-            and isinstance(getattr(message,"text",None),str) and displayed(message,value))
+            and (isinstance(getattr(message,"text",None),str) or bool(getattr(message,"photo",None)))
+            and displayed(message,value))
 
 
 def notice_button(message, value):
@@ -127,6 +129,8 @@ def notice_button(message, value):
     if campaign_notice(message,value):
         return True
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    if re.fullmatch(r"hwid_notice_[1-9][0-9]{0,9}",value):
+        return text.startswith(DEVICE_NOTICE_PREFIX+"\n\n")
     if value == "upd_dismiss":
         if text.startswith(UPDATE_RESULT_PREFIXES):
             return ("\nVPN4US · TEST\n" in text or "\nVPN4US · STABLE\n" in text)

@@ -68,6 +68,47 @@ class CallbackNavigationTests(unittest.IsolatedAsyncioTestCase):
         self.message.reply_markup=self.keyboard("campaign_buy_m_"+"a"*24+"_tag")
         await self.rejected(self.event("campaign_buy_m_"+"a"*24+"_tag"))
 
+    async def test_campaign_photo_stays_in_place_and_rotates_tokens(self):
+        value="campaign_open_m_"+"a"*24
+        self.message.text=None
+        self.message.caption="Акция"
+        self.message.photo=[Object(file_id="photo")]
+        self.message.edit_caption=AsyncMock(return_value=self.message)
+        self.message.reply_markup=self.keyboard(value)
+        await self.dispatch(self.event(value))
+        self.handler.assert_awaited_once()
+        await nav.render_screen(self.message,"Условия",campaign_caption=True,reply_markup=self.keyboard("campaign_buy"))
+        self.message.answer.assert_not_awaited()
+        self.message.delete.assert_not_awaited()
+        self.assertEqual(nav._read(self.key),(7,"photo"))
+        self.message.reply_markup=self.message.edit_caption.await_args.kwargs["reply_markup"]
+        token=self.message.reply_markup.inline_keyboard[0][0].callback_data
+        await self.dispatch(self.event(token))
+        self.assertEqual(self.handler.await_args.args[0].data,"campaign_buy")
+        await nav.render_screen(self.message,"Счёт",campaign_caption=True,reply_markup=self.keyboard("campaign_check"),checkout_payment_id="fixture-payment")
+        self.assertEqual(self.message.edit_caption.await_count,2)
+        self.message.answer.assert_not_awaited()
+
+    async def test_campaign_photo_long_caption_falls_back_to_text(self):
+        self.message.text=None
+        self.message.photo=[Object(file_id="photo")]
+        self.message.edit_caption=AsyncMock()
+        self.message.answer.return_value=self.message.model_copy(update={"message_id":8})
+        await nav.render_screen(self.message,"x"*1025,campaign_caption=True,reply_markup=self.keyboard("my_keys"))
+        self.message.edit_caption.assert_not_awaited()
+        self.message.answer.assert_awaited_once()
+        self.assertEqual(nav._read(self.key),(8,"text"))
+
+    async def test_clean_only_valid_start_commands_in_private(self):
+        for text in ("/start","/start m_"+"a"*24,"/start ref_123","/start@fixture_bot ref_42"):
+            command=Object(bot=self.bot,chat=self.message.chat,from_user=Object(id=42),text=text,delete=AsyncMock())
+            await nav._clean_command(command)
+            command.delete.assert_awaited_once()
+        for text in ("/start other","/start ref_abc","hello","100","/start m_"+"a"*23):
+            command=Object(bot=self.bot,chat=self.message.chat,from_user=Object(id=42),text=text,delete=AsyncMock())
+            await nav._clean_command(command)
+            command.delete.assert_not_awaited()
+
     async def test_purchase_notice_sender_uses_owner_not_recipient(self):
         from purchase_admin_notifications import send
         with patch("payment_fulfillment._telegram_notify", new_callable=AsyncMock) as notify:
