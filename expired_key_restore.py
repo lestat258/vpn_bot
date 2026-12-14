@@ -14,6 +14,7 @@ from urllib.parse import quote
 from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
 from subscription_renewal import renewal_lock, DAY_MS, client_state
 from admin_key_edit import assert_supported
+from archive_hwid_policy import restored_limit
 from inbound_policy import select_for_restore, dynamic_enabled, select_for_server, NoVisibleRoutes, RenewalDeferred
 
 
@@ -200,6 +201,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             from marketing_checkout import verify_renewal_target
             verify_renewal_target(db,payment_id,owner,sid)
             paid=paid_limits(db,payment_id,owner,tariff_id,days)
+            hwid=restored_limit(db,key,tariff_id,client['limitHwid'])
             if paid[2] and archive["used_bytes"]>=paid[2]:
                 raise ValueError("Purchased traffic cap depleted")
         api=api_factory(url=key["url"],api_token=key["api_token"])
@@ -241,12 +243,15 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             expiry_ms=now+days*DAY_MS
             from subscription_expiry_evidence import next_end,record
             end=next_end(key["end_date"],client["expiryTime"],expiry_ms)
-            client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1])
+            client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1],limitHwid=hwid)
             with tx(path) as db:
                 current=load(db,sid,owner,payment_id,tariff_id,days,now)
                 if (current[:3]!=(key,ids,archive) or current[4]!=servers
-                        or paid_limits(db,payment_id,owner,tariff_id,days)!=paid):
+                        or paid_limits(db,payment_id,owner,tariff_id,days)!=paid
+                        or restored_limit(db,key,tariff_id,current[3]['limitHwid'])!=hwid):
                     raise ValueError("Archive or server changed")
+                from missing_key_restore import invalidate
+                invalidate(db,sid)
                 changed=db.execute("""UPDATE expired_key_archives SET state='restoring',payment_id=?,target_end=?,
                     updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='archived' AND payment_id IS NULL""",
                     (payment_id,end.isoformat(),sid))
