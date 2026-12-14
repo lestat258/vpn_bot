@@ -302,6 +302,8 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
             cleanup_task=asyncio.create_task(technical_notice_worker(bot))
             broadcast_task=asyncio.create_task(broadcast_worker(bot))
             release_task=asyncio.create_task(release_screen_worker(bot,ADMIN_ID))
+            from device_limit_notices import worker as device_notice_worker
+            device_notice_task=asyncio.create_task(device_notice_worker(DB_PATH,bot))
             try:
                 await dp.start_polling(
                     bot,
@@ -312,7 +314,8 @@ async def run_bot_with_retry(max_retries=5, retry_delay=5):
                 cleanup_task.cancel()
                 broadcast_task.cancel()
                 release_task.cancel()
-                await asyncio.gather(cleanup_task,broadcast_task,release_task,return_exceptions=True)
+                device_notice_task.cancel()
+                await asyncio.gather(cleanup_task,broadcast_task,release_task,device_notice_task,return_exceptions=True)
             break  # Нормальное завершение
             
         except Exception as e:
