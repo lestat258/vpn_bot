@@ -40,7 +40,7 @@ def configured_admin_id(value):
 
 
 async def own_campaign_callback(bot,url):
-    """Convert only an exact own-bot campaign URL in private text broadcasts."""
+    """Convert only an exact own-bot campaign URL in private broadcasts."""
     match=re.fullmatch(r"https://t\.me/([A-Za-z0-9_]{5,32})\?start=(m_[a-f0-9]{24})",url)
     if match is None:
         return None
@@ -65,7 +65,7 @@ async def deliver_content(bot, uid, message, photo=None, button=None):
     kwargs={"chat_id":uid,"parse_mode":"HTML"}
     if button is not None:
         label,url=validate_button(*button)
-        callback=await own_campaign_callback(bot,url) if photo is None else None
+        callback=await own_campaign_callback(bot,url)
         item=InlineKeyboardButton(text=label,callback_data=callback) if callback else InlineKeyboardButton(text=label,url=url)
         kwargs["reply_markup"]=InlineKeyboardMarkup(inline_keyboard=[[item]])
     if photo is None:
