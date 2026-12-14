@@ -5,6 +5,7 @@ import hashlib
 import logging
 import secrets
 import sqlite3
+import time
 from contextlib import closing
 from urllib.parse import quote
 
@@ -12,9 +13,10 @@ import httpx
 from device_migration import LAB_PATH,LAB_PANEL,lab_guard,snapshot,device_set,migrate_lab,preview
 from subscription_devices import read_registry,json_reply
 from subscription_renewal import renewal_lock
-from device_limit_notices import rejected,record_rejection
+from device_limit_notices import rejected,record_rejection,enabled,table,COOLDOWN
 
 LAB_SUB="http://127.0.0.1:18296/vpn4us-lab-sub/"
+LAB_PUBLIC="https://bot-test.vpn4us.ru:8443/vpn4us-lab-sub/"
 
 
 def candidates():
@@ -30,10 +32,40 @@ def find(sid):
     return rows[0]
 
 
-async def exercise(identity,data,*,notice_server=None):
+def notice_baseline(sid):
+    with closing(sqlite3.connect(LAB_PATH.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        if not enabled(db):
+            raise ValueError("TEST notifications disabled")
+        if not table(db):
+            return 0
+        if db.execute("SELECT 1 FROM device_limit_outbox WHERE subscription_id=? AND created>?",(sid,int(time.time())-COOLDOWN)).fetchone():
+            raise ValueError("This TEST key is in notice cooldown")
+        return db.execute("SELECT COALESCE(MAX(id),0) FROM device_limit_outbox").fetchone()[0]
+
+
+def observed_rows(sid,baseline):
+    with closing(sqlite3.connect(LAB_PATH.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        if not table(db):
+            return []
+        return db.execute("SELECT id,state FROM device_limit_outbox WHERE subscription_id=? AND id>? ORDER BY id",(sid,baseline)).fetchall()
+
+
+async def wait_observed(sid,baseline):
+    for _ in range(30):
+        rows=await asyncio.to_thread(observed_rows,sid,baseline)
+        if rows:
+            if len(rows)!=1 or rows[0][1] not in ("queued","attempting","sent"):
+                raise ValueError("Unexpected observer queue state")
+            return rows[0][0]
+        await asyncio.sleep(.2)
+    raise ValueError("No automatic event received")
+
+
+async def exercise(identity,data,*,notice_server=None,observe_sid=None):
     if identity[3]!=LAB_PANEL or data[0]!=5:
         raise ValueError("Expected isolated TEST panel with limit five")
     original=device_set(data)
+    baseline=notice_baseline(observe_sid) if observe_sid is not None else None
     count=sum(not d["blocked"] for d in data[1])
     if not 1<=count<=4:
         raise ValueError("Use the new test key with 1–4 real registrations")
@@ -54,7 +86,8 @@ async def exercise(identity,data,*,notice_server=None):
             headers={"X-HWID":value,"X-Device-OS":"iOS","X-Ver-OS":"27.0",
                      "X-Device-Model":marker,"User-Agent":"Happ/6.5.0/ios"}
             # No admin token is sent to the subscription listener.
-            return await http.get(LAB_SUB+quote(subid,safe=""),headers=headers)
+            base=LAB_PUBLIC if observe_sid is not None else LAB_SUB
+            return await http.get(base+quote(subid,safe=""),headers=headers)
         try:
             if device_set(await records())!=original:
                 raise ValueError("Registry changed before test")
@@ -82,6 +115,16 @@ async def exercise(identity,data,*,notice_server=None):
                 if repeat:
                     raise ValueError("Duplicate notice admitted")
                 print("Verified denial queued; repeat suppressed")
+            if observe_sid is not None:
+                event=await wait_observed(observe_sid,baseline)
+                print("Automatic nginx event observed; queue entry:",event)
+                response=await fetch(ids[-1])
+                if not rejected(response.status_code,dict(response.headers),response.content):
+                    raise ValueError("Repeat denial unavailable")
+                await asyncio.sleep(1)
+                if len(await asyncio.to_thread(observed_rows,observe_sid,baseline))!=1:
+                    raise ValueError("Unexpected repeat queue entry")
+                print("Repeated denial did not create an extra notice")
         finally:
             # Remove only this run's exact random fingerprint + test model.
             # Do not clear the registry or revoke anyone's actual device.
@@ -112,6 +155,7 @@ def main():
     group.add_argument("--preview",action="store_true")
     group.add_argument("--sixth",type=int)
     group.add_argument("--notice",type=int,help="Queue a real denial on the isolated TEST key; requires enabled notices")
+    group.add_argument("--observe",type=int,help="Verify automatic nginx ingestion via TEST HTTPS; never directly queue")
     group.add_argument("--migrate",type=int)
     args=parser.parse_args()
     lab_guard(LAB_PATH)
@@ -123,13 +167,13 @@ def main():
             except Exception:
                 print("ID",sid,"held")
         return
-    sid,owner=find(args.sixth if args.sixth is not None else (args.notice if args.notice is not None else args.migrate))
+    sid,owner=find(next(v for v in (args.sixth,args.notice,args.observe,args.migrate) if v is not None))
     if args.migrate is not None:
         print("Migration:",migrate_lab(LAB_PATH,sid,owner))
     else:
         with renewal_lock(LAB_PATH,sid):
             key,_,identity,before,used,data=snapshot(LAB_PATH,sid,owner)
-            asyncio.run(exercise(identity,data,notice_server=key["server_id"] if args.notice is not None else None))
+            asyncio.run(exercise(identity,data,notice_server=key["server_id"] if args.notice is not None else None,observe_sid=sid if args.observe is not None else None))
 
 
 if __name__=="__main__":
