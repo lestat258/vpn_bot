@@ -6,7 +6,6 @@ on validation/reload failure. Do not change panel settings or notice flags.
 """
 import argparse
 import os
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -109,6 +108,8 @@ def verify_setup():
             raise ValueError("Unsafe system path")
     secure_file(APP/"stable_hwid_observer.py")
     health()
+    for service in ("vpn-bot","vpn-admin","vpn-webhook","x-ui","nginx"):
+        run("systemctl","is-active",service)
     if not local_listener_ok() or '"nginx"' not in listener(PUBLIC):
         raise ValueError("Gateway listener ownership differs")
     settings=read_settings()
@@ -178,7 +179,7 @@ def setup():
 
 
 def remove():
-    verify_setup()
+    expected=verify_setup()
     original=secure_file(SITE)
     updated=rewrite(original,False,expected)
     if secure_file(MAP)!=MAP_TEXT or secure_file(UNIT)!=UNIT_TEXT:
