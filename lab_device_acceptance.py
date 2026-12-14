@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import hashlib
+import logging
 import secrets
 import sqlite3
 from contextlib import closing
@@ -95,6 +96,9 @@ async def exercise(identity,data):
 
 
 def main():
+    # Subscription URLs include bearer-like secrets; never print HTTP request URLs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     parser=argparse.ArgumentParser()
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--preview",action="store_true")
