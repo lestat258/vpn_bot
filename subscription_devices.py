@@ -144,7 +144,26 @@ def summary(data):
         return "Не удалось получить данные"
     limit, devices = data
     used = sum(not d["blocked"] for d in devices)
-    return f"{used} из {limit}" if limit else f"{used} · без HWID-лимита"
+    return f"{used} из {limit}" if limit else f"{used} · без ограничения"
+
+
+def app_label(value):
+    """Keep the app name and version; discard build and platform internals."""
+    raw=safe_label(value)
+    match=re.match(r"^(Happ|Incy|v2rayNG|v2rayTun|Hiddify|Shadowrocket|Streisand)(?:/([0-9]+(?:\.[0-9]+){0,3}))?(?:[ /]|$)",raw,re.I)
+    if match:
+        name=next(x for x in ("Happ","Incy","v2rayNG","v2rayTun","Hiddify","Shadowrocket","Streisand")
+                  if x.casefold()==match[1].casefold())
+        return name+(" "+match[2] if match[2] else "")
+    return safe_label(raw.split("/",1)[0].split(" ",1)[0],20) or "Приложение"
+
+
+def device_label(device):
+    return device["model"] or device["os"] or "Устройство"
+
+
+def device_button(device, number):
+    return f"Освободить {number}: {device_label(device)[:22]} · {app_label(device['app'])[:18]}"
 
 
 def date_label(value):
@@ -168,20 +187,17 @@ def screen(data, page=0):
         lines.append("Свободно: "+str(max(0,limit-sum(not d["blocked"] for d in devices))))
     lines.append("")
     if not devices:
-        lines.append("Пока нет зарегистрированных устройств. Обновите подписку в приложении с включённым HWID.")
-    for d in devices[page*8:page*8+8]:
-        model = d["model"] or d["os"] or "Неизвестное устройство"
+        lines.append("Пока нет устройств. Обновите подписку в VPN-приложении.")
+    for number,d in enumerate(devices[page*8:page*8+8],start=page*8+1):
         details = " ".join(v for v in (d["os"],d["version"]) if v)
-        lines.append(("🚫 " if d["blocked"] else "• ")+"<b>"+escape(model)+"</b>")
-        if details:
-            lines.append("  "+escape(details))
-        if d["app"]:
-            lines.append("  "+escape(d["app"]))
-        lines.append("  Обновление подписки: "+date_label(d["last"])+" МСК")
+        app=app_label(d["app"])
+        lines.append(("🚫 " if d["blocked"] else "")+f"{number}. <b>"+escape(device_label(d))+"</b>")
+        lines.append(" · ".join(escape(v) for v in (details,app) if v))
+        lines.append("Обновлено: "+date_label(d["last"])+" МСК")
         lines.append("")
-    lines.append("В списке — устройства, передавшие HWID при обновлении подписки; это не список подключений онлайн.")
+    lines.append("Разные приложения на одном устройстве занимают отдельные места. Список не показывает подключения онлайн.")
     if limit:
-        lines.append("Удаление записи освобождает место, но не отзывает уже сохранённые конфигурации.")
+        lines.append("Освобождение места не отключает уже сохранённый ключ.")
     if pages > 1:
         lines.append(f"Страница {page+1} из {pages}")
     return "\n".join(lines), page, pages
