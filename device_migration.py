@@ -129,21 +129,21 @@ def limit_view(path,sid,owner):
     """Sanitized admin preview; no credentials or device fingerprints."""
     import hashlib
     import json
-    from subscription_devices import device_label,app_label,date_label
+    from subscription_devices import device_label,app_label,date_label,safe_label
     key,ids,identity,client,used,data=snapshot(path,sid,owner)
     limit,devices=data
     count=sum(not d["blocked"] for d in devices)
     stamp=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(client),sorted(device_set(data))],
         sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
     lab=Path(path).resolve()==LAB_PATH and lab_http_allowed(path,LAB_PANEL) and identity[3]==LAB_PANEL
-    return {"id":sid,"owner":owner,"limit":limit,"registered":count,
+    return {"id":sid,"owner":owner,"name":safe_label(identity[0].removeprefix("user_"),80),"limit":limit,"registered":count,
             "decision":decision(data),"fingerprint":stamp,"lab":lab,
             "devices":[{"model":device_label(d),"app":app_label(d["app"]),
                         "last":date_label(d["last"]),"blocked":d["blocked"]} for d in devices]}
 
 
 def prepare_limit(view,raw):
-    """Only raise a positive limit, or activate five on a safe lab candidate."""
+    """Lab only: decreases require free headroom and an unchanged registry."""
     if not view["lab"] or not isinstance(raw,str) or not raw.isascii() or not raw.isdecimal() or len(raw)>3:
         raise ValueError("Limit edit is available only in TEST")
     desired=int(raw)
@@ -152,8 +152,10 @@ def prepare_limit(view,raw):
         raise ValueError("Invalid limit")
     if old==0 and (desired!=5 or view["decision"]!="candidate"):
         raise ValueError("Activation requires verified devices and free slots")
-    if old>0 and desired<=old:
-        raise ValueError("Only increases are currently supported")
+    if old>0 and desired==old:
+        raise ValueError("Limit unchanged")
+    if old>0 and desired<old and desired<=view["registered"]:
+        raise ValueError("Decrease needs at least one free slot")
     return {"sid":view["id"],"owner":view["owner"],"fingerprint":view["fingerprint"],
             "old":old,"desired":desired,"registered":view["registered"]}
 
@@ -174,6 +176,9 @@ def apply_lab_plan(path,plan):
         if actual!=plan["fingerprint"] or identity[3]!=LAB_PANEL:
             raise ValueError("Preview changed before operation")
         previous=device_set(data)
+        # Native v3.12.0 has no atomic compare-and-set. For a decrease the
+        # lab operator must keep subscription updates paused during confirmation.
+        # Re-check all identities and slots immediately before the single write.
         # A durable record prevents an ambiguous operation being replayed.
         from admin_key_edit import tx
         with tx(path) as db:
@@ -187,6 +192,11 @@ def apply_lab_plan(path,plan):
             op=db.execute("INSERT INTO device_limit_lab_edits(subscription_id,old_limit,new_limit,state) VALUES(?,?,?,'applying')",
                           (sid,plan["old"],plan["desired"])).lastrowid
         try:
+            # The journal is durable; refuse if a new registration has arrived.
+            k3,i3,id3,c3,u3,d3=snapshot(path,sid,owner)
+            if ((k3,i3,id3)!=(key,ids,identity) or stable(c3)!=stable(before)
+                    or device_set(d3)!=previous or d3[0]!=data[0] or u3<used):
+                raise ValueError("Registry changed before write")
             api=XUIClient(url=identity[3],api_token=identity[4])
             try:
                 api._request("POST","/panel/api/clients/bulkAdjust",
