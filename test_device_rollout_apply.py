@@ -61,3 +61,14 @@ class RolloutApplyTests(unittest.TestCase):
         with patch("device_rollout_apply.inventory",return_value=({},targets)):
             with self.assertRaises(ValueError):
                 r.selected("db",[1])
+
+    def test_lost_reply_is_read_back_without_retry(self):
+        for after,wanted in ((record(5),"done"),(record(),"review")):
+            with self.subTest(wanted=wanted),tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/"data.db"
+                sqlite3.connect(path).close()
+                api=Mock()
+                api._request.side_effect=TimeoutError()
+                result=r.apply_one(path,1,11,read=Mock(side_effect=[record(),record(),after]),api_factory=Mock(return_value=api))
+                self.assertEqual(result[0],wanted)
+                self.assertEqual(api._request.call_count,1)
