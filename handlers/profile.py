@@ -262,26 +262,29 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         # with the subscription link rather than leave an orphan QR photo.
     await render_screen(message,text,reply_markup=kb,parse_mode="HTML")
 
-@router.callback_query(F.data.regexp(r"^hwdevices_[0-9]{1,10}_[0-9]{1,5}$"))
-async def show_key_devices(callback: types.CallbackQuery):
-    if not callback.message or callback.message.chat.type != "private":
-        await callback.answer("Откройте личный чат с ботом.",show_alert=True)
-        return
-    _, raw_sid, raw_page = callback.data.split("_")
-    sid, page = int(raw_sid), int(raw_page)
-    owner = callback.from_user.id
-    sub = get_subscription_details(sid)
-    if not sub or sub[8] != owner:
-        await callback.answer("Подписка не найдена.",show_alert=True)
-        return
-    await callback.answer()
-    data = await subscription_devices.registry(DB_PATH,sid,owner)
-    text, page, pages = subscription_devices.screen(data,page)
-    buttons = []
-    nav = []
-    if page > 0:
+def device_callback_current(callback):
+    message=callback.message
+    return (message is not None and message.chat.type=="private"
+            and message.chat.id==callback.from_user.id
+            and is_current_screen(message,getattr(message,"message_id",None)))
+
+
+async def render_device_list(callback,sid,page=0,notice=None):
+    data=await subscription_devices.registry(DB_PATH,sid,callback.from_user.id)
+    text,page,pages=subscription_devices.screen(data,page)
+    if notice:
+        text+="\n\n"+notice
+    buttons=[]
+    if data and data[0]:
+        for d in data[1][page*8:page*8+8]:
+            if not d["blocked"] and d["stamp"]:
+                name=d["model"] or d["os"] or "Устройство"
+                buttons.append([types.InlineKeyboardButton(text="Освободить: "+name[:35],
+                    callback_data=f"hwfree_{sid}_{d['id']}_{d['stamp']}")])
+    nav=[]
+    if page>0:
         nav.append(types.InlineKeyboardButton(text="◀",callback_data=f"hwdevices_{sid}_{page-1}"))
-    if page+1 < pages:
+    if page+1<pages:
         nav.append(types.InlineKeyboardButton(text="▶",callback_data=f"hwdevices_{sid}_{page+1}"))
     if nav:
         buttons.append(nav)
@@ -291,6 +294,62 @@ async def show_key_devices(callback: types.CallbackQuery):
     ])
     await render_screen(callback.message,text,
                         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+
+
+@router.callback_query(F.data.regexp(r"^hwdevices_[0-9]{1,10}_[0-9]{1,5}$"))
+async def show_key_devices(callback: types.CallbackQuery):
+    if not device_callback_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа.",show_alert=True)
+        return
+    _,raw_sid,raw_page=callback.data.split("_")
+    sid,page=int(raw_sid),int(raw_page)
+    sub=get_subscription_details(sid)
+    if not sub or sub[8]!=callback.from_user.id:
+        await callback.answer("Подписка не найдена.",show_alert=True)
+        return
+    await callback.answer()
+    await render_device_list(callback,sid,page)
+
+
+@router.callback_query(F.data.regexp(r"^hwfree_[0-9]{1,10}_[0-9]{1,19}_[0-9a-f]{16}$"))
+async def confirm_device_release(callback: types.CallbackQuery):
+    if not device_callback_current(callback):
+        await callback.answer("Откройте актуальную карточку ключа.",show_alert=True)
+        return
+    _,raw_sid,raw_id,stamp=callback.data.split("_")
+    sid,did=int(raw_sid),int(raw_id)
+    await callback.answer()
+    data=await subscription_devices.registry(DB_PATH,sid,callback.from_user.id)
+    device=subscription_devices.selected_device(data,did,stamp)
+    if device is None:
+        await render_device_list(callback,sid,notice="Запись изменилась или недоступна.")
+        return
+    name=escape(device["model"] or device["os"] or "Устройство")
+    text=("Освободить место для нового устройства?\n\n<b>"+name+"</b>\n\n"
+          "Запись будет удалена из реестра. Уже сохранённый ключ не отзывается, "
+          "а при повторном обновлении подписки устройство может зарегистрироваться снова.")
+    buttons=[
+        [types.InlineKeyboardButton(text="Подтвердить",callback_data=f"hwconfirm_{sid}_{did}_{stamp}")],
+        [types.InlineKeyboardButton(text="Отмена",callback_data=f"hwdevices_{sid}_0")]
+    ]
+    await render_screen(callback.message,text,
+                        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
+
+
+@router.callback_query(F.data.regexp(r"^hwconfirm_[0-9]{1,10}_[0-9]{1,19}_[0-9a-f]{16}$"))
+async def release_device(callback: types.CallbackQuery):
+    if not device_callback_current(callback):
+        await callback.answer("Откройте актуальный список устройств.",show_alert=True)
+        return
+    _,raw_sid,raw_id,stamp=callback.data.split("_")
+    sid,did=int(raw_sid),int(raw_id)
+    await callback.answer()
+    result=await subscription_devices.remove(DB_PATH,sid,callback.from_user.id,did,stamp)
+    notice={"removed":"Место освобождено.",
+            "stale":"Запись изменилась или недоступна.",
+            "unknown":"Результат не подтверждён. Проверьте обновлённый список."}[result]
+    await render_device_list(callback,sid,notice=notice)
+
 
 # ============ ПРОДЛЕНИЕ КЛЮЧА ============
 
