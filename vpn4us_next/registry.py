@@ -8,7 +8,7 @@ from vpn4us_next.entitlements import (Entitlement, Status, PlacementEvidence, _t
                                        issue_address, preview_subscription)
 from vpn4us_next.setup_profile import preview_new_setup, identifier, integer
 from vpn4us_next.topology import preview_replacement, Placement
-from vpn4us_next.vault import canonical, now, require, unpack
+from vpn4us_next.vault import canonical, now, require, unpack, read
 
 
 def rights(sid, row):
@@ -28,6 +28,7 @@ def policy(profile, mapping):
 def fresh(raw, mapping, secrets_by_slot, backend="lab"):
     p = preview_new_setup(raw)
     policy(p, mapping)
+    require(p.backup_destination == "external_encrypted", "EXTERNAL_BACKUP_REQUIRED")
     require(backend in ("lab", "xui") and p.environment == "test", "TEST_ONLY")
     require(set(secrets_by_slot) == set(p.secret_slots) - {"backup.encryption_key"})
     require(all(isinstance(v, str) and v.strip() for v in secrets_by_slot.values()))
@@ -39,8 +40,14 @@ def fresh(raw, mapping, secrets_by_slot, backend="lab"):
 
 def validate(d):
     require(d["schema"] == 1 and d["phase"] in ("setup", "recovery", "active"))
+    profile = preview_new_setup(d["profile"])
+    tariffs = {t.tariff_id: t for t in profile.tariffs}
     fresh(d["profile"], d["mapping"], d["credentials"], d["backend"])
     require(len(d["rows"]) == len(d["ledger"]))
+    payments = [o["payment"] for o in d["orders"].values() if "payment" in o]
+    require(len(payments) == len(set(payments)))
+    require(0 < d["revision"] and len(d["instance"]) == 32)
+    require(set(d["retired"]).isdisjoint(p.instance_id for p in profile.panels))
     for field in ("uid", "digest", "subid"):
         require(len({x[field] for x in d["rows"].values()}) == len(d["rows"]))
     for sid, row in d["rows"].items():
@@ -49,10 +56,17 @@ def validate(d):
         require(row["routes"] == d["mapping"][row["tariff"]])
         require(0 <= row["used"] <= e.traffic_limit_bytes)
         event = d["ledger"][row["event"]]
-        tariff = next(t for t in preview_new_setup(d["profile"]).tariffs if t.tariff_id == row["tariff"])
+        tariff = tariffs[row["tariff"]]
         require(event == dict(sid=sid, owner=e.owner_id, tariff=row["tariff"],
                               amount=tariff.price_kopecks, at=e.expires_ms - tariff.duration_days * 86400000))
         require(e.traffic_limit_bytes == tariff.traffic_gb * 2**30 and e.ip_limit == tariff.ip_limit)
+    for order in d["orders"].values():
+        require(order["state"] in ("creating", "waiting", "paid", "canceled"))
+        require(order["amount"] == tariffs[order["tariff"]].price_kopecks)
+        if order["state"] == "paid":
+            event = d["ledger"]["pay-" + identifier(order["payment"])]
+            require(event["sid"] == order["sid"] and event["owner"] == order["owner"]
+                    and event["tariff"] == order["tariff"])
     for op in d["operations"].values():
         require(op["sid"] in d["rows"] and op["state"] in ("pending", "verified", "held"))
 
@@ -61,6 +75,7 @@ def restore(vault, source, keyfile):
     obj = unpack(source, keyfile, validate)
     d = obj["data"]
     d.update(phase="recovery", snapshot=obj["taken"], last_backup=0)
+    d["archive_key_id"] = sha256(read(keyfile)).hexdigest()
     for row in d["rows"].values():
         row["proof"] = {}
         row["quota_known"] = not row["limit"]
@@ -70,9 +85,10 @@ def restore(vault, source, keyfile):
     vault.initialize(d)
 
 
-def grant(v, event, owner, tariff, amount):
+def grant(v, event, owner, tariff, amount, *, recovery=False):
     d = v.data
-    require(d["phase"] == "active", "LOCKED")
+    require(d["phase"] == "active" or (recovery and d["phase"] == "recovery"
+            and event.startswith("pay-") and d["backend"] == "xui"), "LOCKED")
     identifier(event)
     integer(owner, 1, 2**52 - 1)
     integer(amount, 0, 10**12)
@@ -136,6 +152,7 @@ def plan(d, infra, scope):
 
 def apply(v, proposal, isolated, tokens, discover):
     d = deepcopy(v.data)
+    require(d["phase"] in ("active", "recovery"))
     infra, scope = proposal["infrastructure"], proposal["scope"]
     require(proposal == plan(d, infra, scope), "STALE_PLAN")
     require(isolated == proposal["hash"], "ISOLATION_CONFIRMATION_REQUIRED")
@@ -157,15 +174,11 @@ def apply(v, proposal, isolated, tokens, discover):
         if row["limit"]:
             row.update(quota_known=False, proof={})
     d["revision"] += 1
-    d["history"].append(dict(plan=proposal, at=now(), previous=prev_inventory(v.data)))
+    d["history"].append(dict(plan=proposal, at=now(), previous=v.data["profile"]["infrastructure"]))
     validate(d)
     discover(d)
     v.data = d
     v.commit()
-
-
-def prev_inventory(d):
-    return d["profile"]["infrastructure"]
 
 
 def confirm_usage(v, sid, used, reference):

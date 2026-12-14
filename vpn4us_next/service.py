@@ -2,13 +2,14 @@
 import base64
 import hashlib
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 from vpn4us_next.orders import check_accounts, verify, provider
-from vpn4us_next.panels import discover, sync
+from vpn4us_next.panels import discover, sync, check_tls
 from vpn4us_next.registry import resolve, validate
-from vpn4us_next.vault import canonical, now, require, Vault
+from vpn4us_next.vault import canonical, now, require, Vault, read
 
 
 def application(home):
@@ -45,6 +46,10 @@ def reconciliation(d):
 
 def backup(v, directory, keyfile, force=False):
     d = v.data
+    fingerprint = hashlib.sha256(read(keyfile)).hexdigest()
+    require(d.get("archive_key_id", fingerprint) == fingerprint, "ARCHIVE_KEY_CHANGED")
+    require(not Path(keyfile).resolve().is_relative_to(v.home.resolve()))
+    d["archive_key_id"] = fingerprint
     interval = d["profile"]["backup"]["interval_hours"] * 3600000
     if not force and 0 <= now() - d["last_backup"] < interval:
         return
@@ -56,12 +61,21 @@ def backup(v, directory, keyfile, force=False):
     return path
 
 
-def activate(v, directory, keyfile, confirmation=None):
+def diagnose(v):
     d = v.data
     validate(d)
-    require(d["phase"] in ("setup", "recovery"))
     check_accounts(d)
+    if d["backend"] == "xui":
+        for name in ("admin_origin", "subscription_origin"):
+            origin = urlsplit(d["profile"]["service"][name])
+            check_tls(origin.hostname, origin.port or 443)
     discover(d, v.home)
+
+
+def activate(v, directory, keyfile, confirmation=None):
+    d = v.data
+    require(d["phase"] in ("setup", "recovery"))
+    diagnose(v)
     if d["phase"] == "recovery":
         require(confirmation == reconciliation(d), "RECONCILE_FIRST")
         for ref, order in d["orders"].items():
@@ -70,7 +84,7 @@ def activate(v, directory, keyfile, confirmation=None):
                 obj = provider(d, "payments/" + order["payment"])
                 paid = verify(d, ref, obj)
                 require(paid if order["state"] == "paid" else obj["status"] == "canceled")
-        require(not sync(v) and all(op["state"] == "verified" for op in d["operations"].values()))
+        require(not sync(v, recovery_verified=True) and all(op["state"] == "verified" for op in d["operations"].values()))
     backup(v, directory, keyfile, True)
     d["phase"] = "active"
     d["history"].append(dict(activated=now(), reconciliation=confirmation))

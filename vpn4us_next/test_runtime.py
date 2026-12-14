@@ -262,3 +262,169 @@ class Runtime(unittest.TestCase):
             self.assertIn("no-store", dict(result[1])["Cache-Control"])
             if token == self.token:
                 self.assertEqual(base64.b64decode(body[0]).count(b"vless://"), 2)
+
+    def test_refuse_new_archive_key(self):
+        new = self.root / "other.key"
+        write(new, b"z" * 32)
+        with self.assertRaisesRegex(ValueError, "ARCHIVE_KEY_CHANGED"):
+            service.backup(self.v, self.dest, new, True)
+
+    def test_refuse_insecure_key(self):
+        self.key.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "PRIVATE_FILE_REQUIRED"):
+            self.archive()
+
+    def test_recovery_no_early_panel_writes(self):
+        self.issue()
+        target = Vault(self.root / "copy")
+        reg.restore(target, self.archive(), self.key)
+        with target.locked() as v, patch.object(panels.Lab, "change") as change:
+            with self.assertRaises(ValueError):
+                panels.sync(v)
+            change.assert_not_called()
+
+    def test_finite_counter_regression(self):
+        self.v.data["profile"]["tariffs"][0]["traffic_gb"] = 1
+        self.issue()
+        panels.sync(self.v)
+        api = panels.adapters(self.v.data, self.v.home)["central-1"]
+        initial = api.inventory()
+        with patch.object(panels.Lab, "inventory", return_value=[dict(initial[0], usedTraffic=200)]):
+            self.assertEqual(panels.sync(self.v), [])
+        self.assertEqual(panels.sync(self.v), [self.sid])
+        self.assertEqual(self.row["used"], 200)
+        self.assertFalse(self.row["proof"])
+
+    def test_edited_ledger_rejected(self):
+        self.issue()
+        self.v.data["ledger"]["evt"]["amount"] += 1
+        with self.assertRaises(ValueError):
+            self.archive()
+
+    def test_expired_evidence(self):
+        self.issue()
+        panels.sync(self.v)
+        with patch.object(reg, "now", return_value=now() + 300001):
+            with self.assertRaises(ValueError):
+                reg.resolve(self.v.data, self.token)
+
+    def test_lab_no_network(self):
+        with patch.object(panels, "HTTPSConnection", side_effect=AssertionError) as network:
+            self.issue()
+            orders.check_accounts(self.v.data)
+            panels.discover(self.v.data, self.v.home)
+            self.assertEqual(panels.sync(self.v), [])
+            network.assert_not_called()
+
+    def test_unknown_instance_marker(self):
+        self.v.data["backend"] = "xui"
+        self.issue()
+        with patch.object(panels, "https", return_value={"success": True, "obj": [
+                {"id": 100, "remark": "other"}]}) as request:
+            self.assertEqual(panels.sync(self.v), [self.sid])
+            request.assert_called_once()
+            self.assertIsNone(request.call_args.args[-1])
+
+    def test_xui_contract(self):
+        self.v.data["backend"] = "xui"
+        self.issue()
+        clients, posts = [], []
+
+        def exchange(url, path, auth, payload):
+            self.assertTrue(auth.startswith("Bearer "))
+            if path.endswith("nodes/list"):
+                return dict(success=True, obj=[
+                    dict(id=i, name=r + "-node-1", enable=True, status="online", lastHeartbeat=now() // 1000)
+                    for i, r in [(100, "de"), (102, "nl")]])
+            if path.endswith("inbounds/list"):
+                return dict(success=True, obj=[
+                    dict(id=i, nodeId=i, remark=f"vpn4us:central-1:{r}-node-1:{r}", port=443,
+                         enable=True, disableFlow=False, protocol="vless",
+                         settings=json.dumps(dict(clients=clients)),
+                         streamSettings=json.dumps(dict(network="tcp", security="tls",
+                                                   tlsSettings=dict(serverName=r + ".example.invalid"))))
+                    for i, r in [(100, "de"), (102, "nl")]])
+            if path.endswith("clients/add"):
+                posts.append(payload)
+                clients.append(payload["client"])
+                return dict(success=True)
+            self.assertIn("clients/get/", path)
+            return dict(success=True, obj=dict(client=clients[0], inboundIds=[100, 102], usedTraffic=0))
+
+        with patch.object(panels, "https", side_effect=exchange), patch.object(panels, "check_tls"):
+            self.assertEqual(panels.sync(self.v), [])
+            self.assertEqual(panels.sync(self.v), [])
+            self.assertEqual(len(posts), 1)
+            links = reg.resolve(self.v.data, self.token)
+            self.assertEqual(len(links), 2)
+            self.assertTrue(all(self.row["uid"] in x and "synthetic-only" not in x for x in links))
+
+    def test_reconcile_lost_checkout(self):
+        d = self.v.data
+        d.update(backend="xui", phase="recovery")
+        d["orders"]["o"] = dict(owner=100, tariff="month", amount=15001, state="creating")
+        obj = dict(id="p", status="succeeded", paid=True, test=True, amount=orders.amount(15001),
+                   recipient=dict(account_id="12345"), metadata=dict(instance=d["instance"], order="o"))
+        with patch.object(orders, "check_accounts"), patch.object(orders, "provider", return_value=obj):
+            orders.reconcile_order(self.v, "o", "p")
+            with self.assertRaises(ValueError):
+                orders.reconcile_order(self.v, "o", "p")
+        self.assertEqual(d["phase"], "recovery")
+        self.assertEqual(len(d["ledger"]), 1)
+        reg.validate(d)
+
+    def test_chat_isolation(self):
+        self.v.data["backend"] = "xui"
+        updates = [dict(update_id=1, message={"from": {"id": 777}, "text": "/start",
+                                               "chat": {"type": "group", "id": 777}}),
+                   dict(update_id=2, message={"from": {"id": 777}, "text": "/start",
+                                               "chat": {"type": "private", "id": 777}})]
+        with patch.object(orders, "telegram", side_effect=[updates, None, updates]) as api:
+            orders.poll(self.v)
+            orders.poll(self.v)
+            self.assertEqual(api.call_count, 3)
+            self.assertEqual(api.call_args_list[1].kwargs["chat_id"], 777)
+        self.assertEqual(self.v.data["offset"], 3)
+
+    def test_admin_private_status(self):
+        self.v.data["backend"] = "xui"
+        self.assertIn("Подписок", orders.command(self.v, 123456, "/status", 1))
+        self.assertNotIn("Подписок", orders.command(self.v, 222, "/status", 2))
+
+    def test_actual_setup_wizard(self):
+        from vpn4us_next.__main__ import wizard
+        answers = ["Sample", "https://a.invalid", "https://s.invalid", "777", "", "", "p1",
+                   "https://panel.invalid", "", "route", "12", "", "", "trial", "Trial",
+                   "", "", "", "", "route", ""]
+        with patch("builtins.input", side_effect=answers):
+            d = setup(**wizard())
+        self.assertEqual(d["mapping"], {"trial": ["route"]})
+        self.assertEqual(d["phase"], "setup")
+
+    def test_live_profile_cannot_start(self):
+        draft = config()
+        draft["profile"]["service"]["environment"] = "live"
+        with self.assertRaisesRegex(ValueError, "TEST_ONLY"):
+            setup(**draft)
+
+    def test_hold_after_unsettled_payment(self):
+        self.v.data["orders"]["unknown"] = dict(owner=100, tariff="month", amount=15001, state="creating")
+        target = Vault(self.root / "restored")
+        reg.restore(target, self.archive(), self.key)
+        with target.locked() as v:
+            with self.assertRaisesRegex(ValueError, "UNSETTLED_ORDER"):
+                service.activate(v, self.dest, self.key, service.reconciliation(v.data))
+            self.assertEqual(v.data["phase"], "recovery")
+
+    def test_same_inbound_new_node(self):
+        self.issue()
+        panels.sync(self.v)
+        infra = deepcopy(self.v.data["profile"]["infrastructure"])
+        infra["routes"][0]["node_instance_id"] = "new-node"
+        proposal = reg.plan(self.v.data, infra, ["de"])
+        reg.apply(self.v, proposal, proposal["hash"], {}, lambda d: panels.discover(d, self.v.home))
+        self.assertEqual(len(reg.resolve(self.v.data, self.token)), 1)
+        with patch.object(panels.Lab, "change") as change:
+            self.assertEqual(panels.sync(self.v), [])
+            change.assert_not_called()
+        self.assertEqual(len(reg.resolve(self.v.data, self.token)), 2)

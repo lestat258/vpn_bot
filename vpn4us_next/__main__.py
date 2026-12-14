@@ -1,5 +1,6 @@
 """Local administrator interface. No credentials in process arguments."""
 import argparse
+import hashlib
 from getpass import getpass
 import json
 import os
@@ -88,6 +89,10 @@ def parser():
     cmd.add_argument("sid")
     cmd.add_argument("bytes", type=int)
     cmd.add_argument("reference")
+    cmd = sub.add_parser("reconcile-order")
+    cmd.add_argument("ref")
+    cmd.add_argument("payment")
+    sub.add_parser("inventory").add_argument("snapshot")
     cmd = sub.add_parser("simulate")
     cmd.add_argument("event")
     cmd.add_argument("owner", type=int)
@@ -100,6 +105,12 @@ def parser():
 def run(a):
     vault = Vault(a.home)
     op = a.action
+    if op == "inventory":
+        from dataclasses import asdict
+        from vpn4us_next.legacy_inventory import audit_snapshot
+        from vpn4us_next.vault import now
+        print(json.dumps(asdict(audit_snapshot(a.snapshot, now_ms=now())), indent=2))
+        return
     if op == "setup":
         require(not a.home.exists() and not a.key.resolve().is_relative_to(a.home.resolve()))
         if not a.config and input("1 — новая установка, 2 — восстановление [1] > ").strip() == "2":
@@ -109,7 +120,9 @@ def run(a):
         require(p.backup_destination == "external_encrypted" and p.environment == "test")
         slots = set(p.secret_slots) - {"backup.encryption_key"}
         d = registry.fresh(config["profile"], config["mapping"], credentials(slots, a.backend), a.backend)
-        write(a.key, secrets.token_bytes(32))
+        key = secrets.token_bytes(32)
+        d["archive_key_id"] = hashlib.sha256(key).hexdigest()
+        write(a.key, key)
         vault.initialize(d)
         return
     if op == "restore":
@@ -139,16 +152,15 @@ def run(a):
         if op == "status":
             print(json.dumps(dict(phase=d["phase"], instance=d["instance"], backend=d["backend"],
                                   subscriptions=len(d["rows"]), last_backup=d["last_backup"],
-                                  held=[s for s, r in d["rows"].items() if not r["quota_known"]],
+                                  held=[s for s, r in d["rows"].items() if not r["quota_known"]
+                                        or set(r["proof"]) != set(r["routes"])],
                                   uncertain=[x for x in d["operations"].values() if x["state"] != "verified"])))
         elif op == "audit":
-            require(sys.stdout.isatty(), "PRIVATE_TERMINAL_REQUIRED")
+            require(d["backend"] == "lab" or sys.stdout.isatty(), "PRIVATE_TERMINAL_REQUIRED")
             print(json.dumps(dict(snapshot=d["snapshot"], ledger=d["ledger"],
                                   orders=d["orders"], reconciliation=service.reconciliation(d)), indent=2))
         elif op == "diagnose":
-            registry.validate(d)
-            orders.check_accounts(d)
-            panels.discover(d, v.home)
+            service.diagnose(v)
             print("PROFILE_ACCOUNTS_INVENTORY_OK", d["backend"])
         elif op == "backup":
             print(service.backup(v, a.destination, a.key, True))
@@ -158,6 +170,8 @@ def run(a):
             held = panels.sync(v)
             print(json.dumps(dict(held=held)))
             require(not held, "HOLD")
+        elif op == "reconcile-order":
+            orders.reconcile_order(v, a.ref, a.payment)
         elif op == "simulate":
             require(d["backend"] == "lab" and not a.output.exists())
             sid, url = registry.grant(v, a.event, a.owner, a.tariff, a.kopecks)

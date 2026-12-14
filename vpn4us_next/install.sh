@@ -18,11 +18,13 @@ else
 fi
 mkdir vpn4us_next
 cp "$src"/*.py "$src"/example.json vpn4us_next/
+cp "$src/units.sh" .
+cp "$src/../vpn_issue_journal.py" "$src/../subscription_expiry_evidence.py" .
 env/bin/python -E -s -m unittest discover -s vpn4us_next
 cat > vpn4us2 <<'EOF'
 #!/bin/sh
 set -eu
 cd -- "$(dirname -- "$0")"
-exec env/bin/python -E -s -m vpn4us_next "$@"
+exec env/bin/python -B -E -s -m vpn4us_next "$@"
 EOF
 chmod 700 vpn4us2

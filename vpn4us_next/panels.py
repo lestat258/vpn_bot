@@ -7,7 +7,7 @@ from collections import defaultdict
 import hashlib
 
 from vpn4us_next.registry import rights
-from vpn4us_next.setup_profile import preview_new_setup
+from vpn4us_next.setup_profile import preview_new_setup, https_url
 from vpn4us_next.vault import canonical, now, require, read, write
 
 FLOW = "xtls-rprx-vision"
@@ -28,6 +28,14 @@ def https(url, path, token, payload=None, headers=None):
         return json.loads(body)
     finally:
         conn.close()
+
+
+def check_tls(host, port):
+    connection = HTTPSConnection(host, port, timeout=5)
+    try:
+        connection.connect()
+    finally:
+        connection.close()
 
 
 class Lab:
@@ -69,17 +77,31 @@ class XUI:
         require(isinstance(rows, list) and rows)
         inbounds = {r["id"]: r for r in rows}
         require(len(inbounds) == len(rows))
+        linked = None
         for p in self.placements:
             r = inbounds[p.inbound_id]
             # Dedicated test installation marker, provisioned out of band.
             marker = f"vpn4us:{self.pid}:{p.node_instance_id or '-'}:{p.route_id}"
             require(r["remark"] == marker and r["enable"] is True and r["protocol"] == "vless")
+            if p.node_instance_id is None:
+                require(r.get("nodeId") in (None, 0), "WRONG_NODE")
+            else:
+                if linked is None:
+                    linked = self.request("nodes/list")
+                    require(isinstance(linked, list))
+                nodes = [node for node in linked if node["id"] == r["nodeId"]]
+                require(len(nodes) == 1 and type(r["nodeId"]) is int and r["nodeId"] > 0)
+                node = nodes[0]
+                require(node["name"] == p.node_instance_id and node["enable"] is True
+                        and node["status"] == "online" and type(node["lastHeartbeat"]) is int
+                        and 0 <= now() // 1000 - node["lastHeartbeat"] <= 150, "NODE_UNVERIFIED")
             stream = json.loads(r["streamSettings"])
             require(stream["network"] == "tcp" and stream["security"] == "tls"
                     and r["disableFlow"] is False and 1 <= r["port"] <= 65535)
             host = stream["tlsSettings"]["serverName"]
-            from vpn4us_next.setup_profile import https_url
             require(https_url("https://" + host, origin=True) == "https://" + host and ":" not in host)
+            if self.targets.get(p.route_id) != (host, r["port"]):
+                check_tls(host, r["port"])
             self.targets[p.route_id] = (host, r["port"])
         clients = {}
         for r in rows:
@@ -164,6 +186,11 @@ def project(v, sid, row, api, placements):
     pending = [op for op in journal.values() if op["sid"] == sid and op["pid"] == pid
                and op["state"] != "verified"]
     actual = observe(api, client)
+    if actual is not None and row["limit"]:
+        counter = actual["usedTraffic"]
+        require(type(counter) is int and counter >= 0 and base + counter >= row["used"], "COUNTER_RESET")
+        row["used"] = min(row["limit"], base + counter)
+        require(row["used"] < row["limit"], "EXHAUSTED")
     if actual is None or sorted(actual["inboundIds"]) != ids:
         require(not pending and key not in journal, "NO_REPLAY")
         if actual is None:
@@ -177,7 +204,7 @@ def project(v, sid, row, api, placements):
         journal[key] = dict(sid=sid, pid=pid, action=action, state="pending", at=now(), ids=ids)
         row["bases"][pid] = base
         v.commit()
-        api.change(action, client, ids)
+        api.change(action, client if action == "add" else actual["client"], ids)
         actual = observe(api, client)
     require(actual is not None and sorted(actual["inboundIds"]) == ids)
     require(pid in row["bases"], "UNTRACKED_CLIENT")
@@ -190,14 +217,15 @@ def project(v, sid, row, api, placements):
         journal[key]["state"] = "verified"
     require(not pending or all(op["state"] == "verified" for op in pending))
     require(not row["limit"] or row["used"] < row["limit"], "EXHAUSTED")
+    require(rights(sid, row).effective(now()))
     for p in placements:
         row["proof"][p.route_id] = dict(rev=row["rev"], placement=asdict(p),
                                         until=now() + 300000, uri=api.uri(p, row["uid"]))
 
 
-def sync(v, apis=None):
+def sync(v, apis=None, *, recovery_verified=False):
     d = v.data
-    require(d["phase"] in ("active", "recovery"))
+    require(d["phase"] == "active" or (d["phase"] == "recovery" and recovery_verified))
     apis = adapters(d, v.home) if apis is None else apis
     topology = preview_new_setup(d["profile"]).topology.index()
     held = []

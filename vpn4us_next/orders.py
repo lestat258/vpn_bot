@@ -32,6 +32,8 @@ def check_accounts(d):
     bot = telegram(d, "getMe")
     require(bot["is_bot"] is True and str(bot["id"]) == d["credentials"]["telegram.bot_token"].split(":")[0])
     require(telegram(d, "getWebhookInfo")["url"] == "")
+    admin = telegram(d, "getChat", chat_id=p.admin_id)
+    require(admin["type"] == "private" and admin["id"] == p.admin_id, "ADMIN_CHAT_UNVERIFIED")
     if p.payment_provider == "yookassa":
         info = provider(d, "me")
         require(str(info["account_id"]) == p.shop_id and info["test"] is True)
@@ -51,12 +53,12 @@ def verify(d, ref, obj):
     return obj["status"] == "succeeded" and obj["paid"] is True
 
 
-def settle(v, ref, obj):
+def settle(v, ref, obj, *, recovery=False):
     d = v.data
     order = d["orders"][ref]
     require(verify(d, ref, obj))
     sid, url = grant(v, "pay-" + identifier(order["payment"]), order["owner"],
-                     order["tariff"], order["amount"])
+                     order["tariff"], order["amount"], recovery=recovery)
     order.update(state="paid", sid=sid)
     v.commit()
     return url
@@ -67,6 +69,10 @@ def command(v, owner, text, update):
     require(d["phase"] == "active" and d["backend"] == "xui")
     profile = preview_new_setup(d["profile"])
     parts = text.split()
+    if parts == ["/status"] and owner == profile.admin_id:
+        pending = sum(op["state"] != "verified" for op in d["operations"].values())
+        return (f"{profile.service_name} · TEST\nПодписок: {len(d['rows'])}\n"
+                f"Операций на проверке: {pending}\nКопия (UTC, мс): {d['last_backup']}")
     if len(parts) == 2 and parts[0] == "/rotate":
         return rotate(v, parts[1], owner)
     if len(parts) == 2 and parts[0] == "/buy":
@@ -131,3 +137,22 @@ def poll(v):
             response = "Операция недоступна. /start"
         telegram(d, "sendMessage", chat_id=owner, text=response,
                  link_preview_options={"is_disabled": True})
+
+
+def reconcile_order(v, ref, payment):
+    """Recover a known checkout after a lost response. Never initiate another charge."""
+    d = v.data
+    require(d["backend"] == "xui" and d["phase"] in ("active", "recovery"))
+    order = d["orders"][ref]
+    require(order["state"] in ("creating", "waiting") and order.get("payment", payment) == payment)
+    require(not any(k != ref and o.get("payment") == payment for k, o in d["orders"].items()))
+    check_accounts(d)
+    obj = provider(d, "payments/" + identifier(payment))
+    candidate = dict(order, payment=payment)
+    paid = verify(dict(d, orders={ref: candidate}), ref, obj)
+    require(paid or obj["status"] in ("canceled", "pending", "waiting_for_capture"))
+    order.update(payment=payment, state="canceled" if obj["status"] == "canceled" else "waiting")
+    v.commit()
+    if paid:
+        # Keep recovery locked. Owner can explicitly rotate the undelivered URL.
+        settle(v, ref, obj, recovery=d["phase"] == "recovery")
