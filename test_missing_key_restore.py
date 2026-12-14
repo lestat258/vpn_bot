@@ -86,6 +86,20 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM missing_key_restores").fetchone(),("done",))
             self.assertEqual(db.execute("SELECT sub_url FROM subscriptions").fetchone(),("https://sub.invalid/old-sub",))
 
+    def test_migrated_key_never_recreated_from_old_zero_limit_snapshot(self):
+        self.save()
+        p=self.preview()
+        from device_rollout_apply import ensure_journal
+        with sqlite3.connect(self.path) as db:
+            ensure_journal(db)
+            db.execute("""INSERT INTO device_rollout_journal(subscription_id,old_limit,new_limit,prior_count,state)
+                VALUES(1,0,5,1,'done')""")
+        with self.assertRaises(ValueError):
+            self.apply(p)
+        with self.assertRaises(ValueError):
+            self.preview()
+        self.assertEqual(self.posts,0)
+
     def test_dynamic_recovery_after_catalog_replacement(self):
         self.save()
         attached=[]
