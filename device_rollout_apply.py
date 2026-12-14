@@ -63,8 +63,12 @@ def apply_one(path,sid,owner,*,read=snapshot,api_factory=XUIClient):
             try:
                 # Single native request. Even if the response is lost,
                 # verify rather than blindly retry.
-                api._request("POST","/panel/api/clients/bulkAdjust",
-                    {"emails":[identity[0]],"limitHwid":5},retries=1)
+                try:
+                    api._request("POST","/panel/api/clients/bulkAdjust",
+                        {"emails":[identity[0]],"limitHwid":5},retries=1)
+                except Exception:
+                    # Lost responses are ambiguous; read back once.
+                    pass
             finally:
                 api.session.close()
             after=read(path,sid,owner)
