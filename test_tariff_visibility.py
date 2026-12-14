@@ -168,7 +168,13 @@ class ScopedPreflightTests(unittest.TestCase):
     def test_actual_preflight_accepts_campaign_only_and_refuses_ordinary(self):
         # The older archive fixture omits the real tariffs primary key.
         with sqlite3.connect(self.path) as db:
-            db.execute("CREATE UNIQUE INDEX fixture_tariff_pk ON tariffs(id)")
+            db.executescript("""
+                ALTER TABLE tariffs RENAME TO old_tariffs;
+                CREATE TABLE tariffs(id INTEGER PRIMARY KEY,name TEXT,duration_days INTEGER,
+                    price_rub REAL,traffic_gb REAL,ip_limit INTEGER,is_active INTEGER);
+                INSERT INTO tariffs SELECT * FROM old_tariffs;
+                DROP TABLE old_tariffs;
+            """)
         tid=create_tariff(self.path,"Holiday",240,60,0,3,scope="campaign")
         args=(self.path,1,10,tid,240)
         with patch("inbound_policy.dynamic_enabled",return_value=False):
