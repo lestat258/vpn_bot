@@ -128,6 +128,12 @@ def wait_listener(port, owner=None, attempts=20):
     raise RuntimeError("Unexpected listener")
 
 
+def local_listener_ok():
+    lines = listener(LOCAL).splitlines()
+    return bool(lines) and all(len(line.split()) >= 5 and line.split()[3] == f"127.0.0.1:{LOCAL}"
+                               and '"x-ui"' in line for line in lines)
+
+
 def probe(path, sid, port):
     require(bool(re.fullmatch(r"[A-Za-z0-9_-]{1,250}", sid)), "Invalid probe identifier")
     # Keep the secret subscription URL out of process arguments and output.
@@ -244,6 +250,19 @@ def write_private(path, data):
         os.fsync(f.fileno())
 
 
+def install_conf(conf):
+    # Exclusive publication of a complete file: nginx never sees partial text.
+    fd, name = tempfile.mkstemp(prefix=".vpn4us-sub-gateway-",dir=CONF.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            f.write(conf)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(name,CONF)
+    finally:
+        os.unlink(name)
+
+
 def backup(old,new,conf,path,direct):
     BACKUPS.mkdir(mode=0o700,parents=True,exist_ok=True)
     require(BACKUPS.is_dir() and not BACKUPS.is_symlink()
@@ -272,6 +291,7 @@ def restore(folder):
             and old["subURI"] in (None,""), "Backup settings differ")
     current = settings_subset(read_settings())
     require(all(current[k] in (old[k],new[k]) for k in KEYS), "Unexpected current settings")
+    require(not CONF.is_symlink(),"Unexpected gateway symlink")
     if CONF.exists():
         require(not CONF.is_symlink() and CONF.read_text() == (folder/"nginx.conf").read_text(),
                 "Gateway configuration changed; manual review required")
@@ -296,7 +316,7 @@ def apply():
     conf = nginx_config(cert,key)
     folder = backup(old,new,conf,path,direct)
     try:
-        write_private(CONF,conf)
+        install_conf(conf)
         run("nginx","-t",timeout=20)
         print("Permanent nginx config validated; switching x-ui listener",flush=True)
         run("systemctl","stop","x-ui")
@@ -304,6 +324,7 @@ def apply():
         change_settings(old,new)
         run("systemctl","start","x-ui")
         wait_listener(LOCAL,'"x-ui"')
+        require(local_listener_ok(), "Upstream is not loopback-only")
         wait_probe(path,sid,LOCAL,direct)
         run("systemctl","reload","nginx")
         wait_listener(PUBLIC,'"nginx"')
@@ -312,11 +333,11 @@ def apply():
         inventory(path)
         health()
     except BaseException as exc:
-        print("CUTOVER FAILED:",type(exc).__name__,flush=True)
+        print("CUTOVER FAILED:",str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__,flush=True)
         try:
             restore(folder)
         except BaseException as rollback_error:
-            print("ROLLBACK NEEDS ROOT REVIEW:",type(rollback_error).__name__,flush=True)
+            print("ROLLBACK NEEDS ROOT REVIEW:",str(rollback_error) if isinstance(rollback_error,RuntimeError) else type(rollback_error).__name__,flush=True)
             print("Backup:",folder,flush=True)
         return 1
     print("Local upstream HTTPS: OK",flush=True)
@@ -350,5 +371,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print("GATEWAY HELD:",type(exc).__name__)
+        print("GATEWAY HELD:",str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__)
         raise SystemExit(1) from None
