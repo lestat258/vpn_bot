@@ -1,6 +1,7 @@
 from runtime_config import DB_PATH
 from date_display import display_date
 from subscription_traffic import usage as live_subscription_usage, usage_label
+import subscription_devices
 from screen_navigation import render_screen, render_command, render_photo_screen
 from form_navigation import FORM_SCREEN, is_current_screen, current_deposit_input
 import asyncio
@@ -188,7 +189,14 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     ip_limit = tariff[5] if tariff else 3
     from manual_key_terms import effective_limits
     traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
-    traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
+    if admin_view:
+        traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
+        device_data = None
+    else:
+        traffic, device_data = await asyncio.gather(
+            live_subscription_usage(DB_PATH, sub_id, user_id),
+            subscription_devices.registry(DB_PATH, sub_id, user_id))
+        traffic_text = usage_label(traffic)
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -215,6 +223,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     if current:
         buttons.insert(0,[types.InlineKeyboardButton(text="📥 Установить ключ", callback_data=f"install_key_{sub_id}")])
     if available and not admin_view:
+        buttons.append([types.InlineKeyboardButton(text="📱 Мои устройства", callback_data=f"hwdevices_{sub_id}_0")])
         buttons.append([types.InlineKeyboardButton(text="🗑️ Удалить ключ", callback_data=f"delete_key_{sub_id}")])
     buttons.extend([
         [types.InlineKeyboardButton(text="⬅️ Назад к ключам", callback_data="my_keys")],
@@ -239,6 +248,8 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         end_date=expiry_label,remaining=remaining_label,traffic_used=traffic_text,
         traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
+    if available and not admin_view:
+        text += "\n📱 Устройства: <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
 
     message = callback.message
     if has_link:
@@ -250,6 +261,36 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         # A long caption cannot fit a QR card. Keep one tracked text screen
         # with the subscription link rather than leave an orphan QR photo.
     await render_screen(message,text,reply_markup=kb,parse_mode="HTML")
+
+@router.callback_query(F.data.regexp(r"^hwdevices_[0-9]{1,10}_[0-9]{1,5}$"))
+async def show_key_devices(callback: types.CallbackQuery):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer("Откройте личный чат с ботом.",show_alert=True)
+        return
+    _, raw_sid, raw_page = callback.data.split("_")
+    sid, page = int(raw_sid), int(raw_page)
+    owner = callback.from_user.id
+    sub = get_subscription_details(sid)
+    if not sub or sub[8] != owner:
+        await callback.answer("Подписка не найдена.",show_alert=True)
+        return
+    await callback.answer()
+    data = await subscription_devices.registry(DB_PATH,sid,owner)
+    text, page, pages = subscription_devices.screen(data,page)
+    buttons = []
+    nav = []
+    if page > 0:
+        nav.append(types.InlineKeyboardButton(text="◀",callback_data=f"hwdevices_{sid}_{page-1}"))
+    if page+1 < pages:
+        nav.append(types.InlineKeyboardButton(text="▶",callback_data=f"hwdevices_{sid}_{page+1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.extend([
+        [types.InlineKeyboardButton(text="🔄 Обновить список",callback_data=f"hwdevices_{sid}_{page}")],
+        [types.InlineKeyboardButton(text="⬅️ К карточке ключа",callback_data=f"key_{sid}")]
+    ])
+    await render_screen(callback.message,text,
+                        reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
 
 # ============ ПРОДЛЕНИЕ КЛЮЧА ============
 
