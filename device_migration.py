@@ -124,3 +124,84 @@ def migrate_lab(path,sid,owner):
             raise ValueError("Migration unconfirmed; inspect, do not replay")
         return {"old_limit":data[0],"new_limit":new[0],"preserved":len(previous),
                 "registered":sum(not d["blocked"] for d in new[1])}
+
+def limit_view(path,sid,owner):
+    """Sanitized admin preview; no credentials or device fingerprints."""
+    import hashlib
+    import json
+    from subscription_devices import device_label,app_label,date_label
+    key,ids,identity,client,used,data=snapshot(path,sid,owner)
+    limit,devices=data
+    count=sum(not d["blocked"] for d in devices)
+    stamp=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(client),sorted(device_set(data))],
+        sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
+    lab=Path(path).resolve()==LAB_PATH and lab_http_allowed(path,LAB_PANEL) and identity[3]==LAB_PANEL
+    return {"id":sid,"owner":owner,"limit":limit,"registered":count,
+            "decision":decision(data),"fingerprint":stamp,"lab":lab,
+            "devices":[{"model":device_label(d),"app":app_label(d["app"]),
+                        "last":date_label(d["last"]),"blocked":d["blocked"]} for d in devices]}
+
+
+def prepare_limit(view,raw):
+    """Only raise a positive limit, or activate five on a safe lab candidate."""
+    if not view["lab"] or not isinstance(raw,str) or not raw.isascii() or not raw.isdecimal() or len(raw)>3:
+        raise ValueError("Limit edit is available only in TEST")
+    desired=int(raw)
+    old=view["limit"]
+    if not 1<=desired<=100 or desired<view["registered"]:
+        raise ValueError("Invalid limit")
+    if old==0 and (desired!=5 or view["decision"]!="candidate"):
+        raise ValueError("Activation requires verified devices and free slots")
+    if old>0 and desired<=old:
+        raise ValueError("Only increases are currently supported")
+    return {"sid":view["id"],"owner":view["owner"],"fingerprint":view["fingerprint"],
+            "old":old,"desired":desired,"registered":view["registered"]}
+
+
+def apply_lab_plan(path,plan):
+    """An explicit one-time lab operation. No live environment write path."""
+    import hashlib
+    import json
+    lab_guard(path)
+    sid,owner=plan["sid"],plan["owner"]
+    with renewal_lock(path,sid):
+        view=limit_view(path,sid,owner)
+        if prepare_limit(view,str(plan["desired"]))!=plan:
+            raise ValueError("Preview changed")
+        key,ids,identity,before,used,data=snapshot(path,sid,owner)
+        actual=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(before),sorted(device_set(data))],
+            sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
+        if actual!=plan["fingerprint"] or identity[3]!=LAB_PANEL:
+            raise ValueError("Preview changed before operation")
+        previous=device_set(data)
+        # A durable record prevents an ambiguous operation being replayed.
+        from admin_key_edit import tx
+        with tx(path) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS device_limit_lab_edits(
+                id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
+                old_limit INTEGER NOT NULL, new_limit INTEGER NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            if db.execute("SELECT 1 FROM device_limit_lab_edits WHERE subscription_id=? AND state IN ('applying','review')",(sid,)).fetchone():
+                raise ValueError("Previous limit operation needs review")
+            op=db.execute("INSERT INTO device_limit_lab_edits(subscription_id,old_limit,new_limit,state) VALUES(?,?,?,'applying')",
+                          (sid,plan["old"],plan["desired"])).lastrowid
+        try:
+            api=XUIClient(url=identity[3],api_token=identity[4])
+            try:
+                api._request("POST","/panel/api/clients/bulkAdjust",
+                    {"emails":[identity[0]],"limitHwid":plan["desired"]},retries=1)
+            finally:
+                api.session.close()
+            k2,i2,id2,after,after_used,new=snapshot(path,sid,owner)
+            if ((key,ids,identity)!=(k2,i2,id2) or new[0]!=plan["desired"]
+                    or stable(before,ignore_limit=True)!=stable(after,ignore_limit=True)
+                    or after_used<used or not previous<=device_set(new)):
+                raise ValueError("Limit write needs review")
+        except Exception:
+            with tx(path) as db:
+                db.execute("UPDATE device_limit_lab_edits SET state='review' WHERE id=? AND state='applying'",(op,))
+            return "review"
+        with tx(path) as db:
+            db.execute("UPDATE device_limit_lab_edits SET state='done' WHERE id=? AND state='applying'",(op,))
+        return "done"
