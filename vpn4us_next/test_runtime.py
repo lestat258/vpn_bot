@@ -540,3 +540,39 @@ class Runtime(unittest.TestCase):
                 self.assertEqual(restored.data["phase"], "recovery")
                 with self.assertRaises(ValueError):
                     orders.poll(restored)
+
+    def test_pair_private_code(self):
+        vault = Vault(self.root / "private")
+        d = reg.fresh(self.local_config(), {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        d["phase"] = "active"
+        vault.initialize(d)
+        bot = dict(is_bot=True, id=123, username="ExampleLocalBot")
+        admin = dict(type="private", id=555)
+        msg = {"text": "/start abc", "from": {"id": 555, "is_bot": False}, "chat": admin}
+        updates = [dict(update_id=i, message=m) for i, m in enumerate([
+            dict(msg, text="/start wrong"), dict(msg, forward_origin={}),
+            dict(msg, chat=dict(type="group", id=555)), dict(msg, chat=dict(type="private", id=777)), msg])]
+        replies = [bot, dict(url=""), updates, bot, dict(url=""), admin]
+        with patch.object(orders, "telegram", side_effect=replies) as api, patch.object(
+                orders.secrets, "token_hex", return_value="abc"):
+            orders.pair_private(vault, bot["username"], "123:synthetic", "standard", lambda _: None)
+            self.assertNotIn("sendMessage", [call.args[1] for call in api.call_args_list])
+        with vault.locked(False) as v:
+            self.assertEqual(v.data["offset"], 5)
+            self.assertEqual(v.data["profile"]["telegram"]["admin_id"], 555)
+            self.assertEqual(v.data["local_telegram"], "standard")
+            reg.validate(v.data)
+
+    def test_local_telegram_network_selection(self):
+        d = reg.fresh(self.local_config(), {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        d["phase"] = "active"
+        token = "123:" + "x" * 24
+        with patch.object(orders, "https", return_value=dict(ok=True, result={})) as api:
+            for network, suffix in (("standard", "/getMe"), ("test", "/test/getMe")):
+                candidate = orders._candidate(d, "ExampleLocalBot", token, network)
+                orders.telegram(candidate, "getMe")
+                self.assertEqual(api.call_args.args[1], "/bot" + token + suffix)
+            candidate["local_telegram"] = "standard"
+            candidate["backend"] = "xui"
+            with self.assertRaises(ValueError):
+                orders.telegram(candidate, "getMe")

@@ -3,6 +3,8 @@ from base64 import b64encode
 from copy import deepcopy
 from uuid import uuid4
 import re
+import secrets
+import time
 
 from vpn4us_next.panels import https
 from vpn4us_next.registry import grant, rotate, rights
@@ -13,7 +15,12 @@ from vpn4us_next.vault import require, now
 def telegram(d, method, **body):
     token = d["credentials"]["telegram.bot_token"]
     require(re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token))
-    response = https("https://api.telegram.org", "/bot" + token + "/test/" + method, "", body)
+    prefix = "/test/"
+    if d.get("local_telegram") == "standard":
+        require(d["backend"] == "xui-local" and d.get("local_bot") and
+                d["profile"]["payments"]["provider"] == "disabled", "LOCAL_ONLY")
+        prefix = "/"
+    response = https("https://api.telegram.org", "/bot" + token + prefix + method, "", body)
     require(response["ok"] is True)
     return response["result"]
 
@@ -29,22 +36,70 @@ def bot_enabled(d):
     return d["backend"] == "xui" or (d["backend"] == "xui-local" and "local_bot" in d)
 
 
-def pair_local(v, admin_id, username, token):
-    """Only allow a dedicated Telegram test account, with a single private operator."""
-    d = deepcopy(v.data)
+def _candidate(data, username, token, network):
+    d = deepcopy(data)
     require(d["backend"] == "xui-local" and d["phase"] == "active" and "local_bot" not in d)
-    require(type(admin_id) is int and 0 < admin_id < 2**52)
+    require(network in ("test", "standard"))
     require(re.fullmatch(r"[a-zA-Z0-9_]{2,29}bot", username, re.I))
     require(username.lower() not in ("vpn258_bot", "lestat258_bot"), "DEDICATED_TEST_BOT_REQUIRED")
-    d["profile"]["telegram"]["admin_id"] = admin_id
     d["local_bot"] = username.lower()
+    d["local_telegram"] = network
     d["credentials"]["telegram.bot_token"] = token
+    return d
+
+
+def _save_pair(v, d, admin_id, offset):
+    require(type(admin_id) is int and 0 < admin_id < 2**52)
+    d["profile"]["telegram"]["admin_id"] = admin_id
     check_accounts(d)
     d["revision"] += 1
     d["last_backup"] = 0
-    d["offset"] = 0
+    d["offset"] = offset
     v.data = d
     v.commit()
+
+
+def pair_local(v, admin_id, username, token):
+    _save_pair(v, _candidate(v.data, username, token, "test"), admin_id, 0)
+
+
+def _identity(d):
+    bot = telegram(d, "getMe")
+    require(bot["is_bot"] is True and str(bot["id"]) == d["credentials"]["telegram.bot_token"].split(":")[0])
+    if d["backend"] == "xui-local":
+        require(bot["username"].lower() == d["local_bot"], "WRONG_TEST_BOT")
+    require(telegram(d, "getWebhookInfo")["url"] == "", "WEBHOOK_IN_USE")
+
+
+def pair_private(vault, username, token, network, display=print):
+    """Keep the vault unlocked while waiting. Acknowledge nothing before a match."""
+    with vault.locked(False) as v:
+        candidate = _candidate(v.data, username, token, network)
+        instance = v.data["instance"]
+    _identity(candidate)
+    code = secrets.token_hex(16)
+    deadline = time.monotonic() + 180
+    display(f"Отправьте боту @{username} в личном чате в течение 3 минут:\n/start {code}")
+    while time.monotonic() < deadline:
+        updates = telegram(candidate, "getUpdates", limit=100, timeout=3)
+        require(len(updates) < 100, "DEDICATED_BOT_QUEUE_FULL")
+        for update in updates:
+            msg = update.get("message", {})
+            user = msg.get("from", {})
+            chat = msg.get("chat", {})
+            if (chat.get("type") != "private" or user.get("is_bot") is not False
+                    or chat.get("id") != user.get("id") or "forward_origin" in msg
+                    or msg.get("text") != "/start " + code):
+                continue
+            require(time.monotonic() < deadline, "PAIR_EXPIRED")
+            with vault.locked() as v:
+                require(v.data["instance"] == instance, "INSTANCE_CHANGED")
+                d = _candidate(v.data, username, token, network)
+                _save_pair(v, d, user["id"], update["update_id"] + 1)
+            return
+        if updates:
+            time.sleep(2)
+    raise ValueError("PAIR_EXPIRED")
 
 
 def check_accounts(d):
@@ -52,11 +107,7 @@ def check_accounts(d):
     require(p.environment == "test" and p.tax_provider == "disabled")
     if not bot_enabled(d):
         return
-    bot = telegram(d, "getMe")
-    require(bot["is_bot"] is True and str(bot["id"]) == d["credentials"]["telegram.bot_token"].split(":")[0])
-    if d["backend"] == "xui-local":
-        require(bot["username"].lower() == d["local_bot"], "WRONG_TEST_BOT")
-    require(telegram(d, "getWebhookInfo")["url"] == "")
+    _identity(d)
     admin = telegram(d, "getChat", chat_id=p.admin_id)
     require(admin["type"] == "private" and admin["id"] == p.admin_id, "ADMIN_CHAT_UNVERIFIED")
     if p.payment_provider == "yookassa":

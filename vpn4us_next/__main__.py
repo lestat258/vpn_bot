@@ -95,7 +95,7 @@ def parser():
     cmd.add_argument("sid")
     cmd.add_argument("bytes", type=int)
     cmd.add_argument("reference")
-    sub.add_parser("pair-test-bot")
+    sub.add_parser("pair-test-bot").add_argument("--username")
     cmd = sub.add_parser("reconcile-order")
     cmd.add_argument("ref")
     cmd.add_argument("payment")
@@ -140,12 +140,12 @@ def run(a):
         from getpass import GetPassWarning
         with warnings.catch_warnings():
             warnings.simplefilter("error", GetPassWarning)
-            username = input("Username нового бота Telegram Test > ").strip().lstrip("@")
-            admin = int(input("Ваш Telegram Test ID > "))
-            token = getpass("Токен нового тестового бота > ").strip()
-        with vault.locked() as v:
-            orders.pair_local(v, admin, username, token)
-            print("TEST_BOT_PAIRED")
+            username = (a.username or input("Username нового бота > ")).strip().lstrip("@")
+            network = input("1 — обычный Telegram, 2 — Telegram Test > ").strip()
+            require(network in ("1", "2"), "INVALID_NETWORK")
+            token = getpass(f"Токен нового @{username} > ").strip()
+        orders.pair_private(vault, username, token, "standard" if network == "1" else "test")
+        print("TEST_BOT_PAIRED")
         return
     if op == "serve":
         return service.serve(a.home, a.port, a.tls_cert, a.tls_key)
