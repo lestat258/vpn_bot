@@ -31,6 +31,10 @@ INTERVAL_SECONDS=86400
 MAX_DELETIONS=25
 
 
+class HwidRegistryRetained(ValueError):
+    """Keep the expired client disabled in the panel: deleting it loses HWIDs."""
+
+
 def ensure_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS expired_archive_history(
         id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
@@ -105,6 +109,8 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,validate_ca
         raise ValueError("Custom client options require review")
     if raw.get("trafficReset") not in ("never","",None) or raw.get("trafficResetDay") not in (0,1,None):
         raise ValueError("Traffic reset policy requires review")
+    if type(raw.get("limitHwid")) is int and raw["limitHwid"]>0:
+        raise HwidRegistryRetained("Retain expired HWID client and its device registrations")
     if raw.get("reset")!=0 or raw.get("limitHwid")!=0:
         raise ValueError("Custom renewal or HWID settings")
     if not all(field in raw for field in FIELDS if field!="id"):
@@ -276,6 +282,8 @@ def run_cycle(path,api_factory=None,*,apply=False,clock=None):
             else:
                 try:
                     status=archive_one(path,sid,owner,api_factory,apply=enabled,clock=clock)
+                except HwidRegistryRetained:
+                    status="HWID_REGISTRY_RETAINED"
                 except Exception:
                     status="HELD_OR_UNVERIFIED"
                 if status in ("ARCHIVED","ARCHIVE_REVIEW"):
