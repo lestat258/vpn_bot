@@ -79,3 +79,30 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
                 db.execute("INSERT INTO settings VALUES ('hwid_new_keys','5')")
             self.assertEqual(d.new_key_limit(path),5)
             self.assertEqual(d.new_key_limit(path,manual_issue=True),0)
+
+    def test_issue_checks_canonical_limit_without_second_write(self):
+        from unittest.mock import Mock
+        from services.vpn_service import _create_verified_client
+        api = Mock()
+        api.get_inbounds.return_value = [{"id":1}]
+        client = {"email":"user_sample","expiryTime":1,"totalGB":0,"limitIp":3,"limitHwid":5}
+        payload = {"client":client,"inboundIds":[1]}
+        evidence = {"uuid":"uuid-1","subid":"sub-1"}
+        for reported in (5,0):
+            with self.subTest(reported=reported), patch("admin_key_edit.assert_supported"), \
+                 patch("inbound_policy.select_for_server",return_value=[1]), \
+                 patch("vpn_client_verify.issuance_flows",return_value={1:""}), \
+                 patch("vpn_creation_guard.assert_absent_on_all_inbounds"), \
+                 patch("vpn_issue_journal.start_issue",return_value=42), \
+                 patch("vpn_client_verify.confirm_vless_client",return_value=evidence):
+                api.reset_mock()
+                api.get_inbounds.return_value = [{"id":1}]
+                api._request.side_effect = [{"success":True},client_reply(reported)]
+                if reported == 5:
+                    self.assertEqual(_create_verified_client(api,7,1,"user_sample",2,payload,False),
+                                     (42,"uuid-1","sub-1"))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        _create_verified_client(api,7,1,"user_sample",2,payload,False)
+                self.assertEqual([x.args[0] for x in api._request.call_args_list],["POST","GET"])
+                self.assertEqual(api._request.call_args_list[0].args[2]["client"]["limitHwid"],5)
