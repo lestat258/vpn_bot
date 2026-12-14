@@ -1,0 +1,63 @@
+{
+  "profile": {
+    "mode": "new",
+    "service": {
+      "name": "Example VPN",
+      "admin_origin": "https://admin.example.invalid",
+      "subscription_origin": "https://sub.example.invalid",
+      "environment": "test"
+    },
+    "telegram": {
+      "admin_id": 123456
+    },
+    "payments": {
+      "provider": "yookassa",
+      "shop_id": "12345"
+    },
+    "tax": {
+      "provider": "disabled"
+    },
+    "infrastructure": {
+      "panels": [
+        {
+          "instance_id": "central-1",
+          "api_url": "https://panel.example.invalid/base"
+        }
+      ],
+      "routes": [
+        {
+          "route_id": "de",
+          "panel_instance_id": "central-1",
+          "inbound_id": 100,
+          "node_instance_id": "de-node-1"
+        },
+        {
+          "route_id": "nl",
+          "panel_instance_id": "central-1",
+          "inbound_id": 102,
+          "node_instance_id": "nl-node-1"
+        }
+      ]
+    },
+    "tariffs": [
+      {
+        "tariff_id": "month",
+        "name": "Month",
+        "price_rub": "150.01",
+        "duration_days": 30,
+        "traffic_gb": 0,
+        "ip_limit": 3
+      }
+    ],
+    "backup": {
+      "destination": "external_encrypted",
+      "interval_hours": 24
+    }
+  },
+  "mapping": {
+    "month": [
+      "de",
+      "nl"
+    ]
+  }
+}

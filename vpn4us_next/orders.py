@@ -1,0 +1,133 @@
+"""Private-chat checkout. Test accounts only, provider polling, no inbound webhook."""
+from base64 import b64encode
+from uuid import uuid4
+import re
+
+from vpn4us_next.panels import https
+from vpn4us_next.registry import grant, rotate, rights
+from vpn4us_next.setup_profile import preview_new_setup, identifier
+from vpn4us_next.vault import require, now
+
+
+def telegram(d, method, **body):
+    token = d["credentials"]["telegram.bot_token"]
+    require(re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token))
+    response = https("https://api.telegram.org", "/bot" + token + "/test/" + method, "", body)
+    require(response["ok"] is True)
+    return response["result"]
+
+
+def provider(d, path, body=None, key=None):
+    raw = d["profile"]["payments"]["shop_id"] + ":" + d["credentials"]["payments.yookassa_secret_key"]
+    return https("https://api.yookassa.ru", "/v3/" + path,
+                 "Basic " + b64encode(raw.encode()).decode(), body,
+                 {"Idempotence-Key": key} if key else None)
+
+
+def check_accounts(d):
+    p = preview_new_setup(d["profile"])
+    require(p.environment == "test" and p.tax_provider == "disabled")
+    if d["backend"] == "lab":
+        return
+    bot = telegram(d, "getMe")
+    require(bot["is_bot"] is True and str(bot["id"]) == d["credentials"]["telegram.bot_token"].split(":")[0])
+    require(telegram(d, "getWebhookInfo")["url"] == "")
+    if p.payment_provider == "yookassa":
+        info = provider(d, "me")
+        require(str(info["account_id"]) == p.shop_id and info["test"] is True)
+
+
+def amount(value):
+    return {"currency": "RUB", "value": f"{value // 100}.{value % 100:02d}"}
+
+
+def verify(d, ref, obj):
+    order = d["orders"][ref]
+    require(obj["test"] is True and obj["id"] == order["payment"]
+            and obj["amount"] == amount(order["amount"])
+            and str(obj["recipient"]["account_id"]) == d["profile"]["payments"]["shop_id"]
+            and obj["metadata"] == {"order": ref, "instance": d["instance"]}
+            and obj.get("refunded_amount", amount(0)) == amount(0), "PAYMENT_CONFLICT")
+    return obj["status"] == "succeeded" and obj["paid"] is True
+
+
+def settle(v, ref, obj):
+    d = v.data
+    order = d["orders"][ref]
+    require(verify(d, ref, obj))
+    sid, url = grant(v, "pay-" + identifier(order["payment"]), order["owner"],
+                     order["tariff"], order["amount"])
+    order.update(state="paid", sid=sid)
+    v.commit()
+    return url
+
+
+def command(v, owner, text, update):
+    d = v.data
+    require(d["phase"] == "active" and d["backend"] == "xui")
+    profile = preview_new_setup(d["profile"])
+    parts = text.split()
+    if len(parts) == 2 and parts[0] == "/rotate":
+        return rotate(v, parts[1], owner)
+    if len(parts) == 2 and parts[0] == "/buy":
+        t = next(t for t in profile.tariffs if t.tariff_id == parts[1])
+        if not t.price_kopecks:
+            return grant(v, f"free-{owner}-{t.tariff_id}", owner, t.tariff_id, 0)[1] or "Уже выдано"
+        require(not any(o["owner"] == owner and o["state"] in ("creating", "waiting")
+                        for o in d["orders"].values()))
+        check_accounts(d)
+        ref = uuid4().hex
+        order = dict(owner=owner, tariff=t.tariff_id, amount=t.price_kopecks,
+                     at=now(), state="creating", update=update)
+        d["orders"][ref] = order
+        v.commit()
+        obj = provider(d, "payments", dict(amount=amount(t.price_kopecks), capture=True,
+                       confirmation={"type": "redirect", "return_url": profile.admin_origin},
+                       metadata={"order": ref, "instance": d["instance"]}), ref)
+        order["payment"] = identifier(obj["id"])
+        verify(d, ref, obj)
+        url = obj["confirmation"]["confirmation_url"]
+        require(url.startswith("https://yoomoney.ru/") or url.startswith("https://yookassa.ru/"))
+        order["state"] = "waiting"
+        v.commit()
+        return url
+    lines = [profile.service_name, "Тестовая среда"]
+    lines.extend(f"/buy {t.tariff_id} — {t.name}, {amount(t.price_kopecks)['value']} ₽"
+                 for t in profile.tariffs)
+    lines.extend(f"Заменить ссылку: /rotate {sid}" for sid, row in d["rows"].items()
+                 if row["owner"] == owner and rights(sid, row).effective(now()))
+    return "\n".join(lines)
+
+
+def poll(v):
+    d = v.data
+    require(d["phase"] == "active" and d["backend"] == "xui")
+    for ref, order in d["orders"].items():
+        if order["state"] != "waiting":
+            continue
+        obj = provider(d, "payments/" + identifier(order["payment"]))
+        if verify(d, ref, obj):
+            url = settle(v, ref, obj)
+            if url:
+                telegram(d, "sendMessage", chat_id=order["owner"], text=url,
+                         link_preview_options={"is_disabled": True})
+        elif obj["status"] == "canceled":
+            order["state"] = "canceled"
+            v.commit()
+    for item in telegram(d, "getUpdates", offset=d["offset"], limit=5, timeout=0):
+        uid = item["update_id"]
+        if uid < d["offset"]:
+            continue
+        d["offset"] = uid + 1
+        v.commit()
+        msg = item.get("message", {})
+        owner = msg.get("from", {}).get("id")
+        if (type(owner) is not int or msg.get("chat", {}).get("type") != "private"
+                or msg["chat"]["id"] != owner or not msg.get("text")):
+            continue
+        try:
+            response = command(v, owner, msg["text"], uid)
+        except (ValueError, KeyError, StopIteration):
+            response = "Операция недоступна. /start"
+        telegram(d, "sendMessage", chat_id=owner, text=response,
+                 link_preview_options={"is_disabled": True})
