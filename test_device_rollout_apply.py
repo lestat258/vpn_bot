@@ -33,6 +33,21 @@ class RolloutApplyTests(unittest.TestCase):
                         r.apply_one(path,2,11,read=Mock(return_value=record()),api_factory=factory)
                     factory.assert_not_called()
 
+    def test_rollout_invalidates_obsolete_snapshot_before_remote_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"data.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE active_key_snapshots(subscription_id INTEGER PRIMARY KEY)")
+                db.execute("INSERT INTO active_key_snapshots VALUES(1),(2)")
+            api=Mock()
+            def post(*args,**kwargs):
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute("SELECT subscription_id FROM active_key_snapshots").fetchall(),[(2,)])
+                return {"success":True}
+            api._request.side_effect=post
+            result=r.apply_one(path,1,11,read=Mock(side_effect=[record(),record(),record(5)]),api_factory=Mock(return_value=api))
+            self.assertEqual(result,("done",1))
+
     def test_registry_change_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"data.db"
