@@ -125,6 +125,20 @@ def migrate_lab(path,sid,owner):
         return {"old_limit":data[0],"new_limit":new[0],"preserved":len(previous),
                 "registered":sum(not d["blocked"] for d in new[1])}
 
+def fingerprint(sid,owner,identity,ids,client,data):
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(client),sorted(device_set(data))],
+        sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
+
+
+def production_allowed(path,url):
+    import os
+    return (Path(path).resolve()==Path("/var/lib/vpn4us/data/data.db")
+            and os.environ.get("VPN4US_PAYMENT_MODE","live")=="live"
+            and url.startswith("https://"))
+
+
 def limit_view(path,sid,owner):
     """Sanitized admin preview; no credentials or device fingerprints."""
     import hashlib
@@ -133,24 +147,23 @@ def limit_view(path,sid,owner):
     key,ids,identity,client,used,data=snapshot(path,sid,owner)
     limit,devices=data
     count=sum(not d["blocked"] for d in devices)
-    stamp=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(client),sorted(device_set(data))],
-        sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
+    stamp=fingerprint(sid,owner,identity,ids,client,data)
     lab=Path(path).resolve()==LAB_PATH and lab_http_allowed(path,LAB_PANEL) and identity[3]==LAB_PANEL
     return {"id":sid,"owner":owner,"name":safe_label(identity[0].removeprefix("user_"),80),"limit":limit,"registered":count,
-            "decision":decision(data),"fingerprint":stamp,"lab":lab,
+            "decision":decision(data),"fingerprint":stamp,"lab":lab,"production":production_allowed(path,identity[3]),
             "devices":[{"model":device_label(d),"app":app_label(d["app"]),
                         "last":date_label(d["last"]),"blocked":d["blocked"]} for d in devices]}
 
 
 def prepare_limit(view,raw):
-    """Lab only: decreases require free headroom and an unchanged registry."""
-    if not view["lab"] or not isinstance(raw,str) or not raw.isascii() or not raw.isdecimal() or len(raw)>3:
-        raise ValueError("Limit edit is available only in TEST")
+    """STABLE edits only for existing positive limits; decreases require headroom."""
+    if not (view["lab"] or view.get("production")) or not isinstance(raw,str) or not raw.isascii() or not raw.isdecimal() or len(raw)>3:
+        raise ValueError("Limit edit unavailable")
     desired=int(raw)
     old=view["limit"]
     if not 1<=desired<=100 or desired<view["registered"]:
         raise ValueError("Invalid limit")
-    if old==0 and (desired!=5 or view["decision"]!="candidate"):
+    if old==0 and (view.get("production") or desired!=5 or view["decision"]!="candidate"):
         raise ValueError("Activation requires verified devices and free slots")
     if old>0 and desired==old:
         raise ValueError("Limit unchanged")
