@@ -576,3 +576,65 @@ class Runtime(unittest.TestCase):
             candidate["backend"] = "xui"
             with self.assertRaises(ValueError):
                 orders.telegram(candidate, "getMe")
+
+    def menu_setup(self):
+        d = reg.fresh(self.local_config(), {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        d.update(phase="active", local_bot="samplebot", local_telegram="standard")
+        d["credentials"]["telegram.bot_token"] = "123:synthetic"
+        d["profile"]["telegram"]["admin_id"] = 777
+        self.v.data = d
+        self.v.commit()
+        return d
+
+    def menu_update(self, uid, action, actor=777, chat=777, bot=123):
+        return {"update_id": uid, "callback_query": {"id": "test", "data": action,
+                "from": {"id": actor, "is_bot": False},
+                "message": {"message_id": 8, "chat": {"type": "private", "id": chat},
+                            "from": {"id": bot}}}}
+
+    def test_local_buttons(self):
+        self.menu_setup()
+        update = dict(update_id=22, message={"from": {"id": 777, "is_bot": False},
+                      "chat": {"type": "private", "id": 777}, "text": "/start"})
+        with patch.object(orders, "telegram") as api:
+            orders.poll(self.v, [update])
+            self.assertEqual(api.call_args.args[1], "sendMessage")
+            self.assertIn("issue:month", str(api.call_args.kwargs["reply_markup"]))
+            orders.poll(self.v, [self.menu_update(23,"health")])
+            self.assertEqual(api.call_args.args[1], "editMessageText")
+            self.assertIn("Резервная копия", api.call_args.kwargs["text"])
+
+    def test_local_buttons_no_cross_chat(self):
+        self.menu_setup()
+        with patch.object(orders, "telegram") as api:
+            orders.poll(self.v, [self.menu_update(1, "issue:month", actor=999),
+                                 self.menu_update(2, "issue:month", chat=999),
+                                 self.menu_update(3, "issue:month", bot=999)])
+            api.assert_not_called()
+            self.assertFalse(self.v.data["rows"])
+
+    def test_local_double_click(self):
+        d = self.menu_setup()
+        with patch.object(orders, "telegram") as api, patch.object(panels, "sync") as sync:
+            orders.poll(self.v, [self.menu_update(10, "issue:month"), self.menu_update(11, "issue:month")])
+            self.assertEqual(len(d["rows"]), 1)
+            self.assertEqual(len(d["ledger"]), 1)
+            sync.assert_called_once()
+            self.assertIn("уже выдавалась", api.call_args.kwargs["text"])
+            self.assertNotIn("https://", api.call_args.kwargs["text"])
+            self.assertNotIn("synthetic", str(api.call_args.kwargs))
+            reg.validate(d)
+
+    def test_local_stale_button(self):
+        self.menu_setup()
+        with patch.object(orders, "telegram") as api:
+            orders.poll(self.v, [self.menu_update(11, "issue:missing")])
+            self.assertFalse(self.v.data["ledger"])
+            self.assertIn("Локальная", api.call_args.kwargs["text"])
+
+    def test_local_recovery_disables_long_poll(self):
+        d = self.menu_setup()
+        d["phase"] = "recovery"
+        with patch.object(orders, "telegram") as api, self.assertRaises(ValueError):
+            orders.next_updates(d, 4)
+        api.assert_not_called()

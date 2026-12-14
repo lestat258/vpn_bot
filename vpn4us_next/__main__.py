@@ -150,23 +150,37 @@ def run(a):
     if op == "serve":
         return service.serve(a.home, a.port, a.tls_cert, a.tls_key)
     if op == "worker":
+        maintenance = 0
         while True:
+            delay = 20
             try:
                 with vault.locked() as v:
                     require(v.data["phase"] == "active")
-                    service.backup(v, a.destination, a.key)
-                    held = panels.sync(v)
-                    if held:
-                        print("HOLD", len(held), file=sys.stderr)
-                    if orders.bot_enabled(v.data):
+                    if time.monotonic() >= maintenance or not v.data["last_backup"]:
+                        service.backup(v, a.destination, a.key)
+                        held = panels.sync(v)
+                        if held:
+                            print("HOLD", len(held), file=sys.stderr)
+                        maintenance = time.monotonic() + 20
+                    snapshot = v.data
+                    local_bot = snapshot["backend"] == "xui-local" and orders.bot_enabled(snapshot)
+                    if orders.bot_enabled(snapshot) and not local_bot:
                         orders.poll(v)
+                if local_bot:
+                    updates = orders.next_updates(snapshot, 0 if a.once else 4)
+                    if updates:
+                        with vault.locked() as v:
+                            require(v.data["instance"] == snapshot["instance"] and
+                                    v.data.get("local_bot") == snapshot["local_bot"])
+                            orders.poll(v, updates)
+                    delay = 0.1
             except Exception:
                 if a.once:
                     raise
                 print("WORKER_CHECK_REQUIRED", file=sys.stderr)
             if a.once:
                 return
-            time.sleep(20)
+            time.sleep(delay)
     with vault.locked() as v:
         d = v.data
         if op == "status":

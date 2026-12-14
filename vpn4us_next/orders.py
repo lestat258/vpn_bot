@@ -185,7 +185,51 @@ def command(v, owner, text, update):
     return "\n".join(lines)
 
 
-def poll(v):
+def next_updates(d, timeout=0):
+    require(d["phase"] == "active" and bot_enabled(d))
+    return telegram(d, "getUpdates", offset=d["offset"], limit=5, timeout=timeout)
+
+
+def local_response(v, item):
+    from vpn4us_next.local_menu import render
+    d = v.data
+    admin = d["profile"]["telegram"]["admin_id"]
+    query = item.get("callback_query")
+    if query:
+        msg = query.get("message", {})
+        sender = query.get("from", {})
+        action = query.get("data", "")
+    else:
+        msg = item.get("message", {})
+        sender = msg.get("from", {})
+        text = msg.get("text", "").strip()
+        action = {"/start": "home", "/status": "health", "/menu": "home", "/my": "mine"}.get(text)
+        if action is None:
+            return False
+    if (sender.get("id") != admin or msg.get("chat", {}).get("type") != "private"
+            or msg["chat"].get("id") != admin or sender.get("is_bot") is not False):
+        return True
+    if query:
+        if str(msg.get("from", {}).get("id")) != d["credentials"]["telegram.bot_token"].split(":")[0]:
+            return True
+        try:
+            telegram(d, "answerCallbackQuery", callback_query_id=query["id"])
+        except (ValueError, OSError):
+            pass
+    try:
+        body = render(v, admin, action)
+    except (ValueError, KeyError, StopIteration):
+        body = render(v, admin, "home")
+    if query:
+        if msg.get("text") == body["text"] and msg.get("reply_markup") == body["reply_markup"]:
+            return True
+        telegram(d, "editMessageText", chat_id=admin, message_id=msg["message_id"], **body)
+    else:
+        telegram(d, "sendMessage", chat_id=admin, **body)
+    return True
+
+
+def poll(v, updates=None):
     d = v.data
     require(d["phase"] == "active" and bot_enabled(d))
     for ref, order in d["orders"].items():
@@ -200,12 +244,14 @@ def poll(v):
         elif obj["status"] == "canceled":
             order["state"] = "canceled"
             v.commit()
-    for item in telegram(d, "getUpdates", offset=d["offset"], limit=5, timeout=0):
+    for item in next_updates(d) if updates is None else updates:
         uid = item["update_id"]
         if uid < d["offset"]:
             continue
         d["offset"] = uid + 1
         v.commit()
+        if d["backend"] == "xui-local" and local_response(v, item):
+            continue
         msg = item.get("message", {})
         owner = msg.get("from", {}).get("id")
         if (type(owner) is not int or msg.get("chat", {}).get("type") != "private"
