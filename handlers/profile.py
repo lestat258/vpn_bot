@@ -296,6 +296,22 @@ async def render_device_list(callback,sid,page=0,notice=None):
                         reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons),parse_mode="HTML")
 
 
+@router.callback_query(F.data.regexp(r"^hwid_notice_[1-9][0-9]{0,9}$"))
+async def open_device_notice(callback: types.CallbackQuery):
+    from callback_navigation import notice_button
+    message=callback.message
+    if (not message or message.chat.type!="private" or message.chat.id!=callback.from_user.id
+            or not notice_button(message,callback.data)):
+        await callback.answer("Откройте список ключей.",show_alert=True)
+        return
+    sid=int(callback.data.rsplit("_",1)[1])
+    sub=get_subscription_details(sid)
+    if not sub or sub[8]!=callback.from_user.id:
+        await callback.answer("Подписка не найдена.",show_alert=True)
+        return
+    await callback.answer()
+    await render_device_list(callback,sid)
+
 @router.callback_query(F.data.regexp(r"^hwdevices_[0-9]{1,10}_[0-9]{1,5}$"))
 async def show_key_devices(callback: types.CallbackQuery):
     if not device_callback_current(callback):
