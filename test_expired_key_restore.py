@@ -143,10 +143,12 @@ class RestoreTests(unittest.TestCase):
         self.run_restore()
         self.assertEqual(self.client["limitHwid"],0)
 
-    def test_refunded_history_preserves_old_limit(self):
+    def test_refunded_history_does_not_authorize_restore(self):
         self.hwid_policy_fixture(evidence="refunded")
-        self.run_restore()
-        self.assertEqual(self.client["limitHwid"],0)
+        with self.assertRaises(ValueError):
+            self.run_restore()
+        self.assertEqual(self.posts(),[])
+        self.assertEqual(state_for(self.path,1),"archived")
 
     def test_manual_archive_preserves_old_limit(self):
         self.hwid_policy_fixture(original_name="Admin Tariff")
