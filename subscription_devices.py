@@ -1,9 +1,11 @@
-"""Read-only subscription device registry via the assigned 3x-ui 3.12.0 panel.
+"""Subscription device registry via the assigned 3x-ui 3.12.0 panel.
 
 HWID identifies subscription fetches, not live Xray connections. Do not expose
 raw HWIDs, tokens, credentials or other subscribers' device records.
 """
 import asyncio
+import hashlib
+import hmac
 import json
 import re
 import unicodedata
@@ -71,7 +73,12 @@ def parse_devices(reply):
         if type(did) is not int or did <= 0 or did in ids or type(blocked) is not bool:
             raise ValueError("Invalid device identity")
         ids.add(did)
-        devices.append(dict(id=did, blocked=blocked,
+        # Only a short digest of stable device facts travels in callbacks.
+        fingerprint = r.get("fingerprint")
+        first = timestamp(r.get("firstSeen"))
+        stamp = (hashlib.sha256(f"{did}:{first}:{fingerprint}".encode()).hexdigest()[:16]
+                 if first and isinstance(fingerprint,str) and re.fullmatch(r"[a-fA-F0-9]{12}",fingerprint) else None)
+        devices.append(dict(id=did, blocked=blocked, stamp=stamp,
                             model=safe_label(r.get("deviceModel")),
                             os=safe_label(r.get("deviceOs"),24),
                             version=safe_label(r.get("osVersion"),20),
@@ -173,6 +180,91 @@ def screen(data, page=0):
         lines.append("  Обновление подписки: "+date_label(d["last"])+" МСК")
         lines.append("")
     lines.append("В списке — устройства, передавшие HWID при обновлении подписки; это не список подключений онлайн.")
+    if limit:
+        lines.append("Удаление записи освобождает место, но не отзывает уже сохранённые конфигурации.")
     if pages > 1:
         lines.append(f"Страница {page+1} из {pages}")
     return "\n".join(lines), page, pages
+
+
+def active_target(path, sid, owner):
+    """For mutations: require an active local entitlement, not just ownership."""
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+        row=db.execute("SELECT is_active FROM subscriptions WHERE id=? AND telegram_id=?",(sid,owner)).fetchone()
+        if not row or row[0]!=1:
+            return None
+        from expired_key_restore import blocks_membership_sync
+        from admin_key_edit import blocked as edit_blocked
+        from refund_access import blocks_removal
+        if blocks_membership_sync(db,sid) or edit_blocked(db,sid) or blocks_removal(db,sid):
+            return None
+    return target(path,sid,owner)
+
+
+def selected_device(data, did, stamp):
+    if data is None or not data[0] or type(did) is not int or did<=0:
+        return None
+    if not isinstance(stamp,str) or not re.fullmatch(r"[0-9a-f]{16}",stamp):
+        return None
+    return next((d for d in data[1] if d["id"]==did and not d["blocked"]
+                 and d["stamp"] and hmac.compare_digest(d["stamp"],stamp)),None)
+
+
+async def remove_once(client, path, sid, owner, identity, did, stamp):
+    """At most one DELETE; independent readback even after a lost response."""
+    before=await read_registry(client,identity)
+    if not selected_device(before,did,stamp):
+        return "stale"
+    if await asyncio.to_thread(active_target,path,sid,owner)!=identity:
+        return "stale"
+    email, uid, subid, url, token=identity
+    endpoint=url+"/panel/api/clients/hwids/"+quote(email,safe="")+"/"+str(did)
+    try:
+        await json_reply(client,"DELETE",endpoint,token)
+    except Exception:
+        # A failed acknowledgement is not proof of failure. Never replay here.
+        pass
+    try:
+        after=await read_registry(client,identity)
+        if await asyncio.to_thread(active_target,path,sid,owner)!=identity:
+            return "unknown"
+        if after[0]!=before[0]:
+            return "unknown"
+        if not any(d["id"]==did for d in after[1]):
+            return "removed"
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _remove(path,sid,owner,did,stamp):
+    """Share the existing per-subscription lock with renewal/removal/edit.
+
+    The thread owns the lock until verification finishes, even if a Telegram
+    callback is cancelled. Only the exact registered device is eligible.
+    """
+    import httpx
+    from subscription_renewal import renewal_lock
+    async def perform(identity):
+        async with httpx.AsyncClient(timeout=4,verify=True,follow_redirects=False,trust_env=False) as client:
+            return await remove_once(client,path,sid,owner,identity,did,stamp)
+    try:
+        with renewal_lock(path,sid):
+            identity=active_target(path,sid,owner)
+            if identity is None:
+                return "stale"
+            return asyncio.run(perform(identity))
+    except Exception:
+        return "unknown"
+
+
+async def remove(path,sid,owner,did,stamp):
+    if (type(sid) is not int or sid<=0 or type(owner) is not int or owner<=0
+            or type(did) is not int or not 0<did<2**63 or not isinstance(stamp,str)
+            or not re.fullmatch(r"[0-9a-f]{16}",stamp)):
+        return "stale"
+    async with _LIMIT:
+        return await asyncio.to_thread(_remove,path,sid,owner,did,stamp)
