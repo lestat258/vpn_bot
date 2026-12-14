@@ -152,6 +152,8 @@ class RestoreTests(unittest.TestCase):
         self.hwid_policy_fixture()
         from tariff_visibility import save_special
         with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE tariffs ADD COLUMN is_active INTEGER DEFAULT 1")
+            db.execute("UPDATE tariffs SET is_active=0 WHERE id=1")
             save_special(db,1,"manual",0)
         self.run_restore()
         self.assertEqual(self.client["limitHwid"],0)
