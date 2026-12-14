@@ -347,10 +347,16 @@ async def technical_notice_worker(bot):
 
 
 async def _clean_command(message):
-    # Only exact navigation commands, after a successful screen update.
-    # Never erase arbitrary messages, amounts, promo codes, or deep links.
-    if getattr(message,"text",None) not in MENU_COMMANDS:
+    # Only recognized private navigation commands and supported /start
+    # payloads, after a successful screen update. Never erase arbitrary input.
+    import re
+    text=getattr(message,"text",None)
+    if _key(message,command=True) is None:
         return
+    if text not in MENU_COMMANDS:
+        if not isinstance(text,str) or not re.fullmatch(
+                r"/start(?:@[A-Za-z0-9_]{5,32})?(?:[ \t]+(?:m_[a-f0-9]{24}|ref_[0-9]{1,19}))?",text):
+            return
     try:
         await message.delete()
     except TelegramAPIError:
