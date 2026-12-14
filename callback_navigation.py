@@ -115,9 +115,10 @@ def displayed(message, value):
 
 
 def campaign_notice(message,value):
-    """A read-only entry point on an actual bot-owned text broadcast."""
+    """A read-only entry point on an actual bot-owned text or photo broadcast."""
     return (isinstance(value,str) and re.fullmatch(r"campaign_open_m_[a-f0-9]{24}",value) is not None
-            and isinstance(getattr(message,"text",None),str) and displayed(message,value))
+            and (isinstance(getattr(message,"text",None),str) or bool(getattr(message,"photo",None)))
+            and displayed(message,value))
 
 
 def notice_button(message, value):
