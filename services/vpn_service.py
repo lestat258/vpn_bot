@@ -90,6 +90,11 @@ def _create_verified_client(xui, owner, server_id, email, tariff_id, payload, al
     confirmed = confirm_vless_client(xui, DB_PATH, server_id, inbound_ids, email,
                                      expected_uuid=evidence["uuid"], expected_subid=evidence["subid"],
                                      minimum_expiry_ms=client["expiryTime"], **verification)
+    if "limitHwid" in client:
+        from subscription_devices import verified_limit
+        reply = xui._request("GET", "/panel/api/clients/get/" + quote(email,safe=""),retries=1)
+        if verified_limit(reply,email,confirmed["uuid"],confirmed["subid"]) != client["limitHwid"]:
+            raise RuntimeError("3x-ui не подтвердила лимит устройств")
     return issue_id, confirmed["uuid"], confirmed["subid"]
 
 
@@ -187,6 +192,11 @@ class VPNService:
                 },
                 "inboundIds": inbound_ids
             }
+
+            from subscription_devices import new_key_limit
+            hwid_limit = await asyncio.to_thread(new_key_limit, DB_PATH, manual_issue=manual_issue)
+            if hwid_limit:
+                client_data["client"]["limitHwid"] = hwid_limit
 
             issue_id, real_uuid, subid = await asyncio.to_thread(
                 _create_verified_client, xui, telegram_id, best_server["id"], email, tariff_id,

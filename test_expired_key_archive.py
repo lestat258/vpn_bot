@@ -236,6 +236,15 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.one()
         self.assertFalse(self.posts())
 
+    def test_hwid_registry_retained_without_delete(self):
+        self.client["limitHwid"]=5
+        report=run_cycle(self.path,self.factory,apply=True,clock=lambda:NOW)
+        self.assertEqual(report["counts"],{"HWID_REGISTRY_RETAINED":1})
+        self.assertFalse(self.posts())
+        self.assertIsNone(state_for(self.path,1))
+        self.assertEqual(self.client["limitHwid"],5)
+        self.assertFalse(self.client["enable"])
+
     def test_conflict_or_special_settings_protected(self):
         self.client["limitHwid"]=1
         with self.assertRaises(ValueError):self.one()
