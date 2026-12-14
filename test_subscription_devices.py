@@ -52,7 +52,7 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
             http.assert_not_called()
 
     def test_limit_zero_unknown_and_malformed(self):
-        self.assertEqual(d.summary((0,[])),"0 · без HWID-лимита")
+        self.assertEqual(d.summary((0,[])),"0 · без ограничения")
         self.assertEqual(d.summary((5,[])),"0 из 5")
         self.assertIn("Не удалось",d.summary(None))
         for bad in (False,None,"5",-1):
@@ -61,6 +61,22 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
         for bad in ([item(1),item(1)],[dict(item(1),blocked="false")]):
             with self.assertRaises(ValueError):
                 d.parse_devices({"success":True,"obj":bad})
+
+    def test_compact_app_labels_and_numbered_release_buttons(self):
+        rows=[dict(item(1),userAgent="Happ/6.5.0/ios/2611270926680"),
+              dict(item(2),userAgent="INCY/2.7.7/ios CFNetwork/3896.200.61 Darwin/27.2")]
+        data=(5,d.parse_devices({"success":True,"obj":rows}))
+        text,_,_=d.screen(data)
+        self.assertIn("Happ 6.5.0",text)
+        self.assertIn("Incy 2.7.7",text)
+        self.assertNotIn("CFNetwork",text)
+        self.assertNotIn("2611270926680",text)
+        self.assertNotIn("HWID",text)
+        buttons=[d.device_button(row,i) for i,row in enumerate(data[1],1)]
+        self.assertNotEqual(*buttons)
+        self.assertIn("Incy",buttons[0])
+        self.assertIn("Happ",buttons[1])
+        self.assertEqual(d.app_label("Unknown/42"),"Unknown")
 
     def test_pagination_and_blocked_slots(self):
         data=(5,d.parse_devices({"success":True,"obj":[item(i,i>5) for i in range(1,11)]}))
