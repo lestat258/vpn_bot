@@ -190,7 +190,7 @@ def public_receipt_url(inn, receipt_uuid):
 
 
 class BeforeIncomeUnavailable(RuntimeError):
-    """Network failure during authentication; income POST has not been called."""
+    """Transport failure with evidence that the income POST was not sent."""
 
 
 def retry_before_income(path,payment_id):
@@ -251,9 +251,24 @@ async def issue(path, amount, description, operation_time):
         disable_income_retry(income.http)
         income.http.timeout=90.0
         LOG.info("Fiscal stage=income started")
+        import httpx
         try:
             result = await asyncio.wait_for(income.create(name=description, amount=amount, quantity=1,
                                      operation_time=operation_time),timeout=95)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            # nalogo 1.0.0 sends one POST /income; its 401 replay is disabled above.
+            # HTTPX connection/pool errors occur before the request is sent.
+            # Require the actual income request; unknown evidence remains ambiguous.
+            try:
+                request = exc.request
+                unsent = request.method == "POST" and request.url.path.endswith("/income")
+            except (AttributeError, RuntimeError):
+                unsent = False
+            if unsent:
+                LOG.warning("Fiscal stage=income connection unavailable; request not sent: %s", type(exc).__name__)
+                raise BeforeIncomeUnavailable("Fiscal income connection unavailable") from None
+            LOG.warning("Fiscal stage=income error=%s",type(exc).__name__)
+            raise
         except Exception as exc:
             LOG.warning("Fiscal stage=income error=%s",type(exc).__name__)
             raise
@@ -298,7 +313,7 @@ async def process_tax_receipt(payment_id, *, db_path=DB_PATH,
         # Only the built-in adapter may prove no income POST was attempted.
         try:
             if issuer is None and await asyncio.to_thread(retry_before_income,db_path,payment_id):
-                LOG.warning("Fiscal authentication deferred; safe queue retry scheduled")
+                LOG.warning("Fiscal connection deferred; safe queue retry scheduled")
                 return False
             await asyncio.to_thread(review,db_path,payment_id,type(exc).__name__)
         except Exception:
