@@ -41,10 +41,24 @@ def tx(path):
 
 def clean(value,limit,required=True):
     if not isinstance(value,str):
-        raise ValueError("Некорректный текст")
-    value=value.strip()
-    if (required and not value) or len(value)>limit or any(unicodedata.category(c).startswith("C") and c!="\n" for c in value):
-        raise ValueError("Некорректный текст или превышен лимит")
+        raise ValueError("Некорректный тип текста")
+
+    value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    if required and not value:
+        raise ValueError("Обязательное текстовое поле не заполнено")
+
+    if len(value) > limit:
+        raise ValueError(
+            f"Превышен лимит текста: {len(value)} из {limit} символов"
+        )
+
+    for c in value:
+        if unicodedata.category(c).startswith("C") and c != "\n":
+            raise ValueError(
+                f"Недопустимый символ в тексте: U+{ord(c):04X}"
+            )
+
     return value
 
 def number(raw,low,high):
