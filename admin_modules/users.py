@@ -501,6 +501,8 @@ async def device_limit_confirm(request:Request,telegram_id:int,sub_id:int):
         _,target_id,plan=device_previews.take(session,form.get("confirm_token",""),telegram_id)
         if target_id!=sub_id or plan["sid"]!=sub_id or plan["owner"]!=telegram_id:
             raise ValueError("Wrong target")
+        if plan["old"]>0 and plan["desired"]<plan["old"] and form.get("pause_confirm")!="yes":
+            raise ValueError("Pause acknowledgement missing")
         result=await asyncio.to_thread(apply_lab_plan,DB_PATH,plan)
         if result!="done":
             return device_limit_page(request,telegram_id,sub_id,error="Результат требует сверки. Повтор заблокирован.",status=409)
