@@ -45,6 +45,16 @@
                 <div class="text-muted small">Количество устройств, которые можно подключить одновременно</div>
             </div>
 
+            <div class="mb-3">
+                <label class="form-label fw-semibold" for="scope">Доступность тарифа</label>
+                <select id="scope" name="scope" class="form-select form-select-lg">
+                    <option value="public">Общедоступный</option>
+                    <option value="campaign">Только для акций</option>
+                    <option value="manual">Только для ручной выдачи</option>
+                </select>
+                <div class="text-muted small">Акционные тарифы доступны по ссылкам акций, но не в обычном меню покупки и продления. Скрытые тарифы не участвуют в автопродлении.</div>
+            </div>
+
             <div class="mt-4 admin-form-actions">
                 <button type="submit" class="btn btn-primary btn-lg px-5">✅ Создать тариф</button>
                 <a href="/tariffs" class="btn btn-secondary btn-lg px-4">🔙 Отмена</a>

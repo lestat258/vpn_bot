@@ -283,6 +283,8 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                                    (sid,key["server_id"]))
                         db.executemany("INSERT INTO subscription_inbound_memberships(subscription_id,server_id,inbound_id) VALUES(?,?,?)",
                                        [(sid,key["server_id"],i) for i in destination])
+                    from tariff_visibility import disable_special_auto_renew
+                    disable_special_auto_renew(db,sid,tariff_id)
                     store_paid_limits(db,sid,paid,days)
                     record(db,sid,end.isoformat(),expiry_ms,"restore")
                     if db.execute("""UPDATE expired_key_archives SET state='restored',updated_at=CURRENT_TIMESTAMP

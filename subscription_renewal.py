@@ -185,7 +185,7 @@ def paid_write(api,endpoint,payload,readback,*,stage,delays=(0,0.3,1,2)):
     raise ValueError("Paid renewal outcome requires reconciliation") from last
 
 
-def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=None):
+def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=None,campaign=False):
     """Read-only check before a provider invoice, under the caller's key lock.
 
     A successful check is not a guarantee of later fulfillment: all paid
@@ -218,7 +218,7 @@ def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=N
             (lower(xui_email)=lower(?) OR xui_client_uid=? OR xui_subid=?) LIMIT 1""",
             (sid,key["xui_email"],key["xui_client_uid"],key["xui_subid"])).fetchone():
             raise ValueError("Duplicate local identity")
-        terms=catalog_terms(db,owner,tariff_id,kopecks(price,positive=True))
+        terms=catalog_terms(db,owner,tariff_id,kopecks(price,positive=True),campaign=campaign)
         cap=gb_to_bytes(terms[4])
         servers=configured_servers(db)
         archived=state(db,sid)=="archived"
@@ -436,6 +436,8 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
                      server_id,owner,owner,server_id))
                 if updated.rowcount!=1:
                     raise ValueError("Subscription changed during renewal; reconciliation required")
+                from tariff_visibility import disable_special_auto_renew
+                disable_special_auto_renew(db,subscription_id,tariff_id)
                 record(db,subscription_id,new_end.isoformat(),target_ms,"renewal")
                 if paid is not None:
                     store_paid_limits(db,subscription_id,paid,paid_days)

@@ -46,7 +46,7 @@ async def process_tariff(callback: types.CallbackQuery):
     from customer_texts import render
     tariff_id = int(callback.data.split("_")[1])
 
-    tariff = get_tariff_by_id(tariff_id)
+    tariff = get_tariff_by_id(tariff_id, public_only=True)
 
     from manual_key_terms import is_admin_tariff
     if not tariff or is_admin_tariff(tariff[1]):
@@ -195,7 +195,7 @@ async def handle_new_key(callback: types.CallbackQuery):
     """Покупка нового ключа"""
     tariff_id = int(callback.data.split("_")[2])
 
-    tariff = get_tariff_by_id(tariff_id)
+    tariff = get_tariff_by_id(tariff_id, public_only=True)
 
     if not tariff:
         await render_screen(callback.message, "❌ Тариф не найден", parse_mode="HTML")

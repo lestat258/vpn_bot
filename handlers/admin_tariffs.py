@@ -23,12 +23,13 @@ async def admin_tariffs(callback: types.CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("⛔ Доступ запрещён")
         return
-    tariffs=await asyncio.to_thread(list_tariffs,DB_PATH)
+    tariffs=await asyncio.to_thread(list_tariffs,DB_PATH,include_visibility=True)
     text = "📦 <b>Тарифы:</b>\n\n"
     for t in tariffs:
         status = "✅" if t[6] else "❌"
         tr = f"{t[4]:.0f} ГБ" if t[4] else "∞"
-        text += f"{status} <b>{escape(t[1])}</b> — {t[2]:.2f}₽ / {t[3]}дн / {tr} / IP:{t[5]}\n"
+        scope_label={"campaign":" · только акции","manual":" · ручная выдача"}.get(t[7],"")
+        text += f"{status} <b>{escape(t[1])}</b>{scope_label} — {t[2]:.2f}₽ / {t[3]}дн / {tr} / IP:{t[5]}\n"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="➕ Добавить тариф", callback_data="admin_add_tariff")],
         [types.InlineKeyboardButton(text="✏️ Редактировать тариф", callback_data="admin_edit_tariff")],
