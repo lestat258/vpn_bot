@@ -59,12 +59,15 @@ class IndividualLimitTests(unittest.TestCase):
         return dict(id=94,owner=1,lab=True,limit=5,registered=1,decision="already",
                     fingerprint="a"*64,**{}) | kw
 
-    def test_only_confirmed_lab_increases(self):
-        for raw in ("", "0", "4", "5", "101", "-1", "5.5", "１２", None):
+    def test_only_confirmed_lab_changes(self):
+        for raw in ("", "0", "1", "5", "101", "-1", "5.5", "１２", None):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError):
                     m.prepare_limit(self.view(),raw)
         self.assertEqual(m.prepare_limit(self.view(),"10")["desired"],10)
+        self.assertEqual(m.prepare_limit(self.view(limit=10,registered=2),"5")["desired"],5)
+        with self.assertRaises(ValueError):
+            m.prepare_limit(self.view(limit=10,registered=5),"5")
         with self.assertRaises(ValueError):
             m.prepare_limit(self.view(lab=False),"10")
 
@@ -105,7 +108,7 @@ class IndividualLimitTests(unittest.TestCase):
                 sqlite3.connect(path).close()
                 api=Mock()
                 api._request.return_value=None
-                with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",side_effect=[old,after]),patch("device_migration.XUIClient",return_value=api):
+                with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",side_effect=[old,old,after]),patch("device_migration.XUIClient",return_value=api):
                     self.assertEqual(m.apply_lab_plan(path,plan),wanted)
                     api._request.assert_called_once_with("POST","/panel/api/clients/bulkAdjust",{"emails":["lab-email"],"limitHwid":10},retries=1)
                 with sqlite3.connect(path) as db:
@@ -115,3 +118,24 @@ class IndividualLimitTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             m.apply_lab_plan(path,plan)
                         again.assert_not_called()
+
+    def test_new_registration_between_preview_and_write_holds_without_post(self):
+        import hashlib,json,sqlite3,tempfile
+        from pathlib import Path
+        key={"id":94}
+        ids=(1,)
+        identity=("lab-email","uuid","subid",m.LAB_PANEL,"token")
+        before={"limitHwid":10,"expiryTime":123,"limitIp":3}
+        data=records(2,10)
+        stamp=hashlib.sha256(json.dumps([94,1,identity[:3],ids,m.stable(before),sorted(m.device_set(data))],
+            sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
+        view=self.view(fingerprint=stamp,limit=10,registered=2)
+        plan=m.prepare_limit(view,"5")
+        old=(key,ids,identity,before,100,data)
+        changed=(key,ids,identity,before,100,records(3,10))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.db"
+            sqlite3.connect(path).close()
+            with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",side_effect=[old,changed]),patch("device_migration.XUIClient") as api:
+                self.assertEqual(m.apply_lab_plan(path,plan),"review")
+                api.assert_not_called()
