@@ -32,3 +32,9 @@ class RolloutPreviewTests(unittest.TestCase):
             self.assertEqual([x.args[1:] for x in read.call_args_list],[(1,111),(4,444)])
             self.assertNotIn("private",str(emit.call_args_list))
             self.assertEqual(before,p.read_bytes())
+
+    def test_hold_reason_never_echoes_exception_details(self):
+        from device_rollout_preview import hold_reason
+        self.assertEqual(hold_reason(ValueError("Expiry mismatch")),"expiry")
+        self.assertEqual(hold_reason(ValueError("secret URL")),"other_verification")
+        self.assertEqual(hold_reason(RuntimeError("secret token")),"verification_error")
