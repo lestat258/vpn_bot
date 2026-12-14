@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from http.client import HTTPSConnection
 import json
+import ssl
 from urllib.parse import urlsplit, quote
 from collections import defaultdict
 import hashlib
@@ -16,7 +17,11 @@ FLOW = "xtls-rprx-vision"
 def https(url, path, token, payload=None, headers=None):
     target = urlsplit(url)
     require(target.scheme == "https" and target.hostname and not target.username)
-    conn = HTTPSConnection(target.hostname, target.port, timeout=8)
+    options = {}
+    if target.hostname in ("api.telegram.org", "api.yookassa.ru"):
+        # Never use the lab panel certificate as a trust anchor for third parties.
+        options["context"] = ssl.create_default_context(cafile=ssl.get_default_verify_paths().openssl_cafile)
+    conn = HTTPSConnection(target.hostname, target.port, timeout=8, **options)
     try:
         conn.request("GET" if payload is None else "POST", target.path.rstrip("/") + path,
                      None if payload is None else canonical(payload),
@@ -61,9 +66,20 @@ class Lab:
         return f"vless://{uid}@{placement.route_id}.example.invalid:443?security=tls#{placement.route_id}"
 
 
+def panel_object(value):
+    """3x-ui can return a nested object or a JSON-encoded object."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    require(isinstance(value, dict), "INVALID_PANEL_OBJECT")
+    return value
+
+
 class XUI:
     """Restricted 3x-ui test profile: dedicated TCP/TLS inbounds, direct DNS/port."""
-    def __init__(self, url, token, pid, placements):
+    def __init__(self, url, token, pid, placements, *, local=False):
+        self.local = local
+        if local:
+            require(urlsplit(url).hostname == "127.0.0.1", "LOOPBACK_REQUIRED")
         self.url, self.token, self.pid, self.placements = url, token, pid, placements
         self.targets = {}
 
@@ -95,17 +111,24 @@ class XUI:
                 require(node["name"] == p.node_instance_id and node["enable"] is True
                         and node["status"] == "online" and type(node["lastHeartbeat"]) is int
                         and 0 <= now() // 1000 - node["lastHeartbeat"] <= 150, "NODE_UNVERIFIED")
-            stream = json.loads(r["streamSettings"])
+            stream = panel_object(r["streamSettings"])
             require(stream["network"] == "tcp" and stream["security"] == "tls"
                     and r["disableFlow"] is False and 1 <= r["port"] <= 65535)
             host = stream["tlsSettings"]["serverName"]
             require(https_url("https://" + host, origin=True) == "https://" + host and ":" not in host)
+            if self.local:
+                require(host == "127.0.0.1" and r["listen"] == host and r["port"] >= 1024,
+                        "LOCAL_ROUTE_REQUIRED")
             if self.targets.get(p.route_id) != (host, r["port"]):
                 check_tls(host, r["port"])
             self.targets[p.route_id] = (host, r["port"])
+        if self.local:
+            require(set(inbounds) == {p.inbound_id for p in self.placements}, "DEDICATED_PANEL_REQUIRED")
         clients = {}
         for r in rows:
-            for c in json.loads(r["settings"])["clients"]:
+            members = panel_object(r["settings"])["clients"]
+            require(isinstance(members, list), "INVALID_CLIENT_LIST")
+            for c in members:
                 email = c["email"]
                 entry = clients.setdefault(email, dict(client=c, inboundIds=[]))
                 require(entry["client"] == c and r["id"] not in entry["inboundIds"])
@@ -139,7 +162,8 @@ def adapters(d, home):
         if d["backend"] == "lab":
             items[pid] = Lab(home, pid, placements)
         else:
-            items[pid] = XUI(p.api_url, d["credentials"][f"panel.{pid}.api_token"], pid, placements)
+            items[pid] = XUI(p.api_url, d["credentials"][f"panel.{pid}.api_token"], pid, placements,
+                             local=d["backend"] == "xui-local")
     return items
 
 
@@ -150,7 +174,10 @@ def discover(d, home):
 
 def verify_client(c, expected):
     for field, value in expected.items():
-        actual = c.get(field, c.get("uuid") if field == "id" else None)
+        actual = c.get(field)
+        # Global client records have a positive numeric row ID and a separate VLESS UUID.
+        if field == "id" and (field not in c or (type(actual) is int and actual > 0)):
+            actual = c.get("uuid")
         require(type(actual) is type(value) and actual == value, "CLIENT_MISMATCH")
     require(c.get("uuid", expected["id"]) == expected["id"] and not c.get("reset", 0))
 

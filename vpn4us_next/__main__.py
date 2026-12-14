@@ -55,6 +55,10 @@ def wizard():
 def credentials(slots, backend):
     if backend == "lab":
         return {k: "synthetic-" + secrets.token_hex(8) for k in slots}
+    if backend == "xui-local":
+        slots.discard("telegram.bot_token")
+    if not slots:
+        return {}
     require(sys.stdin.isatty())
     return {k: getpass(k + " > ") for k in sorted(slots)}
 
@@ -68,7 +72,7 @@ def parser():
         cmd.add_argument("--key", required=True, type=Path)
         if name == "setup":
             cmd.add_argument("--config")
-            cmd.add_argument("--backend", choices=["lab", "xui"], default="lab")
+            cmd.add_argument("--backend", choices=["lab", "xui", "xui-local"], default="lab")
         elif name == "restore":
             cmd.add_argument("archive")
         else:
@@ -80,6 +84,8 @@ def parser():
     for name in ("status", "sync", "diagnose", "audit"):
         sub.add_parser(name)
     sub.add_parser("serve").add_argument("--port", type=int, default=9082)
+    sub.choices["serve"].add_argument("--tls-cert")
+    sub.choices["serve"].add_argument("--tls-key")
     sub.add_parser("apply").add_argument("proposal")
     sub.choices["apply"].add_argument("--isolated", required=True)
     cmd = sub.add_parser("plan")
@@ -89,6 +95,7 @@ def parser():
     cmd.add_argument("sid")
     cmd.add_argument("bytes", type=int)
     cmd.add_argument("reference")
+    sub.add_parser("pair-test-bot")
     cmd = sub.add_parser("reconcile-order")
     cmd.add_argument("ref")
     cmd.add_argument("payment")
@@ -127,8 +134,21 @@ def run(a):
         return
     if op == "restore":
         return registry.restore(vault, a.archive, a.key)
+    if op == "pair-test-bot":
+        require(sys.stdin.isatty() and sys.stderr.isatty(), "PRIVATE_TERMINAL_REQUIRED")
+        import warnings
+        from getpass import GetPassWarning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            username = input("Username нового бота Telegram Test > ").strip().lstrip("@")
+            admin = int(input("Ваш Telegram Test ID > "))
+            token = getpass("Токен нового тестового бота > ").strip()
+        with vault.locked() as v:
+            orders.pair_local(v, admin, username, token)
+            print("TEST_BOT_PAIRED")
+        return
     if op == "serve":
-        return service.serve(a.home, a.port)
+        return service.serve(a.home, a.port, a.tls_cert, a.tls_key)
     if op == "worker":
         while True:
             try:
@@ -138,7 +158,7 @@ def run(a):
                     held = panels.sync(v)
                     if held:
                         print("HOLD", len(held), file=sys.stderr)
-                    if v.data["backend"] == "xui":
+                    if orders.bot_enabled(v.data):
                         orders.poll(v)
             except Exception:
                 if a.once:
@@ -173,7 +193,8 @@ def run(a):
         elif op == "reconcile-order":
             orders.reconcile_order(v, a.ref, a.payment)
         elif op == "simulate":
-            require(d["backend"] == "lab" and not a.output.exists())
+            require(d["backend"] == "lab" or (d["backend"] == "xui-local" and a.kopecks == 0))
+            require(not a.output.exists())
             sid, url = registry.grant(v, a.event, a.owner, a.tariff, a.kopecks)
             if url:
                 write(a.output, url.encode())

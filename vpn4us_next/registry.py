@@ -3,6 +3,7 @@ from copy import deepcopy
 from hashlib import sha256
 import secrets
 from uuid import uuid4, UUID
+from urllib.parse import urlsplit
 
 from vpn4us_next.entitlements import (Entitlement, Status, PlacementEvidence, _token_digest,
                                        issue_address, preview_subscription)
@@ -29,8 +30,16 @@ def fresh(raw, mapping, secrets_by_slot, backend="lab"):
     p = preview_new_setup(raw)
     policy(p, mapping)
     require(p.backup_destination == "external_encrypted", "EXTERNAL_BACKUP_REQUIRED")
-    require(backend in ("lab", "xui") and p.environment == "test", "TEST_ONLY")
-    require(set(secrets_by_slot) == set(p.secret_slots) - {"backup.encryption_key"})
+    require(backend in ("lab", "xui", "xui-local") and p.environment == "test", "TEST_ONLY")
+    slots = set(p.secret_slots) - {"backup.encryption_key"}
+    if backend == "xui-local":
+        require(p.payment_provider == "disabled" and p.tax_provider == "disabled", "LOCAL_ONLY")
+        slots.remove("telegram.bot_token")
+        for url in [p.admin_origin, p.subscription_origin, *(panel.api_url for panel in p.panels)]:
+            parts = urlsplit(url)
+            require(parts.hostname == "127.0.0.1" and parts.port and parts.port >= 1024, "LOOPBACK_REQUIRED")
+        require(all(r.node_instance_id is None for r in p.topology.placements), "LOCAL_ONLY")
+    require(set(secrets_by_slot) == slots)
     require(all(isinstance(v, str) and v.strip() for v in secrets_by_slot.values()))
     return dict(schema=1, instance=uuid4().hex, revision=1, profile=raw, mapping=mapping,
                 backend=backend, credentials=secrets_by_slot, phase="setup", rows={}, ledger={},
@@ -42,7 +51,10 @@ def validate(d):
     require(d["schema"] == 1 and d["phase"] in ("setup", "recovery", "active"))
     profile = preview_new_setup(d["profile"])
     tariffs = {t.tariff_id: t for t in profile.tariffs}
-    fresh(d["profile"], d["mapping"], d["credentials"], d["backend"])
+    credentials = d["credentials"].copy()
+    if "local_bot" in d:
+        require(d["backend"] == "xui-local" and d["local_bot"] and credentials.pop("telegram.bot_token"))
+    fresh(d["profile"], d["mapping"], credentials, d["backend"])
     require(len(d["rows"]) == len(d["ledger"]))
     payments = [o["payment"] for o in d["orders"].values() if "payment" in o]
     require(len(payments) == len(set(payments)))
@@ -165,7 +177,10 @@ def apply(v, proposal, isolated, tokens, discover):
     d["retired"].extend(sorted(retired))
     for pid in retired:
         del d["credentials"][f"panel.{pid}.api_token"]
-    require(set(tokens) == set(new.secret_slots) - {"backup.encryption_key"} - d["credentials"].keys())
+    missing = set(new.secret_slots) - {"backup.encryption_key"} - d["credentials"].keys()
+    if d["backend"] == "xui-local":
+        missing.discard("telegram.bot_token")
+    require(set(tokens) == missing)
     d["credentials"].update(tokens)
     for sid in proposal["affected"]:
         row = d["rows"][sid]

@@ -428,3 +428,115 @@ class Runtime(unittest.TestCase):
             self.assertEqual(panels.sync(self.v), [])
             change.assert_not_called()
         self.assertEqual(len(reg.resolve(self.v.data, self.token)), 2)
+
+    def test_native_panel_objects(self):
+        r = dict(id=1, protocol="vless", enable=True, disableFlow=False, port=19854,
+                 remark="vpn4us:lab2:-:alpha", settings=dict(clients=[]),
+                 streamSettings=dict(network="tcp", security="tls", tlsSettings=dict(serverName="127.0.0.1")))
+        api = panels.XUI("https://127.0.0.1:19852/lab2", "test", "lab2",
+                         [reg.Placement("alpha", "lab2", 1)])
+        with patch.object(api, "request", return_value=[r]), patch.object(panels, "check_tls"):
+            self.assertEqual(api.inventory(), [])
+            r["settings"] = {"clients": {}}
+            with self.assertRaises(ValueError):
+                api.inventory()
+
+    def test_invalid_panel_objects(self):
+        for value in (None, 42, False, [], "null", "[]", "false", "{"):
+            with self.assertRaises(ValueError):
+                panels.panel_object(value)
+
+    def test_numeric_global_client_id_is_not_uuid(self):
+        expected = dict(id="synthetic", email="test")
+        panels.verify_client(dict(id=23, uuid="synthetic", email="test"), expected)
+        for obj in [dict(id=23), dict(id=True, uuid="synthetic"), dict(id=0, uuid="synthetic"),
+                    dict(id="different", uuid="synthetic"), dict(id=23, uuid="other")]:
+            with self.assertRaises(ValueError):
+                panels.verify_client(dict(obj, email="test"), expected)
+
+    def local_config(self):
+        raw = config()["profile"]
+        raw["payments"] = dict(provider="disabled")
+        raw["tariffs"][0]["price_rub"] = "0"
+        raw["service"].update(admin_origin="https://127.0.0.1:19852",
+                              subscription_origin="https://127.0.0.1:19857")
+        raw["infrastructure"] = dict(panels=[dict(instance_id="lab2", api_url="https://127.0.0.1:19852/lab2")],
+                                     routes=[dict(route_id="a", panel_instance_id="lab2", inbound_id=1)])
+        return raw
+
+    def test_local_panel_only(self):
+        raw = self.local_config()
+        d = reg.fresh(raw, {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        with patch.object(orders, "telegram") as tg, patch.object(orders, "provider") as pay:
+            orders.check_accounts(d)
+            tg.assert_not_called()
+            pay.assert_not_called()
+        self.assertTrue(panels.adapters(d, self.v.home)["lab2"].local)
+        reg.validate(d)
+
+    def test_local_panel_rejects_nonlocal(self):
+        for url in ("https://example.invalid", "https://127.0.0.1:443", "https://127.0.0.1.example:9082"):
+            raw = self.local_config()
+            raw["infrastructure"]["panels"][0]["api_url"] = url
+            with self.assertRaisesRegex(ValueError, "LOOPBACK"):
+                reg.fresh(raw, {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+
+    def test_local_panel_rejects_payments(self):
+        raw = self.local_config()
+        raw["payments"] = dict(provider="yookassa", shop_id="123")
+        with self.assertRaisesRegex(ValueError, "LOCAL_ONLY"):
+            reg.fresh(raw, {"month": ["a"]}, {}, "xui-local")
+
+    def test_local_panel_fails_before_connecting_to_external_route(self):
+        raw = self.local_config()
+        d = reg.fresh(raw, {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        api = panels.adapters(d, self.v.home)["lab2"]
+        row = dict(id=1, protocol="vless", enable=True, disableFlow=False, port=19854,
+                   remark="vpn4us:lab2:-:a", settings=dict(clients=[]), listen="0.0.0.0",
+                   streamSettings=dict(network="tcp", security="tls", tlsSettings=dict(serverName="test.invalid")))
+        with patch.object(api, "request", return_value=[row]), patch.object(panels, "check_tls") as tls:
+            with self.assertRaisesRegex(ValueError, "LOCAL_ROUTE"):
+                api.inventory()
+            tls.assert_not_called()
+
+    def test_local_service_needs_tls_and_configured_port(self):
+        raw = self.local_config()
+        d = reg.fresh(raw, {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        vault = Vault(self.root / "example")
+        vault.initialize(d)
+        for args in [(19857,), (19857, "cert"), (19858, "cert", "key")]:
+            with self.assertRaises(ValueError):
+                service.serve(vault.home, *args)
+
+    def test_test_bot_guards_and_recovery(self):
+        raw = self.local_config()
+        self.v.data = reg.fresh(raw, {"month": ["a"]}, {"panel.lab2.api_token": "demo"}, "xui-local")
+        self.v.data["phase"] = "active"
+        self.v.commit()
+        bot = dict(is_bot=True, id=123, username="ExampleLocalBot")
+        admin = dict(type="private", id=555)
+        with patch.object(orders, "telegram") as api:
+            for name in ("vpn258_bot", "lestat258_bot"):
+                with self.assertRaises(ValueError):
+                    orders.pair_local(self.v, 555, name, "123:synthetic")
+            api.assert_not_called()
+            for replies in [[bot, dict(url="busy")], [bot, dict(url=""), dict(type="group", id=555)],
+                            [dict(bot, username="OtherBot")]]:
+                api.side_effect = replies
+                with self.assertRaises(ValueError):
+                    orders.pair_local(self.v, 555, bot["username"], "123:synthetic")
+                self.assertFalse(orders.bot_enabled(self.v.data))
+            api.side_effect = [bot, dict(url=""), admin]
+            orders.pair_local(self.v, 555, bot["username"], "123:synthetic")
+            self.assertTrue(orders.bot_enabled(self.v.data))
+            with self.assertRaises(ValueError):
+                orders.command(self.v, 556, "/buy month", 1)
+            self.assertIn("Локальная", orders.command(self.v, 555, "/start", 2))
+            with self.assertRaises(ValueError):
+                orders.pair_local(self.v, 555, bot["username"], "123:synthetic")
+            target = Vault(self.root / "restored")
+            reg.restore(target, self.archive(), self.key)
+            with target.locked() as restored:
+                self.assertEqual(restored.data["phase"], "recovery")
+                with self.assertRaises(ValueError):
+                    orders.poll(restored)

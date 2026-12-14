@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 from urllib.parse import urlsplit
 import re
+import ssl
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 from vpn4us_next.orders import check_accounts, verify, provider
@@ -34,8 +35,18 @@ class Quiet(WSGIRequestHandler):
         pass
 
 
-def serve(home, port):
+def serve(home, port, cert=None, key=None):
+    require(bool(cert) == bool(key), "TLS_PAIR_REQUIRED")
+    with Vault(home).locked(False) as v:
+        if v.data["backend"] == "xui-local":
+            origin = urlsplit(v.data["profile"]["service"]["subscription_origin"])
+            require(cert and origin.port == port, "LOCAL_TLS_REQUIRED")
     with make_server("127.0.0.1", port, application(home), handler_class=Quiet) as server:
+        if cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(cert, key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
         server.serve_forever()
 
 

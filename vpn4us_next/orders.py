@@ -1,5 +1,6 @@
 """Private-chat checkout. Test accounts only, provider polling, no inbound webhook."""
 from base64 import b64encode
+from copy import deepcopy
 from uuid import uuid4
 import re
 
@@ -24,13 +25,37 @@ def provider(d, path, body=None, key=None):
                  {"Idempotence-Key": key} if key else None)
 
 
+def bot_enabled(d):
+    return d["backend"] == "xui" or (d["backend"] == "xui-local" and "local_bot" in d)
+
+
+def pair_local(v, admin_id, username, token):
+    """Only allow a dedicated Telegram test account, with a single private operator."""
+    d = deepcopy(v.data)
+    require(d["backend"] == "xui-local" and d["phase"] == "active" and "local_bot" not in d)
+    require(type(admin_id) is int and 0 < admin_id < 2**52)
+    require(re.fullmatch(r"[a-zA-Z0-9_]{2,29}bot", username, re.I))
+    require(username.lower() not in ("vpn258_bot", "lestat258_bot"), "DEDICATED_TEST_BOT_REQUIRED")
+    d["profile"]["telegram"]["admin_id"] = admin_id
+    d["local_bot"] = username.lower()
+    d["credentials"]["telegram.bot_token"] = token
+    check_accounts(d)
+    d["revision"] += 1
+    d["last_backup"] = 0
+    d["offset"] = 0
+    v.data = d
+    v.commit()
+
+
 def check_accounts(d):
     p = preview_new_setup(d["profile"])
     require(p.environment == "test" and p.tax_provider == "disabled")
-    if d["backend"] == "lab":
+    if not bot_enabled(d):
         return
     bot = telegram(d, "getMe")
     require(bot["is_bot"] is True and str(bot["id"]) == d["credentials"]["telegram.bot_token"].split(":")[0])
+    if d["backend"] == "xui-local":
+        require(bot["username"].lower() == d["local_bot"], "WRONG_TEST_BOT")
     require(telegram(d, "getWebhookInfo")["url"] == "")
     admin = telegram(d, "getChat", chat_id=p.admin_id)
     require(admin["type"] == "private" and admin["id"] == p.admin_id, "ADMIN_CHAT_UNVERIFIED")
@@ -66,8 +91,10 @@ def settle(v, ref, obj, *, recovery=False):
 
 def command(v, owner, text, update):
     d = v.data
-    require(d["phase"] == "active" and d["backend"] == "xui")
+    require(d["phase"] == "active" and bot_enabled(d))
     profile = preview_new_setup(d["profile"])
+    if d["backend"] == "xui-local":
+        require(owner == profile.admin_id, "ADMIN_ONLY")
     parts = text.split()
     if parts == ["/status"] and owner == profile.admin_id:
         pending = sum(op["state"] != "verified" for op in d["operations"].values())
@@ -98,6 +125,8 @@ def command(v, owner, text, update):
         v.commit()
         return url
     lines = [profile.service_name, "Тестовая среда"]
+    if d["backend"] == "xui-local":
+        lines.append("Локальная проверка. Ссылка доступна только на тестовом сервере.")
     lines.extend(f"/buy {t.tariff_id} — {t.name}, {amount(t.price_kopecks)['value']} ₽"
                  for t in profile.tariffs)
     lines.extend(f"Заменить ссылку: /rotate {sid}" for sid, row in d["rows"].items()
@@ -107,7 +136,7 @@ def command(v, owner, text, update):
 
 def poll(v):
     d = v.data
-    require(d["phase"] == "active" and d["backend"] == "xui")
+    require(d["phase"] == "active" and bot_enabled(d))
     for ref, order in d["orders"].items():
         if order["state"] != "waiting":
             continue
@@ -130,6 +159,8 @@ def poll(v):
         owner = msg.get("from", {}).get("id")
         if (type(owner) is not int or msg.get("chat", {}).get("type") != "private"
                 or msg["chat"]["id"] != owner or not msg.get("text")):
+            continue
+        if d["backend"] == "xui-local" and owner != d["profile"]["telegram"]["admin_id"]:
             continue
         try:
             response = command(v, owner, msg["text"], uid)
