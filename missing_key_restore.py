@@ -14,6 +14,7 @@ from admin_key_removal import target,configured_servers,absent_on_panel
 from admin_key_edit import assert_supported
 from expired_key_archive import read_snapshot
 from expired_key_restore import snapshot_payload,verify_restored
+from archive_hwid_policy import stale_zero_snapshot
 from inbound_policy import select_for_restore, dynamic_enabled, select_for_server
 from subscription_expiry_evidence import require_reference
 from subscription_renewal import renewal_lock
@@ -107,6 +108,8 @@ def capture(db,path,api,key,ids,limits,previous,expiry,now):
 def facts(db,sid,owner,now):
     from lifecycle_sync import eligible
     key,ids,limits,previous=eligible(db,sid,owner)
+    if stale_zero_snapshot(db,sid):
+        raise ValueError("HWID registry cannot be recreated from legacy backup")
     expiry=require_reference(db,sid,key["end_date"])
     if expiry and expiry<=now:
         raise ValueError("Expired client must be renewed, not recovered")
@@ -187,6 +190,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                         or access_refund_hold(db,sid)
                         or require_reference(db,sid,key["end_date"])!=expiry
                         or binding(db,key,ids,limits,expiry)!=saved["digest"]
+                        or stale_zero_snapshot(db,sid)
                         or not activated()):
                         raise ValueError("Entitlement changed")
                     # Re-read limits and usage, not the values from the preview.
