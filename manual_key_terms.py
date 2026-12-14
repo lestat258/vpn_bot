@@ -5,17 +5,19 @@ from contextlib import closing
 from vpn_creation_guard import gb_to_bytes
 
 ADMIN_TARIFF_NAME = "admin tariff"
-ADMIN_ELIGIBLE = "(lower(trim(name))='admin tariff' OR (is_active=1 AND duration_days>0))"
+def admin_eligible(db):
+    from tariff_visibility import predicate
+    return "(lower(trim(name))='admin tariff' OR ("+predicate(db,"manual")+" AND duration_days>0))"
 
 
 def admin_tariffs(db):
     return db.execute("SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit "
-                      "FROM tariffs WHERE " + ADMIN_ELIGIBLE + " ORDER BY id").fetchall()
+                      "FROM tariffs WHERE " + admin_eligible(db) + " ORDER BY id").fetchall()
 
 
 def admin_tariff(db, tariff_id):
     return db.execute("SELECT id,name,price_rub,duration_days,traffic_gb,ip_limit "
-                      "FROM tariffs WHERE id=? AND " + ADMIN_ELIGIBLE, (tariff_id,)).fetchone()
+                      "FROM tariffs WHERE id=? AND " + admin_eligible(db), (tariff_id,)).fetchone()
 
 
 def is_admin_tariff(name):

@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 from balance_ledger import kopecks, MAX_KOPECKS
 from manual_key_terms import is_admin_tariff, validate_terms
+import tariff_visibility as visibility
 
 TARIFF_COLUMNS = "id,name,price_rub,duration_days,traffic_gb,ip_limit,is_active"
 
@@ -22,14 +23,29 @@ def catalog_transaction(path):
         yield db
 
 
-def tariff_rows(db, *, editable=False, active_only=False):
+def _display_tariff(db, row):
+    if row is None:
+        return None
+    mode, active = visibility.state(db, row[0], row[6])
+    if is_admin_tariff(row[1]):
+        mode = "manual"
+    return (*row[:6], active, mode)
+
+
+def tariff_rows(db, *, editable=False, active_only=False, include_visibility=False):
     conditions=[]
     if editable:
         conditions.append("lower(trim(name))!='admin tariff'")
     if active_only:
         conditions.append("is_active=1")
     where=" WHERE "+" AND ".join(conditions) if conditions else ""
-    return db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs"+where+" ORDER BY id").fetchall()
+    rows=db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs"+where+" ORDER BY id").fetchall()
+    if include_visibility:
+        return [_display_tariff(db, row) for row in rows]
+    if editable:
+        # Legacy Telegram tariff editor cannot change scoped tariffs.
+        rows=[row for row in rows if visibility.special(db, row[0]) is None]
+    return rows
 
 
 @contextmanager
@@ -39,20 +55,21 @@ def catalog_read(path):
         yield db
 
 
-def list_tariffs(path, *, editable=False, active_only=False):
+def list_tariffs(path, *, editable=False, active_only=False, include_visibility=False):
     with catalog_read(path) as db:
-        return tariff_rows(db,editable=editable,active_only=active_only)
+        return tariff_rows(db,editable=editable,active_only=active_only,include_visibility=include_visibility)
 
 
-def tariff_snapshot(path, tariff_id):
+def tariff_snapshot(path, tariff_id, *, include_visibility=False):
     with catalog_read(path) as db:
-        return db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs WHERE id=?",(tariff_id,)).fetchone()
+        row=db.execute("SELECT "+TARIFF_COLUMNS+" FROM tariffs WHERE id=?",(tariff_id,)).fetchone()
+        return _display_tariff(db,row) if include_visibility else row
 
 
 def tariff_overview(path):
     from tariff_schedule import overview
     with catalog_read(path) as db:
-        rows=tariff_rows(db)
+        rows=tariff_rows(db,include_visibility=True)
         return rows,*overview(db)
 
 
@@ -75,15 +92,19 @@ def tariff_values(name, price, days, traffic, ip):
     return name, price, days, traffic, ip
 
 
-def create_tariff(path, name, price, days, traffic, ip):
+def create_tariff(path, name, price, days, traffic, ip, *, scope="public"):
     values = tariff_values(name, price, days, traffic, ip)
+    visibility.validate(scope,values[1])
     with catalog_transaction(path) as db:
-        return db.execute("""INSERT INTO tariffs(name,price_rub,duration_days,traffic_gb,ip_limit,is_active)
-            VALUES(?,?,?,?,?,1)""", values).lastrowid
+        tariff_id=db.execute("""INSERT INTO tariffs(name,price_rub,duration_days,traffic_gb,ip_limit,is_active)
+            VALUES(?,?,?,?,?,?)""", (*values,int(scope=="public"))).lastrowid
+        if scope!="public":
+            visibility.save_special(db,tariff_id,scope,True)
+        return tariff_id
 
 
-def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None):
-    if type(tariff_id) is not int or tariff_id <= 0 or not isinstance(expected, (list, tuple)) or len(expected) != 7:
+def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None, scope=None):
+    if type(tariff_id) is not int or tariff_id <= 0 or not isinstance(expected, (list, tuple)) or len(expected) not in (7,8):
         raise CatalogConflict("Откройте тариф заново.")
     if type(expected[0]) is not int or expected[0] != tariff_id:
         raise CatalogConflict("Откройте тариф заново.")
@@ -92,15 +113,24 @@ def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, 
     values = tariff_values(name, price, days, traffic, ip)
     with catalog_transaction(path) as db:
         row = db.execute("SELECT " + TARIFF_COLUMNS + " FROM tariffs WHERE id=?", (tariff_id,)).fetchone()
-        if row is None or tuple(expected) != tuple(row):
+        if row is None or tuple(expected) != tuple(_display_tariff(db,row) if len(expected)==8 else row):
             raise CatalogConflict("Тариф изменён или удалён в другом сеансе. Откройте его заново.")
         if is_admin_tariff(row[1]):
             raise ValueError("Admin Tariff предназначен только для ручной выдачи.")
-        active = row[6] if is_active is None else int(is_active)
+        old_scope, old_active = visibility.state(db,tariff_id,row[6])
+        if len(expected)==7 and (old_scope!="public" or scope is not None):
+            raise CatalogConflict("Настройте доступность тарифа в веб-админке.")
+        scope=old_scope if scope is None else scope
+        visibility.validate(scope,values[1])
+        visibility.check_scope_change(db,tariff_id,old_scope,scope)
+        active = old_active if is_active is None else int(is_active)
+        if scope=="public" and old_scope!="public":
+            visibility.clear_special(db,tariff_id)
         db.execute("""UPDATE tariffs SET name=?,price_rub=?,duration_days=?,traffic_gb=?,ip_limit=?,is_active=?
-            WHERE id=?""", (*values,active,tariff_id))
+            WHERE id=?""", (*values,active if scope=="public" else 0,tariff_id))
+        if scope!="public":
+            visibility.save_special(db,tariff_id,scope,active)
         return (*values,active)
-
 
 
 def archive_tariff(path, tariff_id):
@@ -109,6 +139,7 @@ def archive_tariff(path, tariff_id):
             AND lower(trim(name))!='admin tariff'""", (tariff_id,))
         if not row.rowcount:
             raise ValueError("Тариф отсутствует или предназначен для ручной выдачи.")
+        visibility.deactivate(db,tariff_id)
 
 
 SERVER_REFERENCES = ("subscriptions", "server_assignments", "subscription_inbound_memberships",
