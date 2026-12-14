@@ -67,6 +67,17 @@ def handler_rules(kind):
                     if isinstance(part, ast.Call) and call_name(part.func) == 'startswith':
                         if part.args and text_const(part.args[0]) is not None:
                             prefix.add(text_const(part.args[0]))
+                    # Recognize anchored literal prefixes of strict regex routes.
+                    # Actual payload constraints remain in the runtime filter.
+                    if kind == 'callback_query' and isinstance(part, ast.Call) and call_name(part.func) == 'regexp':
+                        import re
+                        if (isinstance(part.func, ast.Attribute)
+                                and isinstance(part.func.value, ast.Attribute)
+                                and part.func.value.attr == 'data' and part.args):
+                            pattern = text_const(part.args[0])
+                            match = re.match(r'^\^([a-zA-Z0-9_]+)(?=\[)',pattern or '')
+                            if match and pattern.endswith("$"):
+                                prefix.add(match[1])
     return exact, prefix
 
 

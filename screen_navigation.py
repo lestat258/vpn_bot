@@ -347,10 +347,16 @@ async def technical_notice_worker(bot):
 
 
 async def _clean_command(message):
-    # Only exact navigation commands, after a successful screen update.
-    # Never erase arbitrary messages, amounts, promo codes, or deep links.
-    if getattr(message,"text",None) not in MENU_COMMANDS:
+    # Only recognized private navigation commands and supported /start
+    # payloads, after a successful screen update. Never erase arbitrary input.
+    import re
+    text=getattr(message,"text",None)
+    if _key(message,command=True) is None:
         return
+    if text not in MENU_COMMANDS:
+        if not isinstance(text,str) or not re.fullmatch(
+                r"/start(?:@[A-Za-z0-9_]{5,32})?(?:[ \t]+(?:m_[a-f0-9]{24}|ref_[0-9]{1,19}))?",text):
+            return
     try:
         await message.delete()
     except TelegramAPIError:
@@ -379,7 +385,28 @@ async def _remember(key,message,result,previous,kind,*,retired_source=False,butt
         await _retire_id(message.bot,key[1],previous[0])
 
 
-async def render_screen(message,text,*,checkout_payment_id=None,**kwargs):
+async def _edit_campaign_caption(message,text,kwargs):
+    """Edit the exact photo the user tapped; never replay ambiguous edits."""
+    from aiogram.types import InlineKeyboardMarkup
+    if (not getattr(message,"photo",None) or significant_message(message)
+            or not isinstance(text,str) or len(text.encode("utf-16-le"))//2>1024
+            or not isinstance(kwargs.get("reply_markup"),InlineKeyboardMarkup)):
+        return None
+    opts={k:v for k,v in kwargs.items() if k in ("reply_markup","parse_mode")}
+    try:
+        result=await message.edit_caption(caption=text,**opts)
+        return message if result is True else result
+    except TelegramBadRequest as exc:
+        reason=str(exc).lower()
+        if "message is not modified" in reason:
+            return message
+        if not any(part in reason for part in ("message can't be edited","message to edit not found",
+                                               "caption is too long","message caption is too long")):
+            raise
+        return None
+
+
+async def render_screen(message,text,*,checkout_payment_id=None,campaign_caption=False,**kwargs):
     key=_key(message)
     if key is None:
         return await _render_screen(message,text,**kwargs)
@@ -400,10 +427,17 @@ async def render_screen(message,text,*,checkout_payment_id=None,**kwargs):
             if not preserved:
                 await retire_screen(message)
         else:
-            result=await _render_screen(message,text,**kwargs)
+            result=await _edit_campaign_caption(message,text,kwargs) if campaign_caption else None
+            if result is None:
+                result=await _render_screen(message,text,**kwargs)
+                kind="text"
+            else:
+                kind="photo"
+        if keyboard_added:
+            kind="text"
         if preserved and previous and previous[0]==message.message_id:
             previous=None
-        await _remember(key,message,result,previous,"text",retired_source=not preserved,buttons=buttons)
+        await _remember(key,message,result,previous,kind,retired_source=not preserved,buttons=buttons)
         _track_checkout(key,getattr(result,"message_id",None),checkout_payment_id)
         return result
 
