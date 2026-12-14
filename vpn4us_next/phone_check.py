@@ -5,6 +5,8 @@ import base64
 import http.client
 import json
 import socket
+import secrets
+import struct
 import ssl
 import subprocess
 import tempfile
@@ -12,6 +14,26 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from vpn4us_next.phone_trial import XRAY, configs, free_port, launch, start, wait_for
+
+
+def dns_check(host, port, proto):
+    ident = secrets.token_bytes(2)
+    query = ident + bytes.fromhex("01000001000000000000") + b"\x07example\x03com\x00\x00\x01\x00\x01"
+    with socket.socket(socket.AF_INET, proto) as sock:
+        sock.settimeout(4)
+        sock.connect((host, port))
+        if proto == socket.SOCK_DGRAM:
+            sock.send(query)
+            result = sock.recv(4096)
+        else:
+            sock.sendall(struct.pack("!H", len(query)) + query)
+            length = sock.recv(2, socket.MSG_WAITALL)
+            if len(length) != 2:
+                raise RuntimeError("DNS_STREAM_CLOSED")
+            result = sock.recv(struct.unpack("!H", length)[0], socket.MSG_WAITALL)
+        if (len(result) < 12 or result[:2] != ident or not result[2] & 128 or
+                result[3] & 15 or result[6:8] == bytes(2)):
+            raise RuntimeError("BAD_DNS_ANSWER")
 
 
 def check():
@@ -52,17 +74,29 @@ def check():
                               tlsSettings=dict(serverName=options["sni"][0], alpn=["http/1.1"],
                                   disableSystemRoot=True, certificates=[
                                       dict(certificateFile=str(f / "cert"), usage="verify")])))])
+        ip_port = free_port()
+        dns_port = free_port()
+        client["inbounds"].extend([
+            dict(listen=host, port=ip_port, protocol="tunnel",
+                 settings=dict(address=socket.gethostbyname("example.com"), port=443, network="tcp")),
+            dict(listen=host, port=dns_port, protocol="tunnel",
+                 settings=dict(address="1.1.1.1", port=53, network="tcp,udp"))])
         path = f / "client.json"
         path.write_text(json.dumps(client))
         cli = start(stack, [XRAY, "run", "-c", str(path)], f)
         time.sleep(.5)
         if any(p.poll() is not None for p in (cli, nginx, xray)):
             raise RuntimeError("PROCESS_EXITED")
-        with socket.create_connection((host, local), timeout=10) as raw:
-            with ssl.create_default_context().wrap_socket(raw, server_hostname="example.com") as https:
-                https.sendall(b"HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
-                if not https.makefile("rb").readline(128).startswith(b"HTTP/1.1 200"):
-                    raise RuntimeError("WEB_CHECK_FAILED")
+        for target in (local, ip_port):
+            with socket.create_connection((host, target), timeout=10) as raw:
+                with ssl.create_default_context().wrap_socket(raw, server_hostname="example.com") as https:
+                    https.sendall(b"HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+                    if not https.makefile("rb").readline(128).startswith(b"HTTP/1.1 200"):
+                        raise RuntimeError("WEB_CHECK_FAILED")
+            print("HTTPS domain OK" if target == local else "HTTPS direct IPv4 OK")
+        for proto in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            dns_check(host, dns_port, proto)
+            print("DNS UDP OK" if proto == socket.SOCK_DGRAM else "DNS TCP OK")
     print("PASS HTTPS subscription, invalid URL 404, WebSocket VLESS and verified HTTPS HEAD 200")
 
 

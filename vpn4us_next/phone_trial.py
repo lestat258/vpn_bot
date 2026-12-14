@@ -29,13 +29,18 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def configs(folder, credentials, bind, hostname, port, upstream, peer):
+def configs(folder, credentials, bind, hostname, port, upstream, peer, resume=None):
     """The subscription contains only a short-lived, trial-specific identity."""
     bind = str(ipaddress.IPv4Address(bind))
     peer = str(ipaddress.IPv4Address(peer))
     sid = str(uuid.uuid4())
     path = "/ws/" + secrets.token_urlsafe(24)
     endpoint = "/s/" + secrets.token_urlsafe(32)
+    if resume is not None:
+        sid, path, endpoint = resume
+        if (str(uuid.UUID(sid)) != sid or not re.fullmatch(r"/ws/[a-zA-Z0-9_-]{32}", path)
+                or not re.fullmatch(r"/s/[a-zA-Z0-9_-]{43}", endpoint)):
+            raise ValueError("Invalid trial identity")
     opts = dict(encryption="none", type="ws", security="tls", host=hostname,
                 sni=hostname, path=path, alpn="http/1.1")
     uri = f"vless://{sid}@{hostname}:{port}?{urllib.parse.urlencode(opts)}#VPN4US2-Test"
@@ -52,9 +57,11 @@ def configs(folder, credentials, bind, hostname, port, upstream, peer):
                                settings=dict(clients=[dict(id=sid)], decryption="none"),
                                streamSettings=dict(network="ws", wsSettings=dict(path=path)))],
                 outbounds=[dict(tag="deny", protocol="blackhole", settings={}),
+                           dict(tag="resolver", protocol="dns", settings=dict(nonIPQuery="drop")),
                            dict(tag="web", protocol="freedom", settings=dict(targetStrategy="ForceIPv4"))],
                 routing=dict(domainStrategy="IPOnDemand", rules=[
                     dict(type="field", ip=denied, outboundTag="deny"),
+                    dict(type="field", network="tcp,udp", port="53", outboundTag="resolver"),
                     dict(type="field", network="tcp", port="80,443", outboundTag="web")]))
     (folder / "trial.json").write_text(json.dumps(data))
     conf = f"""daemon off;
@@ -150,7 +157,9 @@ def run_trial():
     if not ipaddress.ip_address(peer).is_global or not ipaddress.ip_address(bind).is_global:
         raise RuntimeError("PUBLIC_IPV4_REQUIRED")
     upstream = free_port()
-    url, _ = configs(folder, credentials, bind, HOST, PORT, upstream, peer)
+    prior = credentials / "identity"
+    resume = json.loads(prior.read_bytes()) if prior.exists() else None
+    url, _ = configs(folder, credentials, bind, HOST, PORT, upstream, peer, resume)
     with ExitStack() as stack:
         processes = launch(stack, folder, upstream)
         time.sleep(1)
@@ -209,7 +218,42 @@ StandardError=null
 """
 
 
-def install(source, connection):
+def existing_trial(name, peer, bind, run):
+    if not re.fullmatch(r"vpn4us2-phone-[0-9a-f]{10}", name):
+        raise SystemExit("Unexpected trial name")
+    path = Path("/run/systemd/system") / (name + ".service")
+    program = Path("/run") / (name + ".py")
+    if not path.is_file() or run("systemctl", "is-active", path.name).strip() != "active":
+        raise SystemExit("Trial expired")
+    text = path.read_text()
+    stamp = re.search(r"--datestop ([0-9T:-]+) ", text)
+    if not stamp or text != unit_text(name, peer, bind, stamp[1], program):
+        raise SystemExit("Trial configuration or SSH address changed")
+    expiry = datetime.strptime(stamp[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    remaining = (expiry - datetime.now(timezone.utc)).total_seconds()
+    if not 90 < remaining <= 3600:
+        raise SystemExit("Trial outside repair window")
+
+    def read_small(filename):
+        fd = os.open(Path("/run") / name / filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise SystemExit("Invalid file")
+            return f.read(2048)
+
+    url = read_small("ready").decode("ascii")
+    link = urllib.parse.urlsplit(base64.b64decode(read_small("subscription"), validate=True).decode("ascii"))
+    route = urllib.parse.parse_qs(link.query)["path"][0]
+    endpoint = urllib.parse.urlsplit(url).path
+    if (url != f"https://{HOST}:{PORT}{endpoint}" or link.hostname != HOST or link.port != PORT
+            or not re.fullmatch(r"/s/[A-Za-z0-9_-]{43}", endpoint)
+            or not re.fullmatch(r"/ws/[A-Za-z0-9_-]{32}", route)
+            or str(uuid.UUID(link.username)) != link.username):
+        raise SystemExit("Invalid prior identity")
+    return expiry, (link.username, route, endpoint)
+
+
+def install(source, connection, replace=None):
     """Run only as a verified, in-memory copy from the operator's SSH terminal."""
     if os.getuid() != 0 or not sys.stdout.isatty():
         raise SystemExit("Root SSH terminal required")
@@ -231,8 +275,9 @@ def install(source, connection):
         info = os.stat(path)
         if info.st_uid != 0 or info.st_mode & 0o022:
             raise SystemExit("Invalid executable permissions")
-    with socket.socket() as test:
-        test.bind((str(bind), PORT))
+    if not replace:
+        with socket.socket() as test:
+            test.bind((str(bind), PORT))
     if bind != ipaddress.IPv4Address("31.76.63.188"):
         raise SystemExit("Unexpected node2 address")
     def run(*cmd):
@@ -249,14 +294,26 @@ def install(source, connection):
     program = Path("/run") / (name + ".py")
     unit = Path("/run/systemd/system") / (name + ".service")
     expiry = datetime.now(timezone.utc) + timedelta(hours=1)
+    identity = program.with_suffix(".identity")
+    if replace:
+        expiry, resume = existing_trial(replace, peer, bind, run)
+    text = unit_text(name, peer, bind, expiry.strftime("%Y-%m-%dT%H:%M:%S"), program)
+    if replace:
+        seconds = int((expiry - datetime.now(timezone.utc)).total_seconds()) - 10
+        text = text.replace("RuntimeMaxSec=3600", f"RuntimeMaxSec={seconds}")
+        text += f"LoadCredential=identity:{identity}\nExecStopPost=+/usr/bin/unlink {identity}\n"
+        with identity.open("xb") as f:
+            f.write(json.dumps(resume).encode())
     with program.open("xb") as file:
         file.write(source)
     with unit.open("x") as file:
-        file.write(unit_text(name, peer, bind, expiry.strftime("%Y-%m-%dT%H:%M:%S"), program))
+        file.write(text)
     started = False
     try:
         run("systemd-analyze", "verify", str(unit))
         run("systemctl", "daemon-reload")
+        if replace:
+            run("systemctl", "stop", replace + ".service")
         run("systemctl", "start", unit.name)
         started = True
         ready = Path("/run") / name / "ready"
@@ -276,7 +333,12 @@ def install(source, connection):
             with ssl.create_default_context().wrap_socket(raw, server_hostname=HOST):
                 pass
         print("VPN4US 2.0 / TCP 80,443 / only current phone IP")
-        print(url)
+        if replace:
+            if url != f"https://{HOST}:{PORT}{resume[2]}":
+                raise RuntimeError("Address changed")
+            print("DNS FIX OK - same subscription")
+        else:
+            print(url)
         print("Stop early: systemctl stop " + unit.name)
         print("Expires by", expiry.astimezone(timezone(timedelta(hours=3))).strftime("%H:%M MSK"))
     except BaseException:
@@ -285,6 +347,8 @@ def install(source, connection):
         raise
     finally:
         if not started:
+            if replace:
+                identity.unlink(missing_ok=True)
             program.unlink(missing_ok=True)
             unit.unlink(missing_ok=True)
 
