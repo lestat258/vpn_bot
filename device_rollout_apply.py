@@ -70,6 +70,8 @@ def apply_one(path,sid,owner,*,read=snapshot,api_factory=XUIClient,plan=None):
             ensure_journal(db)
             if db.execute("SELECT 1 FROM device_rollout_journal WHERE state IN ('applying','review') LIMIT 1").fetchone():
                 raise ValueError("Unresolved rollout operation")
+            from missing_key_restore import invalidate
+            invalidate(db,sid)
             op=db.execute("""INSERT INTO device_rollout_journal
                 (subscription_id,old_limit,new_limit,prior_count,state) VALUES(?,?,?,?,'applying')""",
                 (sid,data[0],desired,len(device_set(data)))).lastrowid
