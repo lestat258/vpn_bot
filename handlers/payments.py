@@ -577,7 +577,7 @@ async def show_campaign_offer(message,code,*,callback=None):
     markup=_campaign_buttons(offer=offer,pending=offer.get("open",False))
     if callback is not None:
         from screen_navigation import render_screen
-        await render_screen(message,text,reply_markup=markup,parse_mode="HTML",disable_web_page_preview=True)
+        await render_screen(message,text,campaign_caption=True,reply_markup=markup,parse_mode="HTML",disable_web_page_preview=True)
     else:
         await render_command(message,text,keyboard=get_main_keyboard(owner),reply_markup=markup,
             parse_mode="HTML",disable_web_page_preview=True,force_new=True)
@@ -666,15 +666,15 @@ async def campaign_buy(callback:types.CallbackQuery):
               +("Продление выбранного ключа.\n\n" if subscription_id is not None else "Новый отдельный ключ.\n\n")
               +"Место в акции зарезервировано до подтверждения оплаты или отмены счёта ЮKassa. "
               "Условия сохраняются, даже если акция завершится.")
-        await render_screen(callback.message,text,
+        await render_screen(callback.message,text,campaign_caption=True,
             reply_markup=_campaign_buttons(url=url,amount=row["price_kopecks"],pending=True),
             parse_mode="HTML",checkout_payment_id=pid if url else None)
     except (CampaignBusy,CampaignConflict) as exc:
-        await render_screen(callback.message,escape(str(exc)),
+        await render_screen(callback.message,escape(str(exc)),campaign_caption=True,
             reply_markup=_campaign_buttons(pending=True),parse_mode="HTML")
     except Exception as exc:
         logging.warning("Campaign checkout requires review: %s",type(exc).__name__)
-        await render_screen(callback.message,"Не удалось подтвердить создание счёта. Проверьте его; повторная выдача не выполняется.",
+        await render_screen(callback.message,"Не удалось подтвердить создание счёта. Проверьте его; повторная выдача не выполняется.",campaign_caption=True,
             reply_markup=_campaign_buttons(pending=True))
 
 
@@ -697,7 +697,7 @@ async def campaign_check(callback:types.CallbackQuery):
           "paid":"ЮKassa подтвердила оплату. Повторно платить не нужно. Дождитесь исполнения заказа.",
           "canceled":"Отмена счёта подтверждена. Если акция ещё действует, откройте её ссылку заново.",
           "review":"Не удалось однозначно подтвердить состояние счёта. Обратитесь в поддержку."}[state]
-    await render_screen(callback.message,text,
+    await render_screen(callback.message,text,campaign_caption=True,
         reply_markup=_campaign_buttons(url=url,amount=amount,pending=state in ("pending","paid","review")))
 
 
@@ -727,4 +727,4 @@ async def campaign_previous(callback:types.CallbackQuery):
         logging.warning("Previous checkout lookup failed: %s",type(exc).__name__)
         text="Не удалось проверить предыдущие счета. Обратитесь в поддержку."
         buttons=_campaign_buttons().inline_keyboard
-    await render_screen(callback.message,text,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
+    await render_screen(callback.message,text,campaign_caption=True,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=buttons))
