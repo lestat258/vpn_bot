@@ -403,6 +403,50 @@ class FiscalAdapterTests(unittest.IsolatedAsyncioTestCase):
         income.create.assert_awaited_once()
         client.create_new_access_token.assert_awaited_once()
 
+    async def test_income_connection_failure_is_queued_only_with_unsent_evidence(self):
+        import httpx
+        from decimal import Decimal
+        from unittest.mock import Mock
+        from tax_fulfillment import issue, BeforeIncomeUnavailable
+        request = httpx.Request("POST", "https://lknpd.nalog.ru/api/v1/income")
+        for cls in (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            with self.subTest(error=cls.__name__):
+                client = Mock()
+                client.create_new_access_token = AsyncMock(return_value="token")
+                client.authenticate = AsyncMock()
+                income = client.income.return_value
+                income.http._handle_401_response = AsyncMock()
+                income.create = AsyncMock(side_effect=cls("offline", request=request))
+                with patch("nalogo.Client",return_value=client), patch(
+                    "tax_fulfillment.credentials",return_value=("123456789012","password")):
+                    with self.assertRaises(BeforeIncomeUnavailable):
+                        await issue("unused",Decimal("240"),"Test",validated_operation_time("2026-12-14T09:20:00Z"))
+                income.create.assert_awaited_once()
+
+    async def test_income_unknown_transport_outcome_is_not_classified_unsent(self):
+        import httpx
+        from decimal import Decimal
+        from unittest.mock import Mock
+        from tax_fulfillment import issue
+        req = httpx.Request("POST", "https://lknpd.nalog.ru/api/v1/income")
+        errors = (httpx.ReadError("lost",request=req), httpx.WriteError("lost",request=req),
+                  httpx.ReadTimeout("lost",request=req), httpx.WriteTimeout("lost",request=req),
+                  httpx.ConnectError("no request evidence"),
+                  httpx.ConnectError("wrong endpoint",request=httpx.Request("POST","https://lknpd.nalog.ru/api/v1/auth")))
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                client = Mock()
+                client.create_new_access_token = AsyncMock(return_value="token")
+                client.authenticate = AsyncMock()
+                income = client.income.return_value
+                income.http._handle_401_response = AsyncMock()
+                income.create = AsyncMock(side_effect=error)
+                with patch("nalogo.Client",return_value=client), patch(
+                    "tax_fulfillment.credentials",return_value=("123456789012","password")):
+                    with self.assertRaises(type(error)):
+                        await issue("unused",Decimal("240"),"Test",validated_operation_time("2026-12-14T09:20:00Z"))
+                income.create.assert_awaited_once()
+
     async def test_real_adapter_builds_one_income_request_without_network(self):
         from decimal import Decimal
         from unittest.mock import Mock
