@@ -106,3 +106,66 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
                         _create_verified_client(api,7,1,"user_sample",2,payload,False)
                 self.assertEqual([x.args[0] for x in api._request.call_args_list],["POST","GET"])
                 self.assertEqual(api._request.call_args_list[0].args[2]["client"]["limitHwid"],5)
+
+
+class DeviceReleaseTests(unittest.IsolatedAsyncioTestCase):
+    def entry(self, did=12, fingerprint="1234abcd5678", blocked=False):
+        return d.parse_devices({"success":True,"obj":[dict(item(did,blocked),
+                               fingerprint=fingerprint)]})[0]
+
+    async def test_only_exact_slot_removed_and_readback_verified(self):
+        entry=self.entry()
+        before=(5,[entry,self.entry(13)])
+        after=(5,[self.entry(13)])
+        with patch("subscription_devices.read_registry",new_callable=AsyncMock) as read, \
+             patch("subscription_devices.active_target",return_value=IDENTITY), \
+             patch("subscription_devices.json_reply",new_callable=AsyncMock) as send:
+            read.side_effect=[before,after]
+            send.return_value={"success":True}
+            result=await d.remove_once(object(),"unused",1,2,IDENTITY,12,entry["stamp"])
+            self.assertEqual(result,"removed")
+            self.assertEqual(read.await_count,2)
+            send.assert_awaited_once()
+            self.assertEqual(send.await_args.args[1],"DELETE")
+            self.assertTrue(send.await_args.args[2].endswith("/panel/api/clients/hwids/user_sample/12"))
+
+    async def test_lost_acknowledgement_never_replayed(self):
+        entry=self.entry()
+        for after,wanted in (((5,[]),"removed"),((5,[entry]),"unknown")):
+            with self.subTest(wanted=wanted), \
+                 patch("subscription_devices.read_registry",new_callable=AsyncMock) as read, \
+                 patch("subscription_devices.active_target",return_value=IDENTITY), \
+                 patch("subscription_devices.json_reply",new_callable=AsyncMock) as send:
+                read.side_effect=[(5,[entry]),after]
+                send.side_effect=TimeoutError()
+                self.assertEqual(await d.remove_once(object(),"unused",1,2,IDENTITY,12,entry["stamp"]),wanted)
+                self.assertEqual(send.await_count,1)
+
+    async def test_stale_blocked_unlimited_and_changed_owner_never_delete(self):
+        entry=self.entry()
+        for data,identity in (((5,[self.entry(fingerprint="0123456789ab")]),IDENTITY),
+                              ((5,[self.entry(blocked=True)]),IDENTITY),
+                              ((0,[entry]),IDENTITY),((5,[entry]),None)):
+            with self.subTest(data=data), \
+                 patch("subscription_devices.read_registry",new_callable=AsyncMock,return_value=data), \
+                 patch("subscription_devices.active_target",return_value=identity), \
+                 patch("subscription_devices.json_reply",new_callable=AsyncMock) as send:
+                self.assertEqual(await d.remove_once(object(),"unused",1,2,IDENTITY,12,entry["stamp"]),"stale")
+                send.assert_not_awaited()
+
+    async def test_readback_identity_change_is_uncertain(self):
+        entry=self.entry()
+        with patch("subscription_devices.read_registry",new_callable=AsyncMock) as read, \
+             patch("subscription_devices.active_target",side_effect=[IDENTITY,None]), \
+             patch("subscription_devices.json_reply",new_callable=AsyncMock) as send:
+            read.side_effect=[(5,[entry]),(5,[])]
+            self.assertEqual(await d.remove_once(object(),"unused",1,2,IDENTITY,12,entry["stamp"]),"unknown")
+            send.assert_awaited_once()
+
+    async def test_unauthorized_mutation_cannot_open_panel(self):
+        from contextlib import nullcontext
+        with patch("subscription_renewal.renewal_lock",return_value=nullcontext()), \
+             patch("subscription_devices.active_target",return_value=None), \
+             patch("httpx.AsyncClient") as http:
+            self.assertEqual(await d.remove("unused",1,2,12,self.entry()["stamp"]),"stale")
+            http.assert_not_called()
