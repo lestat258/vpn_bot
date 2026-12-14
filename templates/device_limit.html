@@ -22,25 +22,25 @@
 <div class="card"><div class="card-header">Подтвердите изменение</div><div class="card-body">
     <p>Лимит: {{ plan.old or 'Без ограничения' }} → <strong>{{ plan.desired }}</strong></p>
     <p>Зарегистрировано: {{ plan.registered }}. UUID, срок действия, трафик и IP-лимит не меняются.</p>
-    {% if plan.old and plan.desired < plan.old %}<div class="alert alert-warning">На TEST при уменьшении приостановите обновления подписки во всех приложениях. Перед записью реестр проверяется повторно, но панель может автоматически удалить лишние записи при одновременной регистрации.</div>{% endif %}
+    {% if plan.old and plan.desired < plan.old %}<div class="alert alert-warning">При уменьшении приостановите обновления подписки во всех приложениях. Перед записью реестр проверяется повторно, но панель может автоматически удалить лишние записи при одновременной регистрации.</div>{% endif %}
     <form method="post" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/devices/confirm">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm_token" value="{{ confirm_token }}">
-        {% if plan.old and plan.desired < plan.old %}<label class="d-block mb-3"><input type="checkbox" name="pause_confirm" value="yes" required> Обновления подписки приостановлены</label>{% endif %}
+        {% if plan.old and plan.desired < plan.old %}<label class="d-block mb-3"><input type="checkbox" name="pause_confirm" value="yes" required> Обновления подписки приостановлены; риск одновременной регистрации учтён</label>{% endif %}
         <button class="btn btn-success w-100" type="submit">Подтвердить</button>
     </form>
 </div></div>
-{% elif view.lab and (view.limit > 0 or view.decision == 'candidate') %}
-<div class="card"><div class="card-header">Индивидуальный лимит (TEST)</div><div class="card-body">
+{% elif (view.lab and (view.limit > 0 or view.decision == 'candidate')) or (view.production and view.limit > 0) %}
+<div class="card"><div class="card-header">Индивидуальный лимит{% if view.lab %} (TEST){% endif %}</div><div class="card-body">
     <form method="post" action="/users/{{ telegram_id }}/keys/{{ sub_id }}/devices">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fingerprint" value="{{ view.fingerprint }}">
         <label for="device-limit" class="form-label">Новый лимит</label>
-        <input id="device-limit" name="limit" class="form-control mb-2" type="number" min="{{ [1, view.registered + 1]|max if view.limit else 5 }}" max="{{ 100 if view.limit else 5 }}" value="{{ view.limit if view.limit else 5 }}" required>
+        <input id="device-limit" name="limit" class="form-control mb-2" type="number" min="{{ [1, view.registered]|max if view.limit else 5 }}" max="{{ 100 if view.limit else 5 }}" value="{{ view.limit if view.limit else 5 }}" required>
         <p>При уменьшении оставьте хотя бы одно свободное место. Изменения проходят повторную проверку.</p>
         <button class="btn btn-primary w-100" type="submit">Проверить изменение</button>
     </form>
 </div></div>
 {% else %}
-<p class="text-muted">Изменение недоступно: нужна проверка ключа или завершение тестирования.</p>
+<p class="text-muted">Изменение недоступно: ключ требует проверки или ещё не переведён на лимит.</p>
 {% endif %}
 {% endif %}
 {% endblock %}
