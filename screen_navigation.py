@@ -232,21 +232,27 @@ async def _ensure_keyboard(message,key,keyboard,*,refresh=False):
     return True
 
 
-async def render_home(message,text,*,keyboard,**kwargs):
+async def render_home(message,text,*,keyboard,welcome_banner=False,**kwargs):
     """One visible home message doubles as the durable keyboard anchor.
 
     Always send a fresh home on /start or /menu, even after local history
     deletion. Create the active inline screen only on the next navigation.
     """
+    async def send_home():
+        if welcome_banner:
+            from welcome_banner import send_welcome
+            return await send_welcome(message, text, keyboard, kwargs)
+        return await message.answer(text,reply_markup=keyboard,**kwargs)
+
     key=_key(message,command=True)
     if key is None:
-        return await message.answer(text,reply_markup=keyboard,**kwargs)
+        return await send_home()
     async with _lock(key):
         old_anchor=_read_anchor(key)
         old_screen=_read(key)
         _forget_checkout(key)
         invalidate(key)
-        anchor=await message.answer(text,reply_markup=keyboard,**kwargs)
+        anchor=await send_home()
         mid=getattr(anchor,"message_id",None)
         if not isinstance(mid,int) or mid<=0:
             raise RuntimeError("Home message ID unavailable")

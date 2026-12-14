@@ -91,7 +91,8 @@ def _draft_values(db,*,title,description,start,end,tariff_id,bonus_days,audience
     if audience not in AUDIENCES:
         raise ValueError("Неизвестная аудитория")
     limit=None if max_uses=="" else number(max_uses,1,100000)
-    t=db.execute("""SELECT name,price_rub,duration_days FROM tariffs WHERE id=? AND is_active=1
+    from tariff_visibility import predicate
+    t=db.execute("""SELECT name,price_rub,duration_days FROM tariffs WHERE id=? AND """+predicate(db,"campaign")+"""
         AND lower(trim(name))<>'admin tariff'""",(tariff_id,)).fetchone()
     if t is None or type(t["duration_days"]) is not int or not 1<=t["duration_days"]<=3650 or t["duration_days"]+bonus_days>3660:
         raise ValueError("Выберите действующий платный тариф. Общий срок не более 3660 дней.")
@@ -204,7 +205,7 @@ def effective_state(row,now=None):
 def catalog_snapshot(db,row):
     from order_terms import catalog_terms
     validate_offer(row)
-    terms_now=catalog_terms(db,1,row["tariff_id"],list_price(row))
+    terms_now=catalog_terms(db,1,row["tariff_id"],list_price(row),campaign=True)
     if terms_now[3]!=row["paid_days"]:
         raise ValueError("Тариф или срок изменился. Создайте актуальный черновик.")
     return terms_now
@@ -294,7 +295,8 @@ def overview(path):
         db.execute("BEGIN")
         username=bot_username(db)
         tariffs=[]
-        for t in db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE is_active=1 AND price_rub>0 AND lower(trim(name))<>'admin tariff' ORDER BY duration_days,id"):
+        from tariff_visibility import predicate
+        for t in db.execute("SELECT id,name,price_rub,duration_days FROM tariffs WHERE "+predicate(db,"campaign")+" AND price_rub>0 AND lower(trim(name))<>'admin tariff' ORDER BY duration_days,id"):
             if type(t["duration_days"]) is int and 1<=t["duration_days"]<=3650:
                 tariffs.append(dict(t))
         if not exists(db):

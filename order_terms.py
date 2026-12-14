@@ -13,9 +13,11 @@ def ensure_schema(db):
     db.execute("CREATE INDEX IF NOT EXISTS idx_terms_tariff ON checkout_terms(tariff_id)")
 
 
-def catalog_terms(db, owner, tariff_id, price):
+def catalog_terms(db, owner, tariff_id, price, *, campaign=False):
+    from tariff_visibility import predicate
+    scope=predicate(db,"campaign" if campaign else "public")
     row = db.execute("""SELECT name,duration_days,traffic_gb,ip_limit,price_rub FROM tariffs
-        WHERE id=? AND is_active=1 AND duration_days>0 AND lower(trim(name))!='admin tariff'""",
+        WHERE id=? AND """+scope+""" AND duration_days>0 AND lower(trim(name))!='admin tariff'""",
         (tariff_id,)).fetchone()
     if not row or kopecks(row[4], positive=True) != price:
         raise PriceChanged("Тариф изменился. Откройте список тарифов заново.")

@@ -101,11 +101,14 @@ def get_subscription_details(subscription_id):
     conn.close()
     return sub
 
-def get_tariff_by_id(tariff_id):
+def get_tariff_by_id(tariff_id, *, public_only=False):
     """Получает информацию о тарифе по ID"""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit FROM tariffs WHERE id = ?', (tariff_id,))
+    sql='SELECT id, name, price_rub, duration_days, traffic_gb, ip_limit FROM tariffs WHERE id = ?'
+    if public_only:
+        sql+=" AND is_active=1 AND lower(trim(name))<>'admin tariff' AND duration_days>0"
+    c.execute(sql, (tariff_id,))
     tariff = c.fetchone()
     conn.close()
     return tariff

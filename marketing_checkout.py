@@ -380,7 +380,7 @@ def create_checkout(path,provider,checkout_id,owner,code,tag,username,*,subscrip
                 if deferred_renewal_pending(db,owner,subscription_id) or unresolved_paid_renewal(db,owner,subscription_id):
                     raise CampaignConflict("Предыдущее продление требует сверки.")
             try:
-                expected=checkout_preflight(path,subscription_id,owner,offer["tariff_id"],rubles(list_price(offer)))
+                expected=checkout_preflight(path,subscription_id,owner,offer["tariff_id"],rubles(list_price(offer)),campaign=True)
             except Exception as exc:
                 raise CampaignConflict("Не удалось подтвердить возможность продления этого ключа.") from exc
         row,name=reserve(path,checkout_id,owner,code,tag,subscription_id=subscription_id,expected_terms=expected)

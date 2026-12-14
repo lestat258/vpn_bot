@@ -44,7 +44,7 @@ async def add_tariff_page(request: Request):
 @tariffs_router.post("/tariffs/add")
 async def add_tariff(request: Request, name: str = Form(...), price_rub: float = Form(...),
                      duration_days: int = Form(...), traffic_gb: float = Form(0),
-                     ip_limit: int = Form(3), csrf: str = Form("")):
+                     ip_limit: int = Form(3), scope: str = Form("public"), csrf: str = Form("")):
     """Добавление тарифа"""
     if not check_auth(request):
         return RedirectResponse("/")
@@ -53,7 +53,7 @@ async def add_tariff(request: Request, name: str = Form(...), price_rub: float =
         return PlainTextResponse("Invalid CSRF token",status_code=403)
     from catalog_admin import create_tariff
     try:
-        await asyncio.to_thread(create_tariff,DB_PATH,name,price_rub,duration_days,traffic_gb,ip_limit)
+        await asyncio.to_thread(create_tariff,DB_PATH,name,price_rub,duration_days,traffic_gb,ip_limit,scope=scope)
     except ValueError as exc:
         return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
 
@@ -66,7 +66,7 @@ async def edit_tariff_page(request: Request, tariff_id: int):
     if not check_auth(request):
         return RedirectResponse("/")
 
-    tariff=await asyncio.to_thread(tariff_snapshot,DB_PATH,tariff_id)
+    tariff=await asyncio.to_thread(tariff_snapshot,DB_PATH,tariff_id,include_visibility=True)
 
     if not tariff:
         return RedirectResponse("/tariffs")
@@ -85,7 +85,7 @@ async def edit_tariff(request: Request, tariff_id: int,
                       duration_days: int = Form(...),
                       traffic_gb: float = Form(0),
                       ip_limit: int = Form(3),
-                      is_active: bool = Form(False), expected: str = Form(""),
+                      is_active: bool = Form(False), scope: str = Form(""), expected: str = Form(""),
                       csrf: str = Form("")):
     """Редактирование тарифа"""
     if not check_auth(request):
@@ -97,7 +97,7 @@ async def edit_tariff(request: Request, tariff_id: int,
     try:
         snapshot=json.loads(expected) if len(expected)<=16384 else None
         await asyncio.to_thread(update_tariff,DB_PATH,tariff_id,name,price_rub,duration_days,traffic_gb,ip_limit,
-                                expected=snapshot,is_active=is_active)
+                                expected=snapshot,is_active=is_active,scope=scope or None)
     except ValueError as exc:
         return RedirectResponse("/tariffs?"+urlencode({"error":str(exc)}),status_code=303)
 

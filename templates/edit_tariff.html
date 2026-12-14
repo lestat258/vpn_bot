@@ -46,13 +46,23 @@
                 <div class="text-muted small">Количество устройств одновременно</div>
             </div>
 
+            <div class="mb-3">
+                <label class="form-label fw-semibold" for="scope">Доступность тарифа</label>
+                <select id="scope" name="scope" class="form-select form-select-lg">
+                    <option value="public" {% if tariff[7]|default("public") == "public" %}selected{% endif %}>Общедоступный</option>
+                    <option value="campaign" {% if tariff[7] == "campaign" %}selected{% endif %}>Только для акций</option>
+                    <option value="manual" {% if tariff[7] == "manual" %}selected{% endif %}>Только для ручной выдачи</option>
+                </select>
+                <div class="text-muted small">Акционные тарифы доступны по ссылкам акций, но не в обычном меню покупки и продления. Скрытые тарифы не участвуют в автопродлении.</div>
+            </div>
+
             <div class="mb-3 form-check">
                 <input type="checkbox" name="is_active" class="form-check-input" id="is_active"
                        {% if tariff[6] %}checked{% endif %}>
                 <label class="form-check-label fw-semibold" for="is_active">
                     ✅ Тариф активен
                 </label>
-                <div class="text-muted small">Если выключить — тариф не будет отображаться пользователям</div>
+                <div class="text-muted small">Если выключить — новые покупки и выдача по этому тарифу станут недоступны. Оформленные заказы сохраняются.</div>
             </div>
 
             <div class="mt-4 admin-form-actions">
