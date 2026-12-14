@@ -72,3 +72,48 @@ class RolloutApplyTests(unittest.TestCase):
                 result=r.apply_one(path,1,11,read=Mock(side_effect=[record(),record(),after]),api_factory=Mock(return_value=api))
                 self.assertEqual(result[0],wanted)
                 self.assertEqual(api._request.call_count,1)
+
+    def test_individual_plan_and_shared_journal(self):
+        for old,desired in ((5,10),(10,5)):
+            with self.subTest(old=old),tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/"data.db"
+                sqlite3.connect(path).close()
+                row=record(old,2)
+                k,ids,identity,client,used,data=row
+                view={"id":1,"owner":11,"lab":False,"production":True,
+                      "limit":old,"registered":2,"decision":r.decision(data),
+                      "fingerprint":r.fingerprint(1,11,identity,ids,client,data)}
+                plan=r.prepare_limit(view,str(desired))
+                api=Mock()
+                with patch("device_rollout_apply.production_allowed",return_value=True):
+                    result=r.apply_one(path,1,11,plan=plan,
+                        read=Mock(side_effect=[row,row,record(desired,2)]),api_factory=Mock(return_value=api))
+                self.assertEqual(result,("done",2))
+                api._request.assert_called_once_with("POST","/panel/api/clients/bulkAdjust",{"emails":["test-email"],"limitHwid":desired},retries=1)
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute("SELECT old_limit,new_limit,state FROM device_rollout_journal").fetchone(),(old,desired,"done"))
+
+    def test_individual_stale_or_wrong_environment_no_post(self):
+        row=record(5,2)
+        k,ids,identity,client,used,data=row
+        view={"id":1,"owner":11,"lab":False,"production":True,
+              "limit":5,"registered":2,"decision":"already",
+              "fingerprint":r.fingerprint(1,11,identity,ids,client,data)}
+        plan=r.prepare_limit(view,"10")
+        for allowed,actual in ((False,row),(True,record(5,3))):
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/"data.db"
+                sqlite3.connect(path).close()
+                factory=Mock()
+                with patch("device_rollout_apply.production_allowed",return_value=allowed):
+                    with self.assertRaises(ValueError):
+                        r.apply_one(path,1,11,plan=plan,read=Mock(return_value=actual),api_factory=factory)
+                factory.assert_not_called()
+
+    def test_stable_edit_does_not_activate_unlimited_or_trim(self):
+        view={"id":1,"owner":11,"lab":False,"production":True,
+              "limit":0,"registered":2,"decision":"candidate","fingerprint":"a"*64}
+        for v,raw in ((view,"5"),({**view,"limit":10,"registered":5},"5"),
+                      ({**view,"limit":5},"0")):
+            with self.assertRaises(ValueError):
+                r.prepare_limit(v,raw)
