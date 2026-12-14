@@ -100,6 +100,79 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.run_restore()
         self.assertEqual(len(self.posts()),1)
 
+
+    def hwid_policy_fixture(self, *, evidence="paid", original_name="Old ordinary"):
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+                CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO settings VALUES('hwid_new_keys','5');
+                ALTER TABLE vpn4us_issue_journal ADD COLUMN tariff_id INTEGER;
+                UPDATE vpn4us_issue_journal SET tariff_id=1;
+                ALTER TABLE payment_processing ADD COLUMN subscription_id INTEGER;
+                CREATE TABLE trial_claims(telegram_id INTEGER,tariff_id INTEGER,state TEXT,subscription_id INTEGER);
+            """)
+            db.execute("INSERT INTO tariffs VALUES(1,?,30,120)",(original_name,))
+            if evidence=="paid":
+                db.execute("INSERT INTO payments VALUES('prior',10,1,'paid',120,'native')")
+                db.execute("INSERT INTO payment_processing VALUES('prior','done','verified','none',0,1)")
+            elif evidence=="trial":
+                db.execute("INSERT INTO trial_claims VALUES(10,1,'done',1)")
+            elif evidence=="unlinked":
+                db.execute("INSERT INTO payments VALUES('prior',10,1,'paid',120,'native')")
+                db.execute("INSERT INTO payment_processing VALUES('prior','done','verified','none',0,99)")
+            elif evidence=="refunded":
+                db.execute("INSERT INTO payments VALUES('prior',10,1,'paid',120,'native')")
+                db.execute("INSERT INTO payment_processing VALUES('prior','done','verified','refunded',0,1)")
+
+    def test_paid_archive_applies_hwid_without_changing_original_snapshot(self):
+        self.hwid_policy_fixture()
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],5)
+        self.assertEqual((self.client["id"],self.client["subId"],self.client["limitIp"],self.client["totalGB"]),(UID,SUB,3,0))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(json.loads(db.execute("SELECT client_json FROM expired_key_archives").fetchone()[0])["limitHwid"],0)
+            self.assertEqual(db.execute("SELECT sub_url FROM subscriptions").fetchone()[0],"https://sub.invalid/old-sub")
+
+    def test_trial_archive_applies_hwid_after_paid_renewal(self):
+        self.hwid_policy_fixture(evidence="trial")
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],5)
+
+    def test_unlinked_history_preserves_old_limit(self):
+        self.hwid_policy_fixture(evidence="unlinked")
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],0)
+
+    def test_manual_archive_preserves_old_limit(self):
+        self.hwid_policy_fixture(original_name="Admin Tariff")
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],0)
+
+    def test_hidden_manual_tariff_preserves_old_limit(self):
+        self.hwid_policy_fixture()
+        from tariff_visibility import save_special
+        with sqlite3.connect(self.path) as db:
+            save_special(db,1,"manual",0)
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],0)
+
+    def test_flag_disabled_preserves_old_limit(self):
+        self.hwid_policy_fixture()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE settings SET value='0' WHERE key='hwid_new_keys'")
+        self.run_restore()
+        self.assertEqual(self.client["limitHwid"],0)
+
+    def test_restore_invalidates_legacy_active_snapshot(self):
+        self.hwid_policy_fixture()
+        with sqlite3.connect(self.path) as db:
+            from missing_key_restore import ensure_schema
+            ensure_schema(db)
+            db.execute("INSERT INTO active_key_snapshots VALUES(1,'old','{}','[]',0,1)")
+        self.run_restore()
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM active_key_snapshots WHERE subscription_id=1").fetchone())
+
     def test_dynamic_paid_restore_after_old_inbound_deleted(self):
         import os
         attached=[]
