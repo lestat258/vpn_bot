@@ -276,10 +276,9 @@ async def render_device_list(callback,sid,page=0,notice=None):
         text+="\n\n"+notice
     buttons=[]
     if data and data[0]:
-        for d in data[1][page*8:page*8+8]:
+        for number,d in enumerate(data[1][page*8:page*8+8],start=page*8+1):
             if not d["blocked"] and d["stamp"]:
-                name=d["model"] or d["os"] or "Устройство"
-                buttons.append([types.InlineKeyboardButton(text="Освободить: "+name[:35],
+                buttons.append([types.InlineKeyboardButton(text=subscription_devices.device_button(d,number),
                     callback_data=f"hwfree_{sid}_{d['id']}_{d['stamp']}")])
     nav=[]
     if page>0:
@@ -340,7 +339,7 @@ async def confirm_device_release(callback: types.CallbackQuery):
     if device is None:
         await render_device_list(callback,sid,notice="Запись изменилась или недоступна.")
         return
-    name=escape(device["model"] or device["os"] or "Устройство")
+    name=escape(subscription_devices.device_label(device)+" · "+subscription_devices.app_label(device["app"]))
     text=("Освободить место для нового устройства?\n\n<b>"+name+"</b>\n\n"
           "Запись будет удалена из реестра. Уже сохранённый ключ не отзывается, "
           "а при повторном обновлении подписки устройство может зарегистрироваться снова.")
