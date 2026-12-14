@@ -12,7 +12,7 @@ import httpx
 from device_migration import LAB_PATH,LAB_PANEL,lab_guard,snapshot,device_set,migrate_lab,preview
 from subscription_devices import read_registry,json_reply
 from subscription_renewal import renewal_lock
-from device_limit_notices import rejected
+from device_limit_notices import rejected,record_rejection
 
 LAB_SUB="http://127.0.0.1:18296/vpn4us-lab-sub/"
 
@@ -30,7 +30,7 @@ def find(sid):
     return rows[0]
 
 
-async def exercise(identity,data):
+async def exercise(identity,data,*,notice_server=None):
     if identity[3]!=LAB_PANEL or data[0]!=5:
         raise ValueError("Expected isolated TEST panel with limit five")
     original=device_set(data)
@@ -74,6 +74,14 @@ async def exercise(identity,data):
                 print("Sixth registration not admitted; denial response format unrecognized; HTTP",response.status_code)
                 raise ValueError("Denial classifier requires review")
             print("Sixth registration denied; response classifier OK")
+            if notice_server is not None:
+                queued=record_rejection(LAB_PATH,notice_server,subid,response.status_code,dict(response.headers),response.content)
+                if not queued:
+                    raise ValueError("Notice disabled, cooldown active or owner unavailable")
+                repeat=record_rejection(LAB_PATH,notice_server,subid,response.status_code,dict(response.headers),response.content)
+                if repeat:
+                    raise ValueError("Duplicate notice admitted")
+                print("Verified denial queued; repeat suppressed")
         finally:
             # Remove only this run's exact random fingerprint + test model.
             # Do not clear the registry or revoke anyone's actual device.
@@ -103,6 +111,7 @@ def main():
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--preview",action="store_true")
     group.add_argument("--sixth",type=int)
+    group.add_argument("--notice",type=int,help="Queue a real denial on the isolated TEST key; requires enabled notices")
     group.add_argument("--migrate",type=int)
     args=parser.parse_args()
     lab_guard(LAB_PATH)
@@ -114,13 +123,13 @@ def main():
             except Exception:
                 print("ID",sid,"held")
         return
-    sid,owner=find(args.sixth if args.sixth is not None else args.migrate)
+    sid,owner=find(args.sixth if args.sixth is not None else (args.notice if args.notice is not None else args.migrate))
     if args.migrate is not None:
         print("Migration:",migrate_lab(LAB_PATH,sid,owner))
     else:
         with renewal_lock(LAB_PATH,sid):
-            *_,identity,before,used,data=snapshot(LAB_PATH,sid,owner)
-            asyncio.run(exercise(identity,data))
+            key,_,identity,before,used,data=snapshot(LAB_PATH,sid,owner)
+            asyncio.run(exercise(identity,data,notice_server=key["server_id"] if args.notice is not None else None))
 
 
 if __name__=="__main__":
