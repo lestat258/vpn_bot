@@ -136,6 +136,14 @@ class RenewalTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT traffic_gb,ip_limit FROM manual_subscription_terms").fetchone(),(0,0))
         self.assertEqual(self.end()[1],4)
 
+    def test_paid_renewal_preserves_existing_device_limit(self):
+        self.setup_paid(NOW+DAY_MS,ip=3)
+        self.panel.client["limitHwid"]=5
+        self.paid_renew()
+        self.assertEqual(self.panel.client["limitHwid"],5)
+        self.assertEqual(self.panel.client["subId"],"sid")
+        self.assertTrue(all("limitHwid" not in p[1] for p in self.panel.writes))
+
     def test_paid_expired_trial_preserves_reactivation_and_applies_limits(self):
         self.setup_paid(NOW-DAY_MS,enabled=False)
         self.paid_renew()
