@@ -621,7 +621,7 @@ async def campaign_renew_select(callback:types.CallbackQuery):
         rows.extend(_campaign_buttons(offer=offer).inline_keyboard)
         await render_screen(callback.message,"Выберите ключ для акционного продления." if keys else
             "Нет доступных для продления ключей. Можно купить новый ключ.",
-            reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
+            campaign_caption=True,reply_markup=types.InlineKeyboardMarkup(inline_keyboard=rows))
         await callback.answer()
     except Exception as exc:
         logging.warning("Campaign renewal selection unavailable: %s",type(exc).__name__)
@@ -722,7 +722,7 @@ async def campaign_previous(callback:types.CallbackQuery):
         if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username):
             raise ValueError("Bot identity unavailable")
         buttons=_campaign_buttons().inline_keyboard
-        buttons.insert(0,[types.InlineKeyboardButton(text="Вернуться к акции",url=f"https://t.me/{username}?start={code}")])
+        buttons.insert(0,[types.InlineKeyboardButton(text="Вернуться к акции",callback_data=f"campaign_open_{code}")])
     except Exception as exc:
         logging.warning("Previous checkout lookup failed: %s",type(exc).__name__)
         text="Не удалось проверить предыдущие счета. Обратитесь в поддержку."
