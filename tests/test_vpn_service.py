@@ -8,16 +8,14 @@ import sqlite3
 import os
 import sys
 import importlib
-sys.path.insert(0, '/opt/vpn-bot/tests')
 from datetime import datetime, timedelta, timezone
 from inbound_policy import save_policy
 from vpn_issue_journal import ensure_schema
 from test_subscription_renewal import FakePanel
 from unittest.mock import Mock, patch, AsyncMock
 
-sys.path.insert(0, '/opt/vpn-bot')
 
-from test_helpers import create_test_db, create_test_user, create_test_tariff
+from tests.test_helpers import create_test_db, create_test_user, create_test_tariff
 from services.vpn_service import VPNService, vpn_service
 
 
@@ -46,6 +44,8 @@ class TestVPNService(unittest.TestCase):
                 INSERT INTO servers(id,name,url,api_token) VALUES(1,'Test','https://example.invalid','synthetic');
             """)
             ensure_schema(db)
+            from manual_key_terms import ensure_schema as manual_schema
+            manual_schema(db)
         save_policy(self.temp_db, 1, {'mode':'manual','inbound_ids':[1]})
 
     def tearDown(self):
@@ -84,9 +84,11 @@ class TestVPNService(unittest.TestCase):
         mock_xui_instance = Mock()
         clients = []
         mock_xui_instance.get_inbounds.side_effect = lambda **kw: [
-            {'id': 1, 'enable': True, 'protocol': 'vless', 'settings': {'clients': list(clients)}}
+            {'id': 1, 'enable': True, 'protocol': 'vless', 'disableFlow': False, 'streamSettings': {'network':'tcp','security':'none'}, 'settings': {'clients': list(clients)}}
         ]
-        def request(method, path, data=None):
+        def request(method, path, data=None, **kwargs):
+            if path.endswith('/server/status'):
+                return {'success': True, 'obj': {'panelVersion': '3.12.0'}}
             if path == '/panel/api/clients/add':
                 clients.append(dict(data['client'], id='12345678-1234-4234-8234-123456789abc', subId='test_subid'))
             return {'success': True, 'obj': {}}
