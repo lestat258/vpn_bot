@@ -173,10 +173,7 @@ def _apply_operation(db,operation_id,owner,kind,delta,*,actor=None,payment_id=No
         if (old["telegram_id"],old["kind"],old["delta_kopecks"],old["actor_id"],old["payment_id"])!=(owner,kind,delta,actor,payment_id):
             raise ValueError("Operation identity mismatch")
         return old["after_kopecks"],False
-    row=db.execute("SELECT balance FROM users WHERE telegram_id=?",(owner,)).fetchone()
-    if not row:
-        raise ValueError("User not found")
-    before=kopecks(row[0])
+    before=current_balance(db,owner)
     after=before+delta
     if after<0 or (delta<0 and not allow_held and balance_held(db,owner)):
         raise ValueError("Insufficient or held balance")
@@ -187,11 +184,31 @@ def _apply_operation(db,operation_id,owner,kind,delta,*,actor=None,payment_id=No
     return after,True
 
 
+def admin_amount(value):
+    """Parse a manual ruble amount identically in both admin interfaces."""
+    if isinstance(value,str):
+        value=value.strip().replace(",",".")
+    return kopecks(value,positive=True,maximum=MAX_KOPECKS)
+
+
+def current_balance(db,owner):
+    row=db.execute("SELECT balance FROM users WHERE telegram_id=?",(owner,)).fetchone()
+    if not row:
+        raise ValueError("User not found")
+    return kopecks(row[0])
+
+
+def apply_admin_delta(db,operation_id,owner,actor,delta):
+    if type(delta) is not int or not 0<abs(delta)<=MAX_KOPECKS:
+        raise ValueError("Invalid adjustment")
+    return apply_operation(db,operation_id,owner,"admin_credit" if delta>0 else "admin_withdraw",
+                           delta,actor=actor)
+
+
 def admin_adjust(path,operation_id,owner,actor,amount,*,withdraw=False):
-    n=kopecks(amount,positive=True,maximum=MAX_KOPECKS)
+    n=admin_amount(amount)
     with transaction(path) as db:
-        return apply_operation(db,operation_id,owner,"admin_withdraw" if withdraw else "admin_credit",
-                               -n if withdraw else n,actor=actor)
+        return apply_admin_delta(db,operation_id,owner,actor,-n if withdraw else n)
 
 
 def credit_verified(path,payment_id,metadata):
