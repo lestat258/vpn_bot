@@ -39,12 +39,20 @@
             </div>
 
             <div class="mb-3">
-                <label class="form-label fw-semibold">📱 Лимит IP</label>
+                <label class="form-label fw-semibold">📱 Лимит устройств</label>
+                <input type="number" name="device_limit" class="form-control form-control-lg" min="0" max="100" step="1" value="5" required>
+                
+                <div class="text-muted small">0 — без ограничения. Применяется к новым ключам, ранее оформленные счета и действующие ключи не меняются.</div>
+            </div>
+            <details class="mb-3"><summary class="text-muted">Дополнительные сетевые настройки</summary>
+            <div class="mt-2">
+                <label class="form-label fw-semibold">Технический лимит IP</label>
                 <input type="number" name="ip_limit" class="form-control form-control-lg" 
                        placeholder="3" value="3">
-                <div class="text-muted small">Количество устройств, которые можно подключить одновременно</div>
+                <div class="text-muted small">Сетевое ограничение, не равно количеству устройств</div>
             </div>
 
+            </details>
             <div class="mb-3">
                 <label class="form-label fw-semibold" for="scope">Доступность тарифа</label>
                 <select id="scope" name="scope" class="form-select form-select-lg">
