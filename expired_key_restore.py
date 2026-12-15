@@ -188,6 +188,7 @@ def verify_restored(api,key,ids,expected,used_bytes):
                 raise ValueError("Restored inbound settings differ")
         if not options_match(item,expected,inbound=True):
             raise ValueError("Restored inbound options differ")
+    return rows
 
 
 def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
@@ -228,7 +229,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                 if not url or not token:
                     raise ValueError("Panel unavailable")
                 if server_id==key["server_id"]:
-                    absent_on_panel(api,key,destination)
+                    checked_rows=absent_on_panel(api,key,destination)
                 else:
                     other=api_factory(url=url,api_token=token)
                     try:
@@ -236,9 +237,9 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                     finally:
                         other.session.close()
             if dynamic:
-                if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed")
-            elif tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
+            elif tuple(sorted(select_for_restore(path,key["server_id"],checked_rows,ids)))!=ids:
                 raise ValueError("Inbound policy changed; restore requires review")
             expiry_ms=now+days*DAY_MS
             from subscription_expiry_evidence import next_end,record
@@ -259,14 +260,14 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                     raise ValueError("Restore already claimed")
             try:
                 if dynamic:
-                    absent_on_panel(api,key,destination)
-                    if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                    checked_rows=absent_on_panel(api,key,destination)
+                    if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live inbound catalog changed before write")
                 reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
                 if not isinstance(reply,dict) or reply.get("success") is not True:
                     raise ValueError("Restore outcome unconfirmed")
-                verify_restored(api,key,destination,client,archive["used_bytes"])
-                if dynamic and tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                checked_rows=verify_restored(api,key,destination,client,archive["used_bytes"])
+                if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed during restore")
                 with tx(path) as db:
                     from admin_key_removal import blocked as removed
