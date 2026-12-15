@@ -9,6 +9,7 @@ class AddTariff(StatesGroup):
     days = State()
     traffic = State()
     ip_limit = State()
+    device_limit = State()
 
 class AddServer(StatesGroup):
     name = State()
@@ -24,6 +25,7 @@ class AdminAddKey(StatesGroup):
     days = State()
     traffic = State()
     ip_limit = State()
+    device_limit = State()
     confirm = State()
 
 class AdminEditKeyTerms(StatesGroup):
@@ -50,6 +52,7 @@ class EditTariff(StatesGroup):
     days = State()
     traffic = State()
     ip_limit = State()
+    device_limit = State()
 
 class AdminDeposit(StatesGroup):
     amount = State()
