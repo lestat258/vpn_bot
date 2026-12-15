@@ -89,9 +89,11 @@ def revalidate(path, plan):
     if len(values)==4:
         from tariff_device_limits import validate
         devices=validate(values[3])
-    if prepare(path, owner, tariff[0], *normalized, expected=tariff,devices=devices) != (owner, tuple(tariff), tuple(values)):
+    confirmed = normalized if devices is None else (*normalized,devices)
+    if confirmed != tuple(values):
         raise ValueError("Тариф или получатель изменился. Повторите выдачу.")
-    return owner, tariff[0], normalized if devices is None else (*normalized,devices)
+    grant_context(path, owner, tariff[0], expected=tariff, include_devices=devices is not None)
+    return owner, tariff[0], confirmed
 
 
 class GrantConflict(ValueError):
