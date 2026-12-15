@@ -33,7 +33,8 @@ def local(path,sid,owner):
         key,ids=eligible(db,sid,owner)
         tariff=db.execute("SELECT name FROM tariffs WHERE id=?",(key["tariff_id"],)).fetchone()
         scope=special(db,key["tariff_id"])
-        if not tariff or is_admin_tariff(tariff[0]) or (scope and scope[0]=="manual"):
+        from tariff_device_limits import issued_unlimited
+        if not tariff or is_admin_tariff(tariff[0]) or (scope and scope[0]=="manual") or issued_unlimited(db,sid):
             raise ValueError("Administrative or manual tariff")
         if key["is_active"]!=1 or blocked(db,sid) or blocks_membership_sync(db,sid):
             raise ValueError("Inactive or pending operation")
