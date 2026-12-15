@@ -134,7 +134,7 @@ class VPNService:
         days: int,
         traffic_gb: float = 0,
         ip_limit: int = 3,
-        server_id: Optional[int] = None, *, allow_additional_key: bool = False, manual_issue: bool = False
+        server_id: Optional[int] = None, *, allow_additional_key: bool = False, manual_issue: bool = False, device_limit: Optional[int] = None
     ) -> Dict[str, Any]:
         """Создает новую VPN подписку на ВСЕХ активных инбаундах сервера"""
         xui = None
@@ -194,8 +194,10 @@ class VPNService:
             }
 
             from subscription_devices import new_key_limit
-            hwid_limit = await asyncio.to_thread(new_key_limit, DB_PATH, manual_issue=manual_issue)
-            if hwid_limit:
+            from tariff_device_limits import validate as validate_device_limit
+            hwid_limit = (await asyncio.to_thread(new_key_limit, DB_PATH, manual_issue=manual_issue)
+                          if device_limit is None else validate_device_limit(device_limit))
+            if hwid_limit or device_limit is not None:
                 client_data["client"]["limitHwid"] = hwid_limit
 
             issue_id, real_uuid, subid = await asyncio.to_thread(
@@ -216,6 +218,7 @@ class VPNService:
                 'end_date': end_date,
                 'client_id': real_uuid or subid,
                 'subid': subid,
+                'device_limit': hwid_limit,
                 'inbound_count': len(inbound_ids),
                 'inbound_ids': inbound_ids
             }
