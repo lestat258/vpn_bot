@@ -46,7 +46,7 @@ HISTORY = "admin_form_history"
 BACK_TOKEN = "admin_form_back"
 SKIP_TOKEN = "admin_form_skip_token"
 TARIFF_SKIP_STATES = {s.state for s in EditTariff.__all_states__ if s.state != SELECT}
-KEY_ISSUE_STATES = {AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state,AdminAddKey.device_limit.state}
+KEY_ISSUE_STATES = {AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.device_limit.state}
 KEY_EDIT_STATES = {AdminEditKeyTerms.days.state,AdminEditKeyTerms.traffic.state,AdminEditKeyTerms.ip_limit.state}
 KEY_SKIP_STATES = KEY_ISSUE_STATES | KEY_EDIT_STATES
 SERVER_INPUT_STATES = {s.state for s in AddServer.__all_states__}
@@ -60,7 +60,7 @@ INPUT_FIELDS = {
         (AddTariff,("name","price","days","traffic","ip_limit","device_limit")),
         (EditTariff,("tariff_id","name","price","days","traffic","ip_limit","device_limit")),
         (AddServer,("name","url")),
-        (AdminAddKey,("user_id","tariff_id","days","traffic_gb","ip_limit","device_limit")),
+        (AdminAddKey,("user_id","tariff_id","days","traffic_gb","device_limit")),
         (AdminExtendKey,("days",)),
         (AdminEditKeyTerms,("days","traffic_gb","ip_limit")),
         (AdminDeposit,("amount",)),
@@ -96,7 +96,7 @@ def tariff_field_display(field,value):
 
 
 KEY_FIELDS=(("days","Срок"),("traffic_gb","Трафик"),("ip_limit","Технический IP"))
-ISSUE_FIELDS=KEY_FIELDS+(("device_limit","Лимит устройств"),)
+ISSUE_FIELDS=KEY_FIELDS[:2]+(("device_limit","Лимит устройств"),)
 
 
 def key_field_display(field,value,*,editing=False,original_date=None):
@@ -124,8 +124,8 @@ def key_form_text(current,fields,prompt,error=None):
     else:
         date=None
         tariff=fields["tariff"]
-        defaults=(*tariff[3:6],tariff[6] if len(tariff)==7 else 0)
-        lines=["<b>Выдача нового ключа</b>",f"Шаг {index+1} из 4","",
+        defaults=(tariff[3],tariff[4],tariff[6])
+        lines=["<b>Выдача нового ключа</b>",f"Шаг {index+1} из 3","",
                f"Пользователь: {fields['user_id']}","Тариф: "+escape(str(tariff[1]))]
     def shown(key,value):
         return key_field_display(key,value,editing=editing,original_date=date)

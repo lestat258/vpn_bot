@@ -8,7 +8,7 @@ import hashlib
 import json
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -191,7 +191,7 @@ def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=N
     A successful check is not a guarantee of later fulfillment: all paid
     operations must revalidate their own facts. No panel write is attempted.
     """
-    from admin_key_removal import target, configured_servers, absent_on_panel
+    from admin_key_removal import target, configured_servers, absent_everywhere
     from admin_key_edit import assert_supported, verified_state
     from auto_renewal import pending, manual_attempt_pending
     from refund_access import blocks_renewal
@@ -232,17 +232,7 @@ def checkout_preflight(path,sid,owner,tariff_id,price,*,api_factory=None,clock=N
             destination=tuple(sorted(select_for_server(path,key["server_id"],rows))) if dynamic_enabled() else ids
             if not destination or (not dynamic_enabled() and tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids):
                 raise ValueError("Archived destination unavailable")
-            for server_id,url,token,_ in servers:
-                if not url or not token:
-                    raise ValueError("Panel unavailable")
-                if server_id==key["server_id"]:
-                    absent_on_panel(api,key,destination)
-                else:
-                    other=api_factory(url=url,api_token=token)
-                    try:
-                        absent_on_panel(other,key,())
-                    finally:
-                        other.session.close()
+            absent_everywhere(api,key,destination,servers,api_factory)
             used=archive["used_bytes"]
         else:
             if dynamic_enabled():
@@ -285,7 +275,7 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
         if (bonus.subscription_id,bonus.days,tariff_id)!=(subscription_id,paid_days,None):
             raise ValueError("Bonus renewal identity mismatch")
     now_ms=clock or (lambda: time.time_ns()//1000000)
-    with renewal_lock(path,subscription_id), closing(sqlite3.connect(path,timeout=15)) as db:
+    with renewal_lock(path,subscription_id), closing(sqlite3.connect(path,timeout=15)) as db, ExitStack() as cleanup:
         from refund_access import blocks_renewal
         if blocks_renewal(db,subscription_id):
             raise ValueError("Subscription is blocked for renewal by a refund")
@@ -323,6 +313,7 @@ def renew_subscription(path, subscription_id, paid_days, tariff_id, api_factory,
              WHERE subscription_id=? AND server_id=? ORDER BY inbound_id
         """,(subscription_id,server_id)))
         api=api_factory(url=url,api_token=token)
+        cleanup.callback(api.session.close)
         from inbound_policy import dynamic_enabled
         if dynamic_enabled():
             # Refuse an unlimited or unproven entitlement before any membership write.

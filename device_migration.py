@@ -13,7 +13,6 @@ from urllib.parse import quote
 from admin_key_edit import eligible, assert_supported, verified_state, blocked
 from subscription_traffic import target, lab_http_allowed
 from subscription_devices import parse_devices, verified_limit
-from subscription_renewal import renewal_lock
 from manual_key_terms import is_admin_tariff
 from tariff_visibility import special
 from subscription_expiry_evidence import matches
@@ -104,26 +103,21 @@ def lab_guard(path):
 
 
 def migrate_lab(path,sid,owner):
+    """Compatibility entry point; all device writes use the shared journal."""
     lab_guard(path)
-    with renewal_lock(path,sid):
-        key,ids,identity,before,used,data=snapshot(path,sid,owner)
-        if identity[3]!=LAB_PANEL or decision(data)!="candidate":
-            raise ValueError("Not an eligible lab migration")
-        previous=device_set(data)
-        # One exact client, one write. Never replay a possibly committed write.
-        api=XUIClient(url=identity[3],api_token=identity[4])
-        try:
-            api._request("POST","/panel/api/clients/bulkAdjust",
-                         {"emails":[identity[0]],"limitHwid":5},retries=1)
-        finally:
-            api.session.close()
-        key2,ids2,identity2,after,after_used,new=snapshot(path,sid,owner)
-        if ((key,ids,identity)!=(key2,ids2,identity2) or new[0]!=5
-                or stable(before,ignore_limit=True)!=stable(after,ignore_limit=True)
-                or after_used<used or not previous<=device_set(new)):
-            raise ValueError("Migration unconfirmed; inspect, do not replay")
-        return {"old_limit":data[0],"new_limit":new[0],"preserved":len(previous),
-                "registered":sum(not d["blocked"] for d in new[1])}
+    row=snapshot(path,sid,owner)
+    _,_,identity,_,_,data=row
+    if identity[3]!=LAB_PANEL or decision(data)!="candidate":
+        raise ValueError("Not an eligible lab migration")
+    plan=prepare_limit(plan_view(sid,owner,row,lab=True,production=False),"5")
+    from device_rollout_apply import apply_one
+    state,registered=apply_one(path,sid,owner,plan=plan,
+                               read=snapshot,api_factory=XUIClient,lab=True)
+    if state!="done":
+        raise ValueError("Migration unconfirmed; inspect, do not replay")
+    return {"old_limit":data[0],"new_limit":5,"preserved":len(device_set(data)),
+            "registered":registered}
+
 
 def fingerprint(sid,owner,identity,ids,client,data):
     import hashlib
@@ -139,20 +133,24 @@ def production_allowed(path,url):
             and url.startswith("https://"))
 
 
+def plan_view(sid,owner,row,*,lab,production):
+    _,ids,identity,client,_,data=row
+    return {"id":sid,"owner":owner,"limit":data[0],
+            "registered":sum(not d["blocked"] for d in data[1]),
+            "decision":decision(data),"fingerprint":fingerprint(sid,owner,identity,ids,client,data),
+            "lab":lab,"production":production}
+
+
 def limit_view(path,sid,owner):
     """Sanitized admin preview; no credentials or device fingerprints."""
-    import hashlib
-    import json
     from subscription_devices import device_label,app_label,date_label,safe_label
-    key,ids,identity,client,used,data=snapshot(path,sid,owner)
-    limit,devices=data
-    count=sum(not d["blocked"] for d in devices)
-    stamp=fingerprint(sid,owner,identity,ids,client,data)
+    row=snapshot(path,sid,owner)
+    _,_,identity,_,_,data=row
     lab=Path(path).resolve()==LAB_PATH and lab_http_allowed(path,LAB_PANEL) and identity[3]==LAB_PANEL
-    return {"id":sid,"owner":owner,"name":safe_label(identity[0].removeprefix("user_"),80),"limit":limit,"registered":count,
-            "decision":decision(data),"fingerprint":stamp,"lab":lab,"production":production_allowed(path,identity[3]),
+    return {**plan_view(sid,owner,row,lab=lab,production=production_allowed(path,identity[3])),
+            "name":safe_label(identity[0].removeprefix("user_"),80),
             "devices":[{"model":device_label(d),"app":app_label(d["app"]),
-                        "last":date_label(d["last"]),"blocked":d["blocked"]} for d in devices]}
+                        "last":date_label(d["last"]),"blocked":d["blocked"]} for d in data[1]]}
 
 
 def prepare_limit(view,raw):
@@ -174,57 +172,9 @@ def prepare_limit(view,raw):
 
 
 def apply_lab_plan(path,plan):
-    """An explicit one-time lab operation. No live environment write path."""
-    import hashlib
-    import json
+    """Use the same writer as STABLE, restricted to the test panel."""
     lab_guard(path)
-    sid,owner=plan["sid"],plan["owner"]
-    with renewal_lock(path,sid):
-        view=limit_view(path,sid,owner)
-        if prepare_limit(view,str(plan["desired"]))!=plan:
-            raise ValueError("Preview changed")
-        key,ids,identity,before,used,data=snapshot(path,sid,owner)
-        actual=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(before),sorted(device_set(data))],
-            sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
-        if actual!=plan["fingerprint"] or identity[3]!=LAB_PANEL:
-            raise ValueError("Preview changed before operation")
-        previous=device_set(data)
-        # Native v3.12.0 has no atomic compare-and-set. For a decrease the
-        # lab operator must keep subscription updates paused during confirmation.
-        # Re-check all identities and slots immediately before the single write.
-        # A durable record prevents an ambiguous operation being replayed.
-        from admin_key_edit import tx
-        with tx(path) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS device_limit_lab_edits(
-                id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
-                old_limit INTEGER NOT NULL, new_limit INTEGER NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-            if db.execute("SELECT 1 FROM device_limit_lab_edits WHERE subscription_id=? AND state IN ('applying','review')",(sid,)).fetchone():
-                raise ValueError("Previous limit operation needs review")
-            op=db.execute("INSERT INTO device_limit_lab_edits(subscription_id,old_limit,new_limit,state) VALUES(?,?,?,'applying')",
-                          (sid,plan["old"],plan["desired"])).lastrowid
-        try:
-            # The journal is durable; refuse if a new registration has arrived.
-            k3,i3,id3,c3,u3,d3=snapshot(path,sid,owner)
-            if ((k3,i3,id3)!=(key,ids,identity) or stable(c3)!=stable(before)
-                    or device_set(d3)!=previous or d3[0]!=data[0] or u3<used):
-                raise ValueError("Registry changed before write")
-            api=XUIClient(url=identity[3],api_token=identity[4])
-            try:
-                api._request("POST","/panel/api/clients/bulkAdjust",
-                    {"emails":[identity[0]],"limitHwid":plan["desired"]},retries=1)
-            finally:
-                api.session.close()
-            k2,i2,id2,after,after_used,new=snapshot(path,sid,owner)
-            if ((key,ids,identity)!=(k2,i2,id2) or new[0]!=plan["desired"]
-                    or stable(before,ignore_limit=True)!=stable(after,ignore_limit=True)
-                    or after_used<used or not previous<=device_set(new)):
-                raise ValueError("Limit write needs review")
-        except Exception:
-            with tx(path) as db:
-                db.execute("UPDATE device_limit_lab_edits SET state='review' WHERE id=? AND state='applying'",(op,))
-            return "review"
-        with tx(path) as db:
-            db.execute("UPDATE device_limit_lab_edits SET state='done' WHERE id=? AND state='applying'",(op,))
-        return "done"
+    from device_rollout_apply import apply_one
+    state,_=apply_one(path,plan["sid"],plan["owner"],plan=plan,
+                      read=snapshot,api_factory=XUIClient,lab=True)
+    return state

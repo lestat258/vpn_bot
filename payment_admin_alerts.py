@@ -1,5 +1,6 @@
 """Alert on durable review/stalled states, never replay ambiguous Telegram delivery."""
 import asyncio
+from notification_manager import deliver_once
 import logging
 import sqlite3
 from contextlib import closing
@@ -132,14 +133,9 @@ async def send(recipient, message):
 async def drain_alerts(path, *, sender=None):
     recipient, alerts = await asyncio.to_thread(claim_alerts,path)
     for order_id,category in alerts:
-        try:
-            await asyncio.wait_for((sender or send)(recipient,
-                f"{heading('Оплата требует внимания','warning')}\n\nЗаказ №{order_id}\n{LABELS[category]}: требуется внимание.\nОткройте раздел «Оплаты»."),30)
-        except Exception as exc:
-            LOG.warning("Admin alert delivery not confirmed: %s",type(exc).__name__)
-            state = "unconfirmed"
-        else:
-            state = "sent"
+        state=await deliver_once(lambda: (sender or send)(recipient,
+            f"{heading('Оплата требует внимания','warning')}\n\nЗаказ №{order_id}\n{LABELS[category]}: требуется внимание.\nОткройте раздел «Оплаты»."),
+            timeout=30,logger=LOG,label="Admin alert delivery")
         await asyncio.to_thread(finish,path,order_id,category,state)
 
 

@@ -2,10 +2,8 @@
 import asyncio
 import fcntl
 import logging
-import sqlite3
 import time
 from pathlib import Path
-from contextlib import closing
 from runtime_config import DB_PATH
 from broadcast_content import deliver_content
 import broadcast_queue as queue
@@ -13,21 +11,6 @@ import broadcast_guard as guard
 
 LOG=logging.getLogger(__name__)
 
-
-def create_broadcast(message,kind,targets):
-    with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
-        db.execute("""CREATE TABLE IF NOT EXISTS broadcast_delivery_stats(
-            broadcast_id INTEGER PRIMARY KEY,total INTEGER NOT NULL,failed INTEGER NOT NULL DEFAULT 0)""")
-        bid=db.execute("INSERT INTO broadcasts(message,filter,status) VALUES(?,?,'pending')",(message,kind)).lastrowid
-        db.execute("INSERT INTO broadcast_delivery_stats(broadcast_id,total) VALUES(?,?)",(bid,len(targets)))
-        return bid
-
-def record_delivery(bid,ok):
-    with closing(sqlite3.connect(DB_PATH,timeout=15)) as db,db:
-        if ok:
-            db.execute("UPDATE broadcasts SET total_sent=COALESCE(total_sent,0)+1 WHERE id=?",(bid,))
-        else:
-            db.execute("UPDATE broadcast_delivery_stats SET failed=failed+1 WHERE broadcast_id=?",(bid,))
 
 def enqueue_broadcast(message,kind,targets,photo=None,button=None,*,ids="",due_at=None,draft_ref=None):
     return queue.enqueue(DB_PATH,message,kind,ids,targets,photo,button,due_at,draft_ref=draft_ref)

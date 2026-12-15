@@ -15,7 +15,7 @@
             <dt class="col-6">Срок</dt><dd class="col-6">{% if plan[2][0] == 0 %}Бессрочно{% else %}{{ plan[2][0]|ru_number }} дн.{% endif %}</dd>
             <dt class="col-6">Трафик</dt><dd class="col-6">{% if plan[2][1] == 0 %}Безлимит{% else %}{{ plan[2][1]|ru_number }} ГБ{% endif %}</dd>
             {% if plan[2]|length == 4 %}<dt class="col-6">Лимит устройств</dt><dd class="col-6">{{ plan[2][3] if plan[2][3] else "Без ограничений" }}</dd>{% endif %}
-            <dt class="col-6">Технический лимит IP</dt><dd class="col-6">{% if plan[2][2] == 0 %}Без ограничений{% else %}{{ plan[2][2]|ru_number }}{% endif %}</dd>
+            {% if plan[2][2] != plan[1][5] %}<dt class="col-6">Технический лимит IP</dt><dd class="col-6">{{ plan[2][2]|ru_number if plan[2][2] else "Без ограничений" }}</dd>{% endif %}
             <dt class="col-6">Оплата</dt><dd class="col-6">0 ₽</dd>
         </dl>
         <form method="POST" action="/users/{{ telegram_id }}/add-key/confirm">
