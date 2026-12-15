@@ -8,10 +8,11 @@ def ensure_schema(db):
         checkout_id TEXT PRIMARY KEY, payment_id TEXT UNIQUE,
         telegram_id INTEGER NOT NULL, tariff_id INTEGER NOT NULL,
         name TEXT NOT NULL, duration_days INTEGER NOT NULL,
-        traffic_gb REAL NOT NULL, ip_limit INTEGER NOT NULL, device_limit INTEGER
+        traffic_gb REAL NOT NULL, ip_limit INTEGER NOT NULL
     )""")
-    if "device_limit" not in {r[1] for r in db.execute("PRAGMA table_info(checkout_terms)")}:
-        db.execute("ALTER TABLE checkout_terms ADD COLUMN device_limit INTEGER")
+    db.execute("""CREATE TABLE IF NOT EXISTS checkout_device_limits(
+        checkout_id TEXT PRIMARY KEY REFERENCES checkout_terms(checkout_id) ON DELETE CASCADE,
+        device_limit INTEGER NOT NULL CHECK(device_limit BETWEEN 0 AND 100))""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_terms_tariff ON checkout_terms(tariff_id)")
 
 
@@ -36,12 +37,24 @@ def capture(db, checkout_id, owner, tariff_id, price, *, expected_terms=None):
     from tariff_device_limits import get
     devices=get(db,tariff_id)
     db.execute("""INSERT INTO checkout_terms
-        (checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit,device_limit)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(checkout_id) DO NOTHING""", (checkout_id, *terms,devices))
-    saved = db.execute("""SELECT telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit,device_limit
+        (checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(checkout_id) DO NOTHING""", (checkout_id, *terms))
+    saved = db.execute("""SELECT telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit
         FROM checkout_terms WHERE checkout_id=?""", (checkout_id,)).fetchone()
-    if tuple(saved) != (*terms,devices):
+    if tuple(saved) != terms:
         raise ValueError("Условия заказа изменились. Оформите новый заказ.")
+
+    save_devices(db,checkout_id,devices)
+
+
+def save_devices(db,checkout_id,devices):
+    from tariff_device_limits import validate
+    devices=validate(devices)
+    db.execute("INSERT INTO checkout_device_limits(checkout_id,device_limit) VALUES(?,?) ON CONFLICT(checkout_id) DO NOTHING",(checkout_id,devices))
+    if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()!=(devices,):
+        # sqlite.Row callers compare by indexing rather than row type.
+        if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()[0]!=devices:
+            raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
 
 
 def bind(db, checkout_id, payment_id):
