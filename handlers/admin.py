@@ -194,7 +194,12 @@ async def admin_show_key(callback: types.CallbackQuery):
 
 def admin_issue_tariff(tariff_id):
     from web_key_issue import selected_tariff
-    return selected_tariff(DB_PATH, tariff_id)
+    from web_key_issue import grant_context
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        from tariff_device_limits import get
+        from manual_key_terms import admin_tariff
+        row=admin_tariff(db,tariff_id)
+        return (*row,get(db,tariff_id,manual=True)) if row else None
 
 
 def admin_issue_owner(user_id):
@@ -257,7 +262,7 @@ async def admin_add_key_days(message: types.Message, state: FSMContext, *, callb
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
     except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
@@ -276,7 +281,7 @@ async def admin_add_key_traffic(message: types.Message, state: FSMContext, *, ca
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
     except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
@@ -295,7 +300,7 @@ async def admin_add_key_ip(message: types.Message, state: FSMContext, *, callbac
     data=await state.get_data()
     from web_key_issue import grant_context
     try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"])
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
     except ValueError:
         await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
         return
@@ -305,11 +310,28 @@ async def admin_add_key_ip(message: types.Message, state: FSMContext, *, callbac
     except (ValueError,TypeError):
         await form_retry(message,state,"❌ Введите целое число от 0 до 100000.",callback=callback)
         return
+    await form_step(message,state,AdminAddKey.device_limit,
+        "Введите лимит устройств (0–100).\n0 — без ограничения.",callback=callback,ip_limit=ip_limit)
+
+
+@router.message(AdminAddKey.device_limit)
+async def admin_add_key_devices(message: types.Message,state: FSMContext,*,callback=None):
+    from manual_key_terms import validate_terms,limit_label
+    from web_key_issue import grant_context
+    from tariff_device_limits import validate,label
+    data=await state.get_data()
+    try:
+        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=True)
+        days,traffic_gb,ip_limit=validate_terms(data["days"],data["traffic_gb"],data["ip_limit"])
+        devices=validate("/skip" if callback is not None else message.text,tariff[6])
+    except (ValueError,TypeError,KeyError):
+        await form_retry(message,state,"Проверьте лимит устройств и актуальность тарифа.",callback=callback)
+        return
     duration="Бессрочно" if days==0 else f"{days} дн."
     await form_step(message,state,AdminAddKey.confirm,
         f"Подтвердите выдачу нового ключа\n\nПользователь: {data['user_id']}\n"
         f"Тариф: {escape(str(tariff[1]))}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
-        f"Лимит IP: {limit_label(ip_limit)}\n\nОплата не списывается.",callback=callback,ip_limit=ip_limit)
+        f"Лимит устройств: {label(devices)}\nТехнический IP: {limit_label(ip_limit)}\n\nОплата не списывается.",callback=callback,device_limit=devices)
 
 
 @router.callback_query(F.data.startswith("user_send_message_"))
@@ -682,6 +704,7 @@ async def admin_key_skip(callback: types.CallbackQuery,state: FSMContext):
         AdminAddKey.days.state:admin_add_key_days,
         AdminAddKey.traffic.state:admin_add_key_traffic,
         AdminAddKey.ip_limit.state:admin_add_key_ip,
+        AdminAddKey.device_limit.state:admin_add_key_devices,
         AdminEditKeyTerms.days.state:admin_edit_key_terms_days,
         AdminEditKeyTerms.traffic.state:admin_edit_key_terms_traffic,
         AdminEditKeyTerms.ip_limit.state:admin_edit_key_terms_ip,
@@ -728,7 +751,7 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]
         from web_key_issue import GrantConflict, issue, notify_recipient
-        plan=(user_id,tuple(data["tariff"]),(days,data["traffic_gb"],data["ip_limit"]))
+        plan=(user_id,tuple(data["tariff"]),(days,data["traffic_gb"],data["ip_limit"],data["device_limit"]))
         try:
             if plan[1][0]!=data["tariff_id"]:
                 raise GrantConflict("Tariff selection changed")
