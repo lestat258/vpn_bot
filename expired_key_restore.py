@@ -156,12 +156,6 @@ def archive_facts(db,sid,owner,now):
     return key,ids,dict(archive),client,configured_servers(db)
 
 
-def load(db,sid,owner,payment_id,tariff_id,days,now):
-    facts=archive_facts(db,sid,owner,now)
-    paid_claim(db,payment_id,owner,tariff_id,days)
-    return facts
-
-
 def verify_restored(api,key,ids,expected,used_bytes):
     client,actual,used=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
     if actual!=ids or type(used) is not int or used<used_bytes:

@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
-from balance_ledger import admin_adjust, kopecks, rubles, MAX_KOPECKS, ensure_schema
+from balance_ledger import admin_adjust, kopecks, rubles, MAX_KOPECKS, ensure_schema, admin_amount, current_balance
 from states import AdminDeposit, AdminWithdraw
 from test_admin_form_navigation import State
 from test_renewal_checkout import load_functions
@@ -59,6 +59,7 @@ class AdminBalanceNavigationTests(unittest.IsolatedAsyncioTestCase):
             "admin_balance_operation","admin_deposit_process","admin_withdraw_process","admin_balance_apply"},
             dict(types=form.types,FSMContext=object,ADMIN_ID=99,DB_PATH=self.db,sqlite3=sqlite3,closing=closing,
                  asyncio=asyncio,logging=logging,admin_adjust=self.adjust,kopecks=kopecks,rubles=rubles,
+                 admin_amount=admin_amount,current_balance=current_balance,
                  MAX_KOPECKS=MAX_KOPECKS,AdminDeposit=AdminDeposit,AdminWithdraw=AdminWithdraw,
                  form_begin=form.begin,form_step=form.step,form_retry=form.retry,form_finish=form.finish,
                  private_admin=form.private_admin,callback_is_current=form.callback_is_current,

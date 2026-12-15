@@ -170,17 +170,28 @@ class RetiredEntrypoints(unittest.TestCase):
         import ast
         import runpy
         root=Path(__file__).resolve().parent
-        for name in ("automation.py","notification_manager.py"):
-            with self.subTest(name=name):
-                path=root/name
-                tree=ast.parse(path.read_text(encoding="utf-8"))
-                self.assertEqual(len(tree.body),2)
-                self.assertIsInstance(tree.body[0],ast.Expr)
-                self.assertIsInstance(tree.body[1],ast.If)
-                self.assertFalse(any(isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) for n in ast.walk(tree)))
-                runpy.run_path(str(path),run_name="retired_import")
-                with self.assertRaisesRegex(SystemExit,"Retired entry point"):
-                    runpy.run_path(str(path),run_name="__main__")
+        path=root/"automation.py"
+        tree=ast.parse(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(tree.body),2)
+        self.assertIsInstance(tree.body[0],ast.Expr)
+        self.assertIsInstance(tree.body[1],ast.If)
+        self.assertFalse(any(isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) for n in ast.walk(tree)))
+        runpy.run_path(str(path),run_name="retired_import")
+        with self.assertRaisesRegex(SystemExit,"Retired entry point"):
+            runpy.run_path(str(path),run_name="__main__")
+
+    def test_notification_manager_is_delivery_only(self):
+        import runpy
+        import asyncio
+        path=Path(__file__).resolve().parent/"notification_manager.py"
+        with patch.object(asyncio,"run") as run, patch.object(asyncio,"create_task") as task, patch.object(asyncio,"wait_for") as wait:
+            namespace=runpy.run_path(str(path),run_name="retired_import")
+            self.assertTrue(callable(namespace["deliver_once"]))
+            with self.assertRaisesRegex(SystemExit,"Retired entry point"):
+                runpy.run_path(str(path),run_name="__main__")
+            run.assert_not_called()
+            task.assert_not_called()
+            wait.assert_not_called()
 
 
 class PaymentAlertIdleTests(unittest.TestCase):

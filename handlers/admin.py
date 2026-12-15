@@ -2,7 +2,7 @@
 from runtime_config import DB_PATH
 from date_display import display_date
 from admin_user_list import load_users, user_card, set_user_block
-from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS, admin_amount, current_balance
+from balance_ledger import admin_adjust, rubles, admin_amount, current_balance
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN, SKIP_TOKEN
 from screen_navigation import render_screen
