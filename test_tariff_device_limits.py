@@ -74,3 +74,25 @@ class TermsTests(unittest.IsolatedAsyncioTestCase):
         for v in (None,False,True,"",101,-1,"5.0","-1",5.5,"1e2"):
             with self.assertRaises(ValueError):
                 d.validate(v)
+
+    def test_explicit_issued_limits_are_not_legacy_migration_candidates(self):
+        from archive_hwid_policy import stale_zero_snapshot
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE issued_device_limits(subscription_id INTEGER PRIMARY KEY,device_limit INTEGER)")
+            db.execute("INSERT INTO issued_device_limits VALUES(1,0),(2,5)")
+            self.assertTrue(d.issued_unlimited(db,1))
+            self.assertFalse(d.issued_unlimited(db,2))
+            self.assertFalse(d.issued_unlimited(db,3))
+            self.assertFalse(stale_zero_snapshot(db,1))
+            self.assertTrue(stale_zero_snapshot(db,2))
+
+    def test_checkout_snapshot_used_by_fulfillment(self):
+        from payment_fulfillment import _load_payment
+        with sqlite3.connect(self.path) as db:
+            order_terms.capture(db,"new",42,1,15000)
+            order_terms.bind(db,"new","p1")
+            db.execute("INSERT INTO payments VALUES('p1',42,1)")
+            d.put(db,1,10)
+        terms=_load_payment(self.path,"p1")
+        self.assertEqual(terms["device_limit"],5)
+        self.assertEqual(terms["ip_limit"],3)
