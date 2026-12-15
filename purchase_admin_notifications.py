@@ -6,6 +6,7 @@ is reported as unconfirmed after a short grace period. Claim before Telegram
 send, never automatically retry an ambiguous external effect.
 """
 import asyncio
+from notification_manager import deliver_once
 import logging
 import sqlite3
 from contextlib import closing,contextmanager
@@ -175,14 +176,9 @@ async def drain(path,*,sender=None,limit=20):
         if item is None:
             return
         pid,recipient,text,owner=item
-        try:
-            delivery = send(recipient,text,owner) if sender is None else sender(recipient,text)
-            await asyncio.wait_for(delivery,30)
-        except Exception as exc:
-            LOG.warning("Purchase notice not confirmed: %s",type(exc).__name__)
-            state="unconfirmed"
-        else:
-            state="sent"
+        state=await deliver_once(
+            lambda: send(recipient,text,owner) if sender is None else sender(recipient,text),
+            timeout=30,logger=LOG,label="Purchase notice")
         await asyncio.to_thread(finish,path,pid,state)
 
 
@@ -321,19 +317,18 @@ async def drain_deferred_notices(path,*,sender=None,limit=20):
                     db.execute(f"""UPDATE deferred_payment_outbox SET {column}='queued',updated_at=CURRENT_TIMESTAMP
                         WHERE payment_id=? AND {column}='attempting'""",(pid,))
                 continue
-            if sender is not None:
-                delivery=sender(recipient,body)
-            elif stage=="admin":
-                delivery=send(recipient,body,owner)
-            else:
-                from payment_fulfillment import _telegram_notify
-                delivery=_telegram_notify(recipient,body,None,include_guide=False)
-            await asyncio.wait_for(delivery,30)
+            async def deliver():
+                if sender is not None:
+                    await sender(recipient,body)
+                elif stage=="admin":
+                    await send(recipient,body,owner)
+                else:
+                    from payment_fulfillment import _telegram_notify
+                    await _telegram_notify(recipient,body,None,include_guide=False)
+            state=await deliver_once(deliver,timeout=30,logger=LOG,label="Deferred payment notice")
         except Exception as exc:
             LOG.warning("Deferred payment notice not confirmed: %s",type(exc).__name__)
             state="unconfirmed"
-        else:
-            state="sent"
         await asyncio.to_thread(finish_deferred,path,pid,stage,state)
 
 
@@ -449,11 +444,10 @@ async def drain_review_notices(path,*,sender=None,limit=20):
             if not await asyncio.to_thread(still_review,path,pid):
                 await asyncio.to_thread(finish_review,path,pid,"skipped")
                 continue
-            delivery=send(recipient,body,owner) if sender is None else sender(recipient,body)
-            await asyncio.wait_for(delivery,30)
+            state=await deliver_once(
+                lambda: send(recipient,body,owner) if sender is None else sender(recipient,body),
+                timeout=30,logger=LOG,label="Payment review notice")
         except Exception as exc:
             LOG.warning("Payment review notice not confirmed: %s",type(exc).__name__)
             state="unconfirmed"
-        else:
-            state="sent"
         await asyncio.to_thread(finish_review,path,pid,state)
