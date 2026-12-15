@@ -13,7 +13,7 @@ from pathlib import Path
 import sqlite3
 
 from admin_key_edit import tx
-from device_migration import snapshot, stable, device_set, decision, fingerprint, production_allowed, prepare_limit, LAB_PATH, LAB_PANEL
+from device_migration import snapshot, stable, device_set, decision, fingerprint, production_allowed, prepare_limit, plan_view, LAB_PATH, LAB_PANEL
 from device_rollout_preview import STABLE_PATH, inventory
 from services.xui_client import XUIClient
 from subscription_renewal import renewal_lock
@@ -43,11 +43,9 @@ def same(before,after,*,changed=False,desired=5):
 
 
 def checked_plan(path,sid,owner,row,plan,*,lab=False):
-    key,ids,identity,client,used,data=row
-    view={"id":sid,"owner":owner,"lab":lab and identity[3]==LAB_PANEL,
-          "production":not lab and production_allowed(path,identity[3]),
-          "limit":data[0],"registered":sum(not d["blocked"] for d in data[1]),
-          "decision":decision(data),"fingerprint":fingerprint(sid,owner,identity,ids,client,data)}
+    identity=row[2]
+    view=plan_view(sid,owner,row,lab=lab and identity[3]==LAB_PANEL,
+                   production=not lab and production_allowed(path,identity[3]))
     if prepare_limit(view,str(plan["desired"]))!=plan:
         raise ValueError("Stale or ineligible plan")
 
