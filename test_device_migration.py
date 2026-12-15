@@ -82,7 +82,9 @@ class IndividualLimitTests(unittest.TestCase):
 
     def test_stale_confirmation_never_contacts_mutation_api(self):
         plan=m.prepare_limit(self.view(),"10")
-        with patch("device_migration.lab_guard"),patch("device_migration.renewal_lock",return_value=nullcontext()),patch("device_migration.limit_view",return_value=self.view(fingerprint="b"*64)),patch("device_migration.XUIClient") as api:
+        ident=("lab-email","uuid","subid",m.LAB_PANEL,"token")
+        old=({"id":94},(1,),ident,{"limitHwid":5},100,records(1,5))
+        with patch("device_migration.lab_guard"),patch("device_rollout_apply.renewal_lock",return_value=nullcontext()),patch("device_migration.snapshot",return_value=old),patch("device_migration.XUIClient") as api:
             with self.assertRaises(ValueError):
                 m.apply_lab_plan(m.LAB_PATH,plan)
             api.assert_not_called()
@@ -108,13 +110,13 @@ class IndividualLimitTests(unittest.TestCase):
                 sqlite3.connect(path).close()
                 api=Mock()
                 api._request.return_value=None
-                with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",side_effect=[old,old,after]),patch("device_migration.XUIClient",return_value=api):
+                with patch("device_migration.lab_guard"),patch("device_migration.snapshot",side_effect=[old,old,after]),patch("device_migration.XUIClient",return_value=api):
                     self.assertEqual(m.apply_lab_plan(path,plan),wanted)
                     api._request.assert_called_once_with("POST","/panel/api/clients/bulkAdjust",{"emails":["lab-email"],"limitHwid":10},retries=1)
                 with sqlite3.connect(path) as db:
-                    self.assertEqual(db.execute("SELECT state FROM device_limit_lab_edits").fetchone()[0],wanted)
+                    self.assertEqual(db.execute("SELECT state FROM device_rollout_journal").fetchone()[0],wanted)
                 if wanted=="review":
-                    with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",return_value=old),patch("device_migration.XUIClient") as again:
+                    with patch("device_migration.lab_guard"),patch("device_migration.snapshot",return_value=old),patch("device_migration.XUIClient") as again:
                         with self.assertRaises(ValueError):
                             m.apply_lab_plan(path,plan)
                         again.assert_not_called()
@@ -136,6 +138,6 @@ class IndividualLimitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"test.db"
             sqlite3.connect(path).close()
-            with patch("device_migration.lab_guard"),patch("device_migration.limit_view",return_value=view),patch("device_migration.snapshot",side_effect=[old,changed]),patch("device_migration.XUIClient") as api:
+            with patch("device_migration.lab_guard"),patch("device_migration.snapshot",side_effect=[old,changed]),patch("device_migration.XUIClient") as api:
                 self.assertEqual(m.apply_lab_plan(path,plan),"review")
                 api.assert_not_called()
