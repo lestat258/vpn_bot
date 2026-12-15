@@ -198,6 +198,7 @@ def absent_on_panel(api,key,ids):
     verify_memberships(after,key,ids,absent=True)
     if {r["id"] for r in rows}!={r["id"] for r in after}:
         raise ValueError("Panel inventory changed")
+    return after
 
 
 def close_absent(path,sid,owner,expected,api,api_factory):
