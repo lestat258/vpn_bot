@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from admin_key_removal import configured_servers, absent_on_panel, verify_memberships
+from admin_key_removal import configured_servers, absent_on_panel, absent_everywhere, verify_memberships
 from admin_key_edit import assert_supported
 from subscription_expiry_evidence import reference,require_reference,candidates as possible_epochs
 from expired_key_restore import FIELDS, OPTIONAL_FIELDS, client_options, options_match, snapshot_payload, state
@@ -175,16 +175,7 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             assert_supported(api)
-            for server_id,url,token,_ in servers:
-                if not url or not token:
-                    raise ValueError("Panel configuration incomplete")
-                if server_id==key["server_id"]:
-                    continue
-                other=api_factory(url=url,api_token=token)
-                try:
-                    absent_on_panel(other,key,())
-                finally:
-                    other.session.close()
+            absent_everywhere(api,key,ids,servers,api_factory,include_current=False)
             def validate_catalog(rows):
                 if tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids:
                     raise ValueError("Restoration policy differs")
