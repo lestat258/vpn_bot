@@ -1,7 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from contextlib import closing
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -25,6 +25,7 @@ class FakePanel:
         self.delay_reads=0
         self.stale=None
         self.on_write=None
+        self.session=Mock()
 
     def _request(self,method,path,data=None,retries=None):
         if path.endswith("/server/status"):
@@ -94,6 +95,7 @@ class RenewalTests(unittest.TestCase):
         self.assertEqual(int(self.renew().timestamp()*1000),NOW+4*DAY_MS)
         self.assertEqual(self.panel.writes,[("/panel/api/clients/bulkAdjust",{"emails":[EMAIL],"addDays":3},1)])
         self.assertEqual(self.end()[1],4)
+        self.panel.session.close.assert_called_once_with()
 
     def test_expired_rounding_and_reactivation(self):
         self.setup_client(NOW-2*DAY_MS-1000,enabled=False)
@@ -248,6 +250,7 @@ class RenewalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.renew()
         self.assertEqual(self.panel.writes,[])
+        self.panel.session.close.assert_called_once_with()
 
     def test_traffic_depletion_not_reactivated(self):
         self.setup_client(NOW-1000,enabled=False,total=100,used=100)
