@@ -2,7 +2,7 @@
 from runtime_config import DB_PATH
 from date_display import display_date
 from admin_user_list import load_users, user_card, set_user_block
-from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS
+from balance_ledger import admin_adjust, rubles, kopecks, MAX_KOPECKS, admin_amount, current_balance
 from admin_form_navigation import begin as form_begin, step as form_step, retry as form_retry, finish as form_finish
 from admin_form_navigation import parent_for, back_keyboard, CONFIRM_TOKEN, callback_is_current, private_admin, FORM_SCREEN, SKIP_TOKEN
 from screen_navigation import render_screen
@@ -367,17 +367,11 @@ async def admin_user_balance(callback: types.CallbackQuery):
 
 
 async def render_admin_balance(callback, telegram_id, *, canceled=False):
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('SELECT balance FROM users WHERE telegram_id = ?', (telegram_id,))
-    user = c.fetchone()
-    conn.close()
-
-    if not user:
-        await callback.answer("❌ Пользователь не найден",show_alert=True)
+    balance = admin_balance_snapshot(telegram_id)
+    if balance is None:
+        await callback.answer("❌ Пользователь или баланс недоступен",show_alert=True)
         return
-
-    balance = user[0] or 0
+    balance = rubles(balance)
 
     kb = admin_balance_keyboard(telegram_id)
 
@@ -393,8 +387,10 @@ async def render_admin_balance(callback, telegram_id, *, canceled=False):
 
 def admin_balance_snapshot(owner):
     with closing(sqlite3.connect(DB_PATH)) as db:
-        row=db.execute("SELECT balance FROM users WHERE telegram_id=?",(owner,)).fetchone()
-    return kopecks(row[0] or 0) if row else None
+        try:
+            return current_balance(db,owner)
+        except ValueError:
+            return None
 
 
 async def admin_balance_start(callback,state,*,withdraw):
@@ -442,7 +438,7 @@ async def admin_balance_operation(message,state,*,withdraw):
         await form_finish(message,state,"Пользователь не выбран. Откройте карточку заново.")
         return
     try:
-        n=kopecks((message.text or "").strip().replace(",","."),positive=True,maximum=MAX_KOPECKS)
+        n=admin_amount(message.text or "")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите сумму от 0,01 до 100000 ₽, не более двух знаков после запятой.")
         return
@@ -497,7 +493,7 @@ async def admin_balance_apply(callback: types.CallbackQuery,state: FSMContext):
     review=False
     try:
         amount=data["amount"]
-        n=kopecks(amount,positive=True,maximum=MAX_KOPECKS)
+        n=admin_amount(amount)
         balance,changed=await asyncio.to_thread(admin_adjust,DB_PATH,
             "admin-confirm:"+token,owner,callback.from_user.id,amount,withdraw=withdraw)
         label="Списание" if withdraw else "Пополнение"
