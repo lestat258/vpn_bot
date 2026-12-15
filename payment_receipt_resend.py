@@ -9,7 +9,7 @@ from pathlib import Path
 
 from payment_admin_check import order_snapshot, provider_read, provider_state, fiscal_read
 from refund_fulfillment import money
-from tax_fulfillment import public_receipt_url
+from tax_fulfillment import public_receipt_url, receipt_text
 
 LOG = logging.getLogger(__name__)
 
@@ -61,15 +61,11 @@ def bot_token(path):
 async def send_receipt(path, user_id, url):
     # Do not import encryption.py: it runs database migrations on import.
     from aiogram import Bot
-    from html import escape
     token = await asyncio.to_thread(bot_token, path)
     from bot_icons import attach_icon_skin
     bot = attach_icon_skin(Bot(token=token))
     try:
-        from customer_texts import render, Fragment
-        await bot.send_message(chat_id=user_id,
-            text=render(path,"text_receipt",receipt_link=Fragment('<a href="'+escape(url,quote=True)+'">Открыть чек</a>')),
-            parse_mode="HTML")
+        await bot.send_message(chat_id=user_id,text=receipt_text(path,url),parse_mode="HTML")
     finally:
         await bot.session.close()
 
