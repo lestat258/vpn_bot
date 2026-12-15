@@ -27,7 +27,7 @@ def selected_tariff(path, tariff_id):
         return admin_tariff(db, tariff_id)
 
 
-def grant_context(path, owner, tariff_id, *, expected=None):
+def grant_context(path, owner, tariff_id, *, expected=None, include_devices=False):
     """Read recipient and tariff together; reject stale selections."""
     with closing(sqlite3.connect(path)) as db:
         db.execute("BEGIN")
@@ -37,6 +37,9 @@ def grant_context(path, owner, tariff_id, *, expected=None):
         if not tariff:
             raise ValueError("Тариф недоступен для ручной выдачи")
         tariff = tuple(tariff)
+        if include_devices:
+            from tariff_device_limits import get
+            tariff=(*tariff,get(db,tariff_id,manual=True))
         if expected is not None and tuple(expected) != tariff:
             raise ValueError("Тариф изменился. Откройте форму заново.")
         return tariff
@@ -44,11 +47,14 @@ def grant_context(path, owner, tariff_id, *, expected=None):
 from admin_broadcast import Previews
 
 
-def prepare(path, owner, tariff_id, days, traffic, ip, *, expected=None):
-    tariff = grant_context(path, owner, tariff_id, expected=expected)
+def prepare(path, owner, tariff_id, days, traffic, ip, *, expected=None, devices=None):
+    tariff = grant_context(path, owner, tariff_id, expected=expected,include_devices=devices is not None)
     values = (parse_term(days, tariff[3], "days"),
               parse_term(traffic, tariff[4], "traffic"),
               parse_term(ip, tariff[5], "ip"))
+    if devices is not None:
+        from tariff_device_limits import validate
+        values=(*values,validate(devices,tariff[6]))
     return owner, tariff, values
 
 
@@ -76,10 +82,16 @@ def revalidate(path, plan):
     owner, tariff, values = plan
     # Only explicit, already confirmed terms are accepted here. Never resolve
     # a missing field or /skip at the execution boundary.
-    normalized = validate_terms(*values)
-    if prepare(path, owner, tariff[0], *normalized, expected=tariff) != (owner, tuple(tariff), tuple(values)):
+    if len(values) not in (3,4):
+        raise ValueError("Invalid terms")
+    normalized = validate_terms(*values[:3])
+    devices=None
+    if len(values)==4:
+        from tariff_device_limits import validate
+        devices=validate(values[3])
+    if prepare(path, owner, tariff[0], *normalized, expected=tariff,devices=devices) != (owner, tuple(tariff), tuple(values)):
         raise ValueError("Тариф или получатель изменился. Повторите выдачу.")
-    return owner, tariff[0], normalized
+    return owner, tariff[0], normalized if devices is None else (*normalized,devices)
 
 
 class GrantConflict(ValueError):
@@ -88,12 +100,14 @@ class GrantConflict(ValueError):
 
 async def issue(path, plan, vpn):
     try:
-        owner, tariff_id, (days, traffic, ip) = revalidate(path, plan)
+        owner, tariff_id, values = revalidate(path, plan)
+        days,traffic,ip=values[:3]
     except (ValueError, TypeError) as exc:
         raise GrantConflict("Пользователь или тариф изменились. Откройте форму заново.") from exc
     return await vpn.create_subscription(telegram_id=owner, tariff_id=tariff_id,
         days=days, traffic_gb=traffic, ip_limit=ip,
-        allow_additional_key=True, manual_issue=True)
+        allow_additional_key=True, manual_issue=True,
+        **({"device_limit":values[3]} if len(values)==4 else {}))
 
 
 async def notify_recipient(bot, plan, result):
@@ -102,7 +116,8 @@ async def notify_recipient(bot, plan, result):
     try:
         if result.get("success") is not True:
             return False
-        owner, tariff, (days, _, _) = plan
+        owner, tariff, values = plan
+        days=values[0]
         date = "Бессрочно" if days == 0 else result["end_date"].strftime("%d.%m.%Y")
         sid = result.get("subscription_id")
         action = f"notice_install_key_{sid}" if type(sid) is int and sid > 0 else "paid_key_guide"
@@ -110,7 +125,7 @@ async def notify_recipient(bot, plan, result):
             chat_id=owner,
             text=f"🎉 <b>Администратор выдал вам ключ!</b>\n\n"
                  f"Ключ: {escape((result.get('email') or 'без имени').removeprefix('user_'))}\n📦 Тариф: {escape(tariff[1])}\n"
-                 f"📅 Действует до: {date}\n\n<code>{escape(result['link'])}</code>",
+                 f"📅 Действует до: {date}\n"+(f"📱 Лимит устройств: {values[3] or 'Без ограничений'}\n" if len(values)==4 else "")+f"\n<code>{escape(result['link'])}</code>",
             parse_mode="HTML",
             reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[[
                 types.InlineKeyboardButton(text="📥 Установить ключ", callback_data=action)]]))
