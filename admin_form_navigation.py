@@ -179,7 +179,8 @@ def form_text(current,fields,prompt,*,error=None):
     if active in fields:
         lines.append(f"Ранее введено: {tariff_field_display(active,fields[active])}")
     if old is not None:
-        lines.append(f"Текущее значение: {tariff_field_display(active,fields["old_device_limit"] if active=="device_limit" else old[index+1])}")
+        previous = fields["old_device_limit"] if active=="device_limit" else old[index+1]
+        lines.append(f"Текущее значение: {tariff_field_display(active,previous)}")
     lines.append(prompt)
     return "\n".join(lines)
 
