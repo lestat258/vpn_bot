@@ -184,7 +184,22 @@ def reserve_trial(path,owner,tariff_id):
         if trial_used(db,owner):
             return "used"
         db.execute("INSERT INTO trial_claims(telegram_id,tariff_id,state) VALUES(?,?,'reserved')",(owner,tariff_id))
+        from tariff_device_limits import get
+        db.execute("""CREATE TABLE IF NOT EXISTS trial_device_limits(telegram_id INTEGER PRIMARY KEY,
+            tariff_id INTEGER NOT NULL,device_limit INTEGER NOT NULL CHECK(device_limit BETWEEN 0 AND 100))""")
+        db.execute("INSERT INTO trial_device_limits VALUES(?,?,?)",(owner,tariff_id,get(db,tariff_id)))
         return "reserved"
+
+
+def trial_device_limit(path,owner,tariff_id):
+    from tariff_device_limits import exists,validate
+    with closing(sqlite3.connect(path)) as db:
+        if not exists(db,"trial_device_limits"):
+            return None
+        row=db.execute("""SELECT d.device_limit FROM trial_device_limits d JOIN trial_claims c
+            ON c.telegram_id=d.telegram_id AND c.tariff_id=d.tariff_id WHERE d.telegram_id=? AND d.tariff_id=?
+            AND c.state='reserved'""",(owner,tariff_id)).fetchone()
+        return validate(row[0]) if row else None
 
 
 def finish_trial(path,owner,tariff_id,subscription_id):
