@@ -312,6 +312,16 @@ class WebAdjustmentTests(unittest.TestCase):
         self.assertEqual(self.f.read("SELECT kind,delta_kopecks,actor_id FROM balance_operations ORDER BY rowid"),
             [("deposit",1050,None),("admin_withdraw",-250,99)])
 
+    def test_same_amount_and_ledger_for_bot_and_web(self):
+        from web_balance_adjust import prepare,apply
+        from balance_ledger import admin_amount
+        self.assertEqual(admin_amount(" 2,50 "),250)
+        self.assertEqual(admin_adjust(self.path,"bot-adjust",42,99,"2,50"),(1300,True))
+        plan=prepare(self.path,self.session,42,"withdraw","2,50")
+        self.assertEqual(apply(self.path,self.session,plan),(1050,True))
+        self.assertEqual(self.f.read("SELECT kind,delta_kopecks,actor_id FROM balance_operations ORDER BY rowid"),
+            [("deposit",1050,None),("admin_credit",250,99),("admin_withdraw",-250,99)])
+
     def test_stale_even_if_balance_returns_to_same_value(self):
         from web_balance_adjust import prepare,apply
         plan=prepare(self.path,self.session,42,"credit","1")
