@@ -201,6 +201,27 @@ def absent_on_panel(api,key,ids):
     return after
 
 
+def absent_everywhere(api,key,ids,servers,api_factory,*,include_current=True):
+    """Check all configured panels, or only the other panels before archival."""
+    if not any((i,url,token)==(key["server_id"],key["url"],key["api_token"])
+               for i,url,token,_ in servers):
+        raise ValueError("Server configuration changed")
+    checked_rows=None
+    for server_id,url,token,_ in servers:
+        if not url or not token:
+            raise ValueError("Panel unavailable")
+        if server_id==key["server_id"]:
+            if include_current:
+                checked_rows=absent_on_panel(api,key,ids)
+        else:
+            other=api_factory(url=url,api_token=token)
+            try:
+                absent_on_panel(other,key,())
+            finally:
+                other.session.close()
+    return checked_rows
+
+
 def close_absent(path,sid,owner,expected,api,api_factory):
     key,ids=expected
     with tx(path) as db:
@@ -210,18 +231,7 @@ def close_absent(path,sid,owner,expected,api,api_factory):
         servers=configured_servers(db)
     # All configured panels, even inactive ones, must be readable before
     # closing a missing key. Never send a POST on this path.
-    if not any((i,url,token)==(key["server_id"],key["url"],key["api_token"]) for i,url,token,_ in servers):
-        raise ValueError("Server configuration changed")
-    for server_id,url,token,_ in servers:
-        if not url or not token:raise ValueError("Panel inventory unavailable")
-        if server_id==key["server_id"]:
-            absent_on_panel(api,key,ids)
-        else:
-            other=api_factory(url=url,api_token=token)
-            try:
-                absent_on_panel(other,key,())
-            finally:
-                other.session.close()
+    absent_everywhere(api,key,ids,servers,api_factory)
     with tx(path) as db:
         if blocked(db,sid):return "held"
         if removal_target(db,sid,owner)!=expected or configured_servers(db)!=servers:
