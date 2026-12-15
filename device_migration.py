@@ -174,57 +174,9 @@ def prepare_limit(view,raw):
 
 
 def apply_lab_plan(path,plan):
-    """An explicit one-time lab operation. No live environment write path."""
-    import hashlib
-    import json
+    """Use the same writer as STABLE, restricted to the test panel."""
     lab_guard(path)
-    sid,owner=plan["sid"],plan["owner"]
-    with renewal_lock(path,sid):
-        view=limit_view(path,sid,owner)
-        if prepare_limit(view,str(plan["desired"]))!=plan:
-            raise ValueError("Preview changed")
-        key,ids,identity,before,used,data=snapshot(path,sid,owner)
-        actual=hashlib.sha256(json.dumps([sid,owner,identity[:3],ids,stable(before),sorted(device_set(data))],
-            sort_keys=True,separators=(",",":"),default=str).encode()).hexdigest()
-        if actual!=plan["fingerprint"] or identity[3]!=LAB_PANEL:
-            raise ValueError("Preview changed before operation")
-        previous=device_set(data)
-        # Native v3.12.0 has no atomic compare-and-set. For a decrease the
-        # lab operator must keep subscription updates paused during confirmation.
-        # Re-check all identities and slots immediately before the single write.
-        # A durable record prevents an ambiguous operation being replayed.
-        from admin_key_edit import tx
-        with tx(path) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS device_limit_lab_edits(
-                id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
-                old_limit INTEGER NOT NULL, new_limit INTEGER NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('applying','done','review')),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-            if db.execute("SELECT 1 FROM device_limit_lab_edits WHERE subscription_id=? AND state IN ('applying','review')",(sid,)).fetchone():
-                raise ValueError("Previous limit operation needs review")
-            op=db.execute("INSERT INTO device_limit_lab_edits(subscription_id,old_limit,new_limit,state) VALUES(?,?,?,'applying')",
-                          (sid,plan["old"],plan["desired"])).lastrowid
-        try:
-            # The journal is durable; refuse if a new registration has arrived.
-            k3,i3,id3,c3,u3,d3=snapshot(path,sid,owner)
-            if ((k3,i3,id3)!=(key,ids,identity) or stable(c3)!=stable(before)
-                    or device_set(d3)!=previous or d3[0]!=data[0] or u3<used):
-                raise ValueError("Registry changed before write")
-            api=XUIClient(url=identity[3],api_token=identity[4])
-            try:
-                api._request("POST","/panel/api/clients/bulkAdjust",
-                    {"emails":[identity[0]],"limitHwid":plan["desired"]},retries=1)
-            finally:
-                api.session.close()
-            k2,i2,id2,after,after_used,new=snapshot(path,sid,owner)
-            if ((key,ids,identity)!=(k2,i2,id2) or new[0]!=plan["desired"]
-                    or stable(before,ignore_limit=True)!=stable(after,ignore_limit=True)
-                    or after_used<used or not previous<=device_set(new)):
-                raise ValueError("Limit write needs review")
-        except Exception:
-            with tx(path) as db:
-                db.execute("UPDATE device_limit_lab_edits SET state='review' WHERE id=? AND state='applying'",(op,))
-            return "review"
-        with tx(path) as db:
-            db.execute("UPDATE device_limit_lab_edits SET state='done' WHERE id=? AND state='applying'",(op,))
-        return "done"
+    from device_rollout_apply import apply_one
+    state,_=apply_one(path,plan["sid"],plan["owner"],plan=plan,
+                      read=snapshot,api_factory=XUIClient,lab=True)
+    return state
