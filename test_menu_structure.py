@@ -39,15 +39,21 @@ class MenuTests(unittest.IsolatedAsyncioTestCase):
         fake.get_user_promocodes.return_value=[]
         with patch("trigger_manager.trigger_manager",fake),patch("promo_reservations.manual_discount_status",return_value=None),\
              patch("customer_texts.render",return_value="test"),patch("promo_reservations.open_reservation") as pending,\
-             patch("promo_reservations.archive_info") as archived:
+             patch("promo_reservations.archive_info") as archived,\
+             patch("marketing_checkout.open_claim") as campaign:
             for p,a,expected in ((None,None,False),({"id":1},None,True),({"id":1},{"archived":True},True)):
                 pending.return_value=p
                 archived.return_value=a
+                campaign.return_value=None
                 _,kb=env["promo_menu_content"](42)
                 wanted=["my_promocodes","profile_promocode"]+(["promo_pending"] if expected else [])+["back_to_profile"]
                 self.assertEqual(callbacks(kb),wanted)
                 if a:
                     self.assertIn("Отложенный",kb.inline_keyboard[2][0].text)
+            pending.return_value=None
+            campaign.return_value={"id":1}
+            _,kb=env["promo_menu_content"](42)
+            self.assertEqual(callbacks(kb),["my_promocodes","profile_promocode","campaign_check","back_to_profile"])
 
     def test_old_color_glyphs_use_same_pack(self):
         for glyph,kind in (("📭","archive"),("💡","info"),("🟢","check"),("🔴","cancel")):

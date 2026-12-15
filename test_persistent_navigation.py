@@ -353,10 +353,18 @@ class PersistentNavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_unrecognized_messages_not_deleted(self):
         nav._save_anchor(self.key,20)
         nav._save(self.key,21,"text")
-        for raw in ("100","HELLO","/start ref_123","Some message"):
+        for raw in ("100","HELLO","/start unknown_payload","Some message"):
             user=self.message(command=True,text=raw)
             await nav.render_command(user,"Menu",keyboard=self.keyboard())
             user.delete.assert_not_awaited()
+
+    async def test_supported_start_payload_is_removed(self):
+        nav._save_anchor(self.key,20)
+        nav._save(self.key,21,"text")
+        for raw in ("/start ref_123","/start m_"+"a"*24):
+            user=self.message(command=True,text=raw)
+            await nav.render_command(user,"Menu",keyboard=self.keyboard())
+            user.delete.assert_awaited_once()
 
     async def test_failed_render_does_not_delete_command(self):
         nav._save_anchor(self.key,20)

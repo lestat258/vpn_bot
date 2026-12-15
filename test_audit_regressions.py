@@ -66,7 +66,7 @@ def run_smoke():
     from html import unescape
     def fields(page):
         assert page.status_code == 200
-        return {key:unescape(value) for key,value in re.findall(r'name="(csrf|expected)" value="([^"]*)"',page.text)}
+        return {key:unescape(value) for key,value in re.findall(r'name="(csrf|expected|expected_device_limit)" value="([^"]*)"',page.text)}
 
     add_fields=fields(client.get("/tariffs/add"))
     invalid=dict(name="Invalid",price_rub=-1,duration_days=30,traffic_gb=0,ip_limit=3)
@@ -75,11 +75,13 @@ def run_smoke():
     assert result.status_code==303 and "error=" in result.headers["location"]
     assert client.post("/tariffs/add",data={**invalid,**add_fields,"name":"Valid","price_rub":150}).status_code==302
     edit_fields=fields(client.get(f"/tariffs/edit/{tid}"))
+    edit_fields["device_limit"]=edit_fields["expected_device_limit"]
     with sqlite3.connect(DB_PATH) as db:
         aid=db.execute("SELECT id FROM tariffs WHERE lower(trim(name))='admin tariff'").fetchone()[0]
     assert client.get(f"/tariffs/edit/{aid}").status_code==303
     assert client.post(f"/tariffs/edit/{tid}",data=dict(name="Week",price_rub=120,
-                         duration_days=7,traffic_gb=1,ip_limit=1,is_active="true")).status_code==403
+                         duration_days=7,traffic_gb=1,ip_limit=1,is_active="true",
+                         device_limit=edit_fields["device_limit"],expected_device_limit=edit_fields["expected_device_limit"])).status_code==403
 
     def provider_create(payload,checkout_id):
         # The catalog can change before the provider replies to checkout.
