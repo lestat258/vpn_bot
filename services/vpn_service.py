@@ -39,7 +39,7 @@ def _automatic_subscription_base(xui, panel_url):
 
 
 def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, link,
-                                end, expiry_ms, inbound_ids, issue_id, issued_terms):
+                                end, expiry_ms, inbound_ids, issue_id, issued_terms, *, issued_device_limit=None):
     from vpn_issue_journal import finalize_issue
     from subscription_expiry_evidence import record
     from manual_key_terms import record_terms
@@ -57,6 +57,12 @@ def _save_verified_subscription(owner, tariff_id, server_id, email, uid, subid, 
             (subscription_id,server_id,inbound_id) VALUES(?,?,?)""",
             [(sid,server_id,inbound_id) for inbound_id in memberships])
         record_terms(db,sid,*issued_terms)
+        if issued_device_limit is not None:
+            from tariff_device_limits import validate
+            db.execute("""CREATE TABLE IF NOT EXISTS issued_device_limits(
+                subscription_id INTEGER PRIMARY KEY REFERENCES subscriptions(id) ON DELETE CASCADE,
+                device_limit INTEGER NOT NULL CHECK(device_limit BETWEEN 0 AND 100))""")
+            db.execute("INSERT INTO issued_device_limits VALUES(?,?)",(sid,validate(issued_device_limit)))
         finalize_issue(cursor,issue_id,server_id,owner,email,sid,uid,subid)
         record(db,sid,end_text,expiry_ms,"issue")
         return sid
@@ -208,7 +214,7 @@ class VPNService:
             subscription_id = await asyncio.to_thread(
                 _save_verified_subscription, telegram_id, tariff_id, best_server['id'], email,
                 real_uuid, subid, sub_url, end_date, expiry_timestamp, inbound_ids, issue_id,
-                (days, traffic_gb, client_data['client']['limitIp']))
+                (days, traffic_gb, client_data['client']['limitIp']),issued_device_limit=hwid_limit)
 
             return {
                 'success': True,
