@@ -249,7 +249,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
         traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
     if available and not admin_view:
-        text += "\n📱 Устройства: <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
+        text += "\n📱 Устройства (занято мест): <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
 
     message = callback.message
     if has_link:
