@@ -25,7 +25,7 @@
                         <th>Цена</th>
                         <th>Дней</th>
                         <th>Трафик</th>
-                        <th>IP</th>
+                        <th>Устройства</th>
                         <th>Статус</th>
                         <th>Действия</th>
                     </tr>
@@ -37,7 +37,7 @@
                         <td data-label="Цена">{{ t[2]|ru_money }} ₽</td>
                         <td data-label="Дней">{{ t[3]|ru_number }} дн.</td>
                         <td data-label="Трафик">{% if t[4] %}{{ t[4]|ru_number }} ГБ{% else %}∞{% endif %}</td>
-                        <td data-label="IP">{{ t[5]|ru_number }}</td>
+                        <td data-label="Устройства">{% set cap=device_limits|default({}) %}{% if t[0] in cap %}{{ cap[t[0]] if cap[t[0]] else "∞" }}{% else %}—{% endif %}</td>
                         <td data-label="Статус">{% if t[6] %}<span class="badge badge-success">Активен</span>{% else %}<span class="badge badge-secondary">Неактивен</span>{% endif %}</td>
                         <td data-label="Действия">
                             {% if t[1]|trim|lower != "admin tariff" %}
