@@ -41,7 +41,7 @@
     </div>
     <div class="card-body">
         <form method="POST" action="/users/{{ user[1] }}/add-key" class="row g-3">
-            {% include "manual_key_fields.html" %}
+            {% set device_fields=true %}{% include "manual_key_fields.html" %}
         </form>
     </div>
 </div>
