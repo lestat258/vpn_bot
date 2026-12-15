@@ -163,7 +163,7 @@ def device_label(device):
 
 
 def device_button(device, number):
-    return f"Освободить {number}: {device_label(device)[:22]} · {app_label(device['app'])[:18]}"
+    return f"Освободить место {number}: {device_label(device)[:24]}"
 
 
 def date_label(value):
@@ -177,27 +177,28 @@ def date_label(value):
 def screen(data, page=0):
     if data is None:
         return ("📱 <b>Мои устройства</b>\n\n"
-                "Не удалось получить данные из панели. Попробуйте обновить список позже.",0,0)
+                "Не удалось загрузить список. Попробуйте ещё раз позже.",0,0)
     limit, devices = data
     pages = max(1, (len(devices)+7)//8)
     page = max(0,min(page,pages-1))
     lines = ["📱 <b>Мои устройства</b>", "",
-             "Зарегистрировано: <b>"+escape(summary(data))+"</b>"]
+             "Занято мест: <b>"+escape(summary(data))+"</b>"]
     if limit:
         lines.append("Свободно: "+str(max(0,limit-sum(not d["blocked"] for d in devices))))
     lines.append("")
     if not devices:
-        lines.append("Пока нет устройств. Обновите подписку в VPN-приложении.")
+        lines.append("Пока нет устройств. Добавьте подписку в VPN-приложение.")
     for number,d in enumerate(devices[page*8:page*8+8],start=page*8+1):
-        details = " ".join(v for v in (d["os"],d["version"]) if v)
-        app=app_label(d["app"])
+        app=app_label(d["app"]).split(" ",1)[0]
         lines.append(("🚫 " if d["blocked"] else "")+f"{number}. <b>"+escape(device_label(d))+"</b>")
-        lines.append(" · ".join(escape(v) for v in (details,app) if v))
-        lines.append("Обновлено: "+date_label(d["last"])+" МСК")
+        lines.append("Приложение: "+escape(app))
+        lines.append("Добавлено: "+date_label(d["first"])+" МСК")
         lines.append("")
-    lines.append("Разные приложения на одном устройстве занимают отдельные места. Список не показывает подключения онлайн.")
     if limit:
-        lines.append("Освобождение места не отключает уже сохранённый ключ.")
+        lines.append(f"По этому ключу доступно до {limit} устройств. Используйте одно VPN-приложение на каждом устройстве: каждое приложение занимает отдельное место.")
+        lines.append("Чтобы заменить устройство, сначала удалите подписку из приложения на старом устройстве, затем освободите место здесь.")
+    else:
+        lines.append("По этому ключу нет ограничения на количество устройств.")
     if pages > 1:
         lines.append(f"Страница {page+1} из {pages}")
     return "\n".join(lines), page, pages
