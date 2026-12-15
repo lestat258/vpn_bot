@@ -36,7 +36,7 @@ def capture(db, checkout_id, owner, tariff_id, price, *, expected_terms=None):
     ensure_schema(db)
     from tariff_device_limits import get
     devices=get(db,tariff_id)
-    db.execute("""INSERT INTO checkout_terms
+    inserted=db.execute("""INSERT INTO checkout_terms
         (checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(checkout_id) DO NOTHING""", (checkout_id, *terms))
     saved = db.execute("""SELECT telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit
@@ -44,17 +44,20 @@ def capture(db, checkout_id, owner, tariff_id, price, *, expected_terms=None):
     if tuple(saved) != terms:
         raise ValueError("Условия заказа изменились. Оформите новый заказ.")
 
-    save_devices(db,checkout_id,devices)
+    if inserted.rowcount==1:
+        save_devices(db,checkout_id,devices)
+    else:
+        previous=db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()
+        if previous is not None and previous[0]!=devices:
+            raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
 
 
 def save_devices(db,checkout_id,devices):
     from tariff_device_limits import validate
     devices=validate(devices)
     db.execute("INSERT INTO checkout_device_limits(checkout_id,device_limit) VALUES(?,?) ON CONFLICT(checkout_id) DO NOTHING",(checkout_id,devices))
-    if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()!=(devices,):
-        # sqlite.Row callers compare by indexing rather than row type.
-        if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()[0]!=devices:
-            raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
+    if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()[0]!=devices:
+        raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
 
 
 def bind(db, checkout_id, payment_id):
