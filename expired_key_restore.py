@@ -201,7 +201,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             from marketing_checkout import verify_renewal_target
             verify_renewal_target(db,payment_id,owner,sid)
             paid=paid_limits(db,payment_id,owner,tariff_id,days)
-            hwid=restored_limit(db,key,tariff_id,client['limitHwid'])
+            hwid=restored_limit(db,key,tariff_id,client['limitHwid'],payment_id=payment_id)
             if paid[2] and archive["used_bytes"]>=paid[2]:
                 raise ValueError("Purchased traffic cap depleted")
         api=api_factory(url=key["url"],api_token=key["api_token"])
@@ -248,7 +248,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                 current=load(db,sid,owner,payment_id,tariff_id,days,now)
                 if (current[:3]!=(key,ids,archive) or current[4]!=servers
                         or paid_limits(db,payment_id,owner,tariff_id,days)!=paid
-                        or restored_limit(db,key,tariff_id,current[3]['limitHwid'])!=hwid):
+                        or restored_limit(db,key,tariff_id,current[3]['limitHwid'],payment_id=payment_id)!=hwid):
                     raise ValueError("Archive or server changed")
                 from missing_key_restore import invalidate
                 invalidate(db,sid)
