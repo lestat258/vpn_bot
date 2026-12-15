@@ -5,7 +5,6 @@ from screen_navigation import render_screen
 import asyncio
 from catalog_admin import list_tariffs,tariff_snapshot,create_tariff,update_tariff,archive_tariff
 from html import escape
-import math
 import logging
 import sqlite3
 from aiogram import types, F
@@ -42,11 +41,9 @@ async def admin_tariffs(callback: types.CallbackQuery):
     await callback.answer()
 
 
-def tariff_number(text, *, integer=False, minimum=0):
-    value = int(text) if integer else float(text)
-    if not math.isfinite(value) or value < minimum:
-        raise ValueError("Invalid tariff value")
-    return value
+def tariff_number(text, *, field):
+    from catalog_admin import tariff_field
+    return tariff_field(field,text)
 
 
 @router.callback_query(F.data == "admin_add_tariff")
@@ -60,13 +57,19 @@ async def admin_add_tariff_start(callback: types.CallbackQuery, state: FSMContex
 
 @router.message(AddTariff.name)
 async def tariff_name(message: types.Message, state: FSMContext):
-    await form_step(message,state,AddTariff.price,"Цена (₽):",name=message.text.strip())
+    from catalog_admin import tariff_field
+    try:
+        name=tariff_field("name",message.text)
+    except ValueError as exc:
+        await form_retry(message,state,str(exc))
+        return
+    await form_step(message,state,AddTariff.price,"Цена (₽):",name=name)
 
 
 @router.message(AddTariff.price)
 async def tariff_price(message: types.Message, state: FSMContext):
     try:
-        price=tariff_number(message.text)
+        price=tariff_number(message.text,field="price")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите неотрицательное число.")
         return
@@ -76,7 +79,7 @@ async def tariff_price(message: types.Message, state: FSMContext):
 @router.message(AddTariff.days)
 async def tariff_days(message: types.Message, state: FSMContext):
     try:
-        days=tariff_number(message.text,integer=True,minimum=1)
+        days=tariff_number(message.text,field="days")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите целое число больше нуля.")
         return
@@ -86,7 +89,7 @@ async def tariff_days(message: types.Message, state: FSMContext):
 @router.message(AddTariff.traffic)
 async def tariff_traffic(message: types.Message, state: FSMContext):
     try:
-        traffic=tariff_number(message.text)
+        traffic=tariff_number(message.text,field="traffic")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите неотрицательное число.")
         return
@@ -96,7 +99,7 @@ async def tariff_traffic(message: types.Message, state: FSMContext):
 @router.message(AddTariff.ip_limit)
 async def tariff_ip(message: types.Message, state: FSMContext):
     try:
-        ip_limit=tariff_number(message.text,integer=True)
+        ip_limit=tariff_number(message.text,field="ip")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите неотрицательное целое число.")
         return
@@ -167,10 +170,10 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
     await form_begin(callback,state,EditTariff.name,"Введите новое название:",fields={"tariff_id":tariff_id,"tariff":tariff,"old_device_limit":old_devices})
 
 
-async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=False,minimum=0,callback=None):
+async def edit_tariff_field(message,state,target,prompt,field,index,*,callback=None):
     data=await state.get_data()
     try:
-        value=data['tariff'][index] if callback is not None or message.text=="/skip" else tariff_number(message.text,integer=integer,minimum=minimum)
+        value=data['tariff'][index] if callback is not None or message.text=="/skip" else tariff_number(message.text,field=field)
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите допустимое число.")
         return
@@ -180,7 +183,12 @@ async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=Fa
 @router.message(EditTariff.name)
 async def edit_tariff_name(message: types.Message, state: FSMContext, *, callback=None):
     data=await state.get_data()
-    name=data['tariff'][1] if callback is not None or message.text=="/skip" else message.text.strip()
+    from catalog_admin import tariff_field
+    try:
+        name=data['tariff'][1] if callback is not None or message.text=="/skip" else tariff_field("name",message.text)
+    except ValueError as exc:
+        await form_retry(message,state,str(exc))
+        return
     await form_step(message,state,EditTariff.price,"💰 Введите новую цену:",callback=callback,name=name)
 
 
@@ -193,7 +201,7 @@ async def edit_tariff_price(message: types.Message, state: FSMContext, *, callba
 @router.message(EditTariff.days)
 async def edit_tariff_days(message: types.Message, state: FSMContext, *, callback=None):
     await edit_tariff_field(message,state,EditTariff.traffic,"📊 Введите новый трафик (ГБ, 0 = ∞):",
-        "days",3,integer=True,minimum=1,callback=callback)
+        "days",3,callback=callback)
 
 
 @router.message(EditTariff.traffic)
@@ -207,7 +215,7 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, cal
     data=await state.get_data()
     old=data['tariff']
     try:
-        ip_limit=old[5] if callback is not None or message.text=="/skip" else tariff_number(message.text,integer=True)
+        ip_limit=old[5] if callback is not None or message.text=="/skip" else tariff_number(message.text,field="ip")
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите допустимое целое число.")
         return
