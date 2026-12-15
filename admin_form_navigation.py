@@ -423,7 +423,7 @@ class AdminFormNavigation(BaseMiddleware):
             await retry(event, state, "❌ Отправьте текст.")
             await clean_form_input(event)
             return
-        if text.startswith("/") and not (text == "/skip" and (current.startswith(("EditTariff:","AdminEditKeyTerms:")) or current in (AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state))):
+        if text.startswith("/") and not (text == "/skip" and (current.startswith(("EditTariff:","AdminEditKeyTerms:")) or current in KEY_ISSUE_STATES)):
             await retry(event, state, "❌ Команда не относится к этой форме.")
             await clean_form_input(event)
             return
