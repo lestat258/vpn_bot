@@ -206,7 +206,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
     with renewal_lock(path,sid):
         from subscription_renewal import paid_limits,store_paid_limits
         with tx(path) as db:
-            key,ids,archive,client,servers=load(db,sid,owner,payment_id,tariff_id,days,now)
+            key,ids,archive,client,servers=archive_facts(db,sid,owner,now)
             from marketing_checkout import verify_renewal_target
             verify_renewal_target(db,payment_id,owner,sid)
             paid=paid_limits(db,payment_id,owner,tariff_id,days)
@@ -244,7 +244,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             end=next_end(key["end_date"],client["expiryTime"],expiry_ms)
             client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1],limitHwid=hwid)
             with tx(path) as db:
-                current=load(db,sid,owner,payment_id,tariff_id,days,now)
+                current=archive_facts(db,sid,owner,now)
                 if (current[:3]!=(key,ids,archive) or current[4]!=servers
                         or paid_limits(db,payment_id,owner,tariff_id,days)!=paid
                         or restored_limit(db,key,tariff_id,current[3]['limitHwid'],payment_id=payment_id)!=hwid):
