@@ -38,8 +38,8 @@ def _load_payment(db_path, payment_id):
              WHERE p.payment_id=? AND p.tariff_id>0
         ''', (payment_id,)).fetchone()
         result=dict(row) if row else None
-        if result is not None and "device_limit" in {r[1] for r in db.execute("PRAGMA table_info(checkout_terms)")}:
-            cap=db.execute("SELECT device_limit FROM checkout_terms WHERE payment_id=? AND telegram_id=? AND tariff_id=?",
+        if result is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkout_device_limits'").fetchone():
+            cap=db.execute("SELECT d.device_limit FROM checkout_device_limits d JOIN checkout_terms t USING(checkout_id) WHERE t.payment_id=? AND t.telegram_id=? AND t.tariff_id=?",
                 (payment_id,result["telegram_id"],result["tariff_id"])).fetchone()
             if cap and cap[0] is not None:
                 from tariff_device_limits import validate
