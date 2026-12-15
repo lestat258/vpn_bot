@@ -193,14 +193,6 @@ async def admin_show_key(callback: types.CallbackQuery):
     await render_key_detail(callback,sid,admin_view=True)
 
 
-def admin_issue_tariff(tariff_id):
-    with closing(sqlite3.connect(DB_PATH)) as db:
-        from tariff_device_limits import get
-        from manual_key_terms import admin_tariff
-        row=admin_tariff(db,tariff_id)
-        return (*row,get(db,tariff_id,manual=True)) if row else None
-
-
 def admin_issue_owner(user_id):
     from web_key_issue import owner_available
     return owner_available(DB_PATH, user_id)
@@ -241,14 +233,12 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
     try:
         raw=callback.data.removeprefix("admin_tariff_select_").split("|")
         tariff_id,user_id=map(int,raw)
-        if user_id!=data.get("user_id") or not admin_issue_owner(user_id):
+        if user_id!=data.get("user_id"):
             raise ValueError
+        from web_key_issue import grant_context
+        tariff=grant_context(DB_PATH,user_id,tariff_id,include_devices=True)
     except ValueError:
-        await callback.answer("Выберите пользователя заново",show_alert=True)
-        return
-    tariff=admin_issue_tariff(tariff_id)
-    if not tariff:
-        await callback.answer("Тариф недоступен",show_alert=True)
+        await callback.answer("Пользователь или тариф недоступны",show_alert=True)
         return
     await form_begin(callback,state,AdminAddKey.days,
         "Введите срок в днях (0 — бессрочно):",
@@ -259,12 +249,7 @@ async def admin_add_key_tariff(callback: types.CallbackQuery, state: FSMContext)
 async def admin_add_key_days(message: types.Message, state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term
     data=await state.get_data()
-    from web_key_issue import grant_context
-    try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
-    except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
-        return
+    tariff=data["tariff"]
     try:
         days=parse_term(('/skip' if callback is not None else message.text),tariff[3],"days")
     except (ValueError,TypeError):
@@ -278,59 +263,38 @@ async def admin_add_key_days(message: types.Message, state: FSMContext, *, callb
 async def admin_add_key_traffic(message: types.Message, state: FSMContext, *, callback=None):
     from manual_key_terms import parse_term
     data=await state.get_data()
-    from web_key_issue import grant_context
-    try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
-    except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
-        return
+    tariff=data["tariff"]
     try:
         traffic_gb=parse_term(('/skip' if callback is not None else message.text),tariff[4],"traffic")
     except (ValueError,TypeError):
         await form_retry(message,state,"❌ Введите число от 0 до 1000000.",callback=callback)
         return
-    await form_step(message,state,AdminAddKey.ip_limit,
-        "Технический IP-лимит (отдельно от лимита устройств).\n0 — без ограничений.",callback=callback,traffic_gb=traffic_gb)
-
-
-@router.message(AdminAddKey.ip_limit)
-async def admin_add_key_ip(message: types.Message, state: FSMContext, *, callback=None):
-    from manual_key_terms import parse_term, validate_terms, limit_label
-    data=await state.get_data()
-    from web_key_issue import grant_context
-    try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=len(data["tariff"])==7)
-    except ValueError:
-        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
-        return
-    try:
-        ip_limit=parse_term(('/skip' if callback is not None else message.text),tariff[5],"ip")
-        days, traffic_gb, ip_limit=validate_terms(data["days"],data["traffic_gb"],ip_limit)
-    except (ValueError,TypeError):
-        await form_retry(message,state,"❌ Введите целое число от 0 до 100000.",callback=callback)
-        return
     await form_step(message,state,AdminAddKey.device_limit,
-        "Введите лимит устройств (0–100).\n0 — без ограничения.",callback=callback,ip_limit=ip_limit)
-
+        "Введите лимит устройств (0–100).\n0 — без ограничения.",callback=callback,traffic_gb=traffic_gb)
 
 @router.message(AdminAddKey.device_limit)
 async def admin_add_key_devices(message: types.Message,state: FSMContext,*,callback=None):
-    from manual_key_terms import validate_terms,limit_label
-    from web_key_issue import grant_context
-    from tariff_device_limits import validate,label
+    from manual_key_terms import limit_label
+    from web_key_issue import prepare
+    from tariff_device_limits import label,validate
     data=await state.get_data()
     try:
-        tariff=grant_context(DB_PATH,data["user_id"],data["tariff_id"],expected=data["tariff"],include_devices=True)
-        days,traffic_gb,ip_limit=validate_terms(data["days"],data["traffic_gb"],data["ip_limit"])
-        devices=validate("/skip" if callback is not None else message.text,tariff[6])
-    except (ValueError,TypeError,KeyError):
-        await form_retry(message,state,"Проверьте лимит устройств и актуальность тарифа.",callback=callback)
+        devices=validate("/skip" if callback is not None else message.text,data["tariff"][6])
+    except ValueError:
+        await form_retry(message,state,"Введите целое число от 0 до 100.",callback=callback)
         return
+    try:
+        plan=prepare(DB_PATH,data["user_id"],data["tariff_id"],data["days"],data["traffic_gb"],
+                     "/skip",expected=data["tariff"],devices=devices)
+    except (ValueError,TypeError):
+        await form_finish(message,state,"Пользователь или тариф изменились. Откройте форму заново.",callback=callback)
+        return
+    _,tariff,(days,traffic_gb,ip_limit,devices)=plan
     duration="Бессрочно" if days==0 else f"{days} дн."
     await form_step(message,state,AdminAddKey.confirm,
         f"Подтвердите выдачу нового ключа\n\nПользователь: {data['user_id']}\n"
         f"Тариф: {escape(str(tariff[1]))}\nСрок: {duration}\nТрафик: {limit_label(traffic_gb,' ГБ')}\n"
-        f"Лимит устройств: {label(devices)}\nТехнический IP: {limit_label(ip_limit)}\n\nОплата не списывается.",callback=callback,device_limit=devices)
+        f"Лимит устройств: {label(devices)}\n\nОплата не списывается.",callback=callback,device_limit=devices,plan=plan)
 
 
 @router.callback_query(F.data.startswith("user_send_message_"))
@@ -702,7 +666,6 @@ async def admin_key_skip(callback: types.CallbackQuery,state: FSMContext):
     handler={
         AdminAddKey.days.state:admin_add_key_days,
         AdminAddKey.traffic.state:admin_add_key_traffic,
-        AdminAddKey.ip_limit.state:admin_add_key_ip,
         AdminAddKey.device_limit.state:admin_add_key_devices,
         AdminEditKeyTerms.days.state:admin_edit_key_terms_days,
         AdminEditKeyTerms.traffic.state:admin_edit_key_terms_traffic,
@@ -750,7 +713,7 @@ async def admin_apply_key_operation(callback: types.CallbackQuery,state: FSMCont
     if current==AdminAddKey.confirm.state:
         user_id=data["user_id"]
         from web_key_issue import GrantConflict, issue, notify_recipient
-        plan=(user_id,tuple(data["tariff"]),(days,data["traffic_gb"],data["ip_limit"],data["device_limit"]))
+        plan=data["plan"]
         try:
             if plan[1][0]!=data["tariff_id"]:
                 raise GrantConflict("Tariff selection changed")
