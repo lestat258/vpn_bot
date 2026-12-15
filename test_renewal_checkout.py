@@ -136,6 +136,7 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
                 types=types,escape=escape,expiry_presentation=expiry_presentation,
                 get_subscription_details=lookup,get_tariff_by_id=lambda _: (1,"Test",1,3,0,3),
                 live_subscription_usage=usage,usage_label=lambda _:"0",
+                subscription_devices=SimpleNamespace(registry=AsyncMock(return_value=(5,[])),summary=lambda _:"0 из 5"),
                 vpn_service=vpn,get_user_balance=lambda _:0,render_screen=AsyncMock(),
                 render_photo_screen=photo,_subscription_qr=lambda _:b"synthetic"))
         with patch("admin_form_navigation.private_admin",return_value=False):
@@ -151,6 +152,8 @@ class CheckoutTests(unittest.IsolatedAsyncioTestCase):
         vpn.get_subscription_link.assert_awaited_once_with(3)
         usage.assert_awaited_once_with(self.path,3,43)
         self.assertEqual(render.call_args.kwargs["subscription_url"],"https://example.invalid/sub/test")
+        self.assertEqual(render.call_args.kwargs["device_limit"],"5")
+        self.assertNotIn("ip_limit",render.call_args.kwargs)
         kb=photo.await_args.kwargs["reply_markup"]
         self.assertEqual([b.callback_data for row in kb.inline_keyboard for b in row],["admin_key_detail_3"])
 
