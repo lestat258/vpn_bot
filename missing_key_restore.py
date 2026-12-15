@@ -129,13 +129,14 @@ def absent_everywhere(api,key,ids,servers,api_factory):
         if not url or not token:
             raise ValueError("Panel unavailable")
         if server_id==key["server_id"]:
-            absent_on_panel(api,key,ids)
+            checked_rows=absent_on_panel(api,key,ids)
         else:
             other=api_factory(url=url,api_token=token)
             try:
                 absent_on_panel(other,key,())
             finally:
                 other.session.close()
+    return checked_rows
 
 
 def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clock=None):
@@ -173,10 +174,10 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
             try:
                 # The durable journal prevents concurrent renewal, removal,
                 # archive or repair. Never issue another add after uncertainty.
-                absent_everywhere(api,key,destination,servers,api_factory)
+                checked_rows=absent_everywhere(api,key,destination,servers,api_factory)
                 if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
                     raise ValueError("Expiry crossed")
-                current_routes=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))
+                current_routes=tuple(sorted(select_for_server(path,key["server_id"],checked_rows))) if dynamic else tuple(sorted(select_for_restore(path,key["server_id"],checked_rows,ids)))
                 if current_routes!=destination:
                     raise ValueError("Inbound policy changed")
                 with tx(path) as db:
@@ -210,8 +211,8 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
                     if not isinstance(reply,dict) or reply.get("success") is not True:
                         raise ValueError("Recovery not confirmed")
-                    verify_restored(api,key,destination,client,saved["used_bytes"])
-                    if dynamic and tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                    checked_rows=verify_restored(api,key,destination,client,saved["used_bytes"])
+                    if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live catalog changed during recovery")
                     if destination!=ids:
                         db.execute("DELETE FROM subscription_inbound_memberships WHERE subscription_id=? AND server_id=?",
