@@ -248,14 +248,14 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_numeric_input_keeps_step(self):
         await self.start()
         await self.enter("New","tariff_name")
-        for value in ("nan","inf","-1","oops"):
+        for value in ("nan","inf","-1","oops","1.001","100001"):
             await self.enter(value,"tariff_price")
             self.assertEqual(self.state.current,AddTariff.price.state)
         self.assertEqual(len(self.rows()),1)
 
     async def test_create_tariff_full_flow(self):
         await self.start()
-        for value,name in zip(("New","1.50","3","0","2","5"),
+        for value,name in zip(("New","1,50","3","0","2","5"),
             ("tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip","tariff_devices")):
             await self.enter(value,name)
         self.assertIsNone(self.state.current)
