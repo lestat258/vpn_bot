@@ -130,6 +130,10 @@ def render(path,key,*,db=None,use_default=False,**values):
             source=source.replace("Ключ №{key_id}","Ключ: {key_id}")
         if key=="text_auto_renew_success":
             source=source.replace("Подписка №{key_id} автоматически продлена!","Ключ {key_id} автоматически продлён!")
+        if key=="text_key_card":
+            source=source.replace("Лимит IP: {ip_limit}","Лимит устройств: {device_limit}")
+        if key=="text_trial_key":
+            source=source.replace("Лимит IP: 10","Лимит устройств: {device_limit}")
         validate(key,source)
         def sub(m):
             name=m.group(1)
