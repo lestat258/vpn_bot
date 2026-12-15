@@ -189,14 +189,11 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     ip_limit = tariff[5] if tariff else 3
     from manual_key_terms import effective_limits
     traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
-    if admin_view:
-        traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
-        device_data = None
-    else:
-        traffic, device_data = await asyncio.gather(
-            live_subscription_usage(DB_PATH, sub_id, user_id),
-            subscription_devices.registry(DB_PATH, sub_id, user_id))
-        traffic_text = usage_label(traffic)
+    traffic, device_data = await asyncio.gather(
+        live_subscription_usage(DB_PATH, sub_id, user_id),
+        subscription_devices.registry(DB_PATH, sub_id, user_id))
+    traffic_text = usage_label(traffic)
+    from tariff_device_limits import label as device_limit_label
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -246,7 +243,7 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
         end_date=expiry_label,remaining=remaining_label,traffic_used=traffic_text,
-        traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
+        traffic_limit=traffic_limit_str,device_limit=device_limit_label(device_data[0] if device_data is not None else None),balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
     if available and not admin_view:
         text += "\n📱 Устройства (занято мест): <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
