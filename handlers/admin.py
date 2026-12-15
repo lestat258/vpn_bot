@@ -135,8 +135,9 @@ async def admin_key_detail(callback: types.CallbackQuery):
     await callback.answer()
     from subscription_traffic import usage, usage_label
     traffic_text = usage_label(await usage(DB_PATH, sub_id, user_id))
-    from manual_key_terms import effective_limits, ip_limit_label
-    _, ip_limit = await asyncio.to_thread(effective_limits, DB_PATH, sub_id, tariff_traffic, tariff_ip)
+    from subscription_devices import registry
+    from tariff_device_limits import label
+    devices=await registry(DB_PATH,sub_id,user_id)
     from subscription_renewal import expiry_presentation
     try:
         current, expiry, remaining = expiry_presentation(end_date,path=DB_PATH,subscription_id=sub_id)
@@ -153,7 +154,7 @@ async def admin_key_detail(callback: types.CallbackQuery):
         f"📅 Создан: {display_date(start_date, 'Неизвестно')}\n"
         f"{term}"
         f"📊 Трафик: {traffic_text}\n"
-        f"🌐 Лимит IP: {ip_limit_label(ip_limit)}\n"
+        f"📱 Лимит устройств: {label(devices[0] if devices is not None else None)}\n"
     )
 
     from admin_key_removal import status as removal_status
@@ -193,8 +194,6 @@ async def admin_show_key(callback: types.CallbackQuery):
 
 
 def admin_issue_tariff(tariff_id):
-    from web_key_issue import selected_tariff
-    from web_key_issue import grant_context
     with closing(sqlite3.connect(DB_PATH)) as db:
         from tariff_device_limits import get
         from manual_key_terms import admin_tariff
@@ -291,7 +290,7 @@ async def admin_add_key_traffic(message: types.Message, state: FSMContext, *, ca
         await form_retry(message,state,"❌ Введите число от 0 до 1000000.",callback=callback)
         return
     await form_step(message,state,AdminAddKey.ip_limit,
-        "Введите лимит IP.\n0 — без ограничений.",callback=callback,traffic_gb=traffic_gb)
+        "Технический IP-лимит (отдельно от лимита устройств).\n0 — без ограничений.",callback=callback,traffic_gb=traffic_gb)
 
 
 @router.message(AdminAddKey.ip_limit)
