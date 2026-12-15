@@ -337,12 +337,12 @@ async def confirm_device_release(callback: types.CallbackQuery):
     data=await subscription_devices.registry(DB_PATH,sid,callback.from_user.id)
     device=subscription_devices.selected_device(data,did,stamp)
     if device is None:
-        await render_device_list(callback,sid,notice="Запись изменилась или недоступна.")
+        await render_device_list(callback,sid,notice="Устройство не найдено. Проверьте список.")
         return
     name=escape(subscription_devices.device_label(device)+" · "+subscription_devices.app_label(device["app"]))
     text=("Освободить место для нового устройства?\n\n<b>"+name+"</b>\n\n"
-          "Запись будет удалена из реестра. Уже сохранённый ключ не отзывается, "
-          "а при повторном обновлении подписки устройство может зарегистрироваться снова.")
+          "Сначала удалите подписку из VPN-приложения на этом устройстве. "
+          "Затем подтвердите освобождение места.")
     buttons=[
         [types.InlineKeyboardButton(text="Подтвердить",callback_data=f"hwconfirm_{sid}_{did}_{stamp}")],
         [types.InlineKeyboardButton(text="Отмена",callback_data=f"hwdevices_{sid}_0")]
@@ -360,7 +360,7 @@ async def release_device(callback: types.CallbackQuery):
     sid,did=int(raw_sid),int(raw_id)
     await callback.answer()
     result=await subscription_devices.remove(DB_PATH,sid,callback.from_user.id,did,stamp)
-    notice={"removed":"Место освобождено.",
+    notice={"removed":"Место освобождено. Можно добавить новое устройство.",
             "stale":"Запись изменилась или недоступна.",
             "unknown":"Результат не подтверждён. Проверьте обновлённый список."}[result]
     await render_device_list(callback,sid,notice=notice)
