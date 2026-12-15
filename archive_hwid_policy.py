@@ -77,6 +77,8 @@ def restored_limit(db,key,renewal_tariff,old_limit,*,payment_id=None):
 def stale_zero_snapshot(db,sid):
     # A recorded positive HWID change can never safely be replaced by an old
     # zero-limit active backup, even if the current global rollout is disabled.
+    if table(db,"issued_device_limits") and db.execute("SELECT 1 FROM issued_device_limits WHERE subscription_id=? AND device_limit>0",(sid,)).fetchone():
+        return True
     return table(db,"device_rollout_journal") and bool(db.execute(
         """SELECT 1 FROM device_rollout_journal WHERE subscription_id=?
            AND (old_limit>0 OR new_limit>0) LIMIT 1""",(sid,)).fetchone())
