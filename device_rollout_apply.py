@@ -13,7 +13,7 @@ from pathlib import Path
 import sqlite3
 
 from admin_key_edit import tx
-from device_migration import snapshot, stable, device_set, decision, fingerprint, production_allowed, prepare_limit
+from device_migration import snapshot, stable, device_set, decision, fingerprint, production_allowed, prepare_limit, LAB_PATH, LAB_PANEL
 from device_rollout_preview import STABLE_PATH, inventory
 from services.xui_client import XUIClient
 from subscription_renewal import renewal_lock
@@ -42,33 +42,36 @@ def same(before,after,*,changed=False,desired=5):
             and (device_set(data)<=device_set(d2) if changed else device_set(data)==device_set(d2)))
 
 
-def checked_plan(path,sid,owner,row,plan):
+def checked_plan(path,sid,owner,row,plan,*,lab=False):
     key,ids,identity,client,used,data=row
-    view={"id":sid,"owner":owner,"lab":False,
-          "production":production_allowed(path,identity[3]),
+    view={"id":sid,"owner":owner,"lab":lab and identity[3]==LAB_PANEL,
+          "production":not lab and production_allowed(path,identity[3]),
           "limit":data[0],"registered":sum(not d["blocked"] for d in data[1]),
           "decision":decision(data),"fingerprint":fingerprint(sid,owner,identity,ids,client,data)}
     if prepare_limit(view,str(plan["desired"]))!=plan:
         raise ValueError("Stale or ineligible plan")
 
 
-def apply_stable_plan(path,plan):
+def apply_plan(path,plan):
+    if Path(path).resolve()==LAB_PATH:
+        from device_migration import apply_lab_plan
+        return apply_lab_plan(path,plan)
     state,_=apply_one(path,plan["sid"],plan["owner"],plan=plan)
     return state
 
 
-def apply_one(path,sid,owner,*,read=snapshot,api_factory=XUIClient,plan=None):
+def apply_one(path,sid,owner,*,read=snapshot,api_factory=XUIClient,plan=None,lab=False):
     with renewal_lock(path,sid):
         before=read(path,sid,owner)
         key,ids,identity,client,used,data=before
         desired=5 if plan is None else plan["desired"]
         if plan is not None:
-            checked_plan(path,sid,owner,before,plan)
-        elif not identity[3].startswith("https://") or decision(data)!="candidate":
+            checked_plan(path,sid,owner,before,plan,lab=lab)
+        elif lab or not identity[3].startswith("https://") or decision(data)!="candidate":
             raise ValueError("Not a verified candidate")
         with tx(path) as db:
             ensure_journal(db)
-            if db.execute("SELECT 1 FROM device_rollout_journal WHERE state IN ('applying','review') LIMIT 1").fetchone():
+            if db.execute("SELECT 1 FROM device_rollout_journal WHERE subscription_id=? AND state IN ('applying','review')",(sid,)).fetchone():
                 raise ValueError("Unresolved rollout operation")
             from missing_key_restore import invalidate
             invalidate(db,sid)
@@ -79,8 +82,6 @@ def apply_one(path,sid,owner,*,read=snapshot,api_factory=XUIClient,plan=None):
             fresh=read(path,sid,owner)
             if not same(before,fresh) or (plan is None and decision(fresh[-1])!="candidate"):
                 raise ValueError("Registry changed")
-            if plan is not None:
-                checked_plan(path,sid,owner,fresh,plan)
             api=api_factory(url=identity[3],api_token=identity[4])
             try:
                 # Single native request. Even if the response is lost,
