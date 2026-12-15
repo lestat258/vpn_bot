@@ -14,6 +14,7 @@ import sqlite3
 from device_migration import preview
 from manual_key_terms import is_admin_tariff
 from tariff_visibility import special
+from tariff_device_limits import issued_unlimited
 
 STABLE_PATH=Path("/var/lib/vpn4us/data/data.db")
 
@@ -29,7 +30,7 @@ def inventory(path):
             scope=special(db,tariff)
             if name is None:
                 status="held"
-            elif is_admin_tariff(name) or (scope and scope[0]=="manual"):
+            elif is_admin_tariff(name) or (scope and scope[0]=="manual") or issued_unlimited(db,sid):
                 status="exempt"
             else:
                 status=None
