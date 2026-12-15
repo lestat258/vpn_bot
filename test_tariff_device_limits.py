@@ -74,3 +74,15 @@ class TermsTests(unittest.IsolatedAsyncioTestCase):
         for v in (None,False,True,"",101,-1,"5.0","-1",5.5,"1e2"):
             with self.assertRaises(ValueError):
                 d.validate(v)
+
+    def test_same_default_for_paid_and_manual_issue(self):
+        self.assertEqual(d.read(self.path,1),5)
+        self.assertEqual(d.read(self.path,1,manual=True),5)
+        self.assertEqual(prepare(self.path,42,1,"/skip","/skip","/skip",devices="/skip")[2],(30,0.0,3,5))
+        self.assertEqual(d.read(self.path,2),0)
+        tid=create_tariff(self.path,"Gift",100,30,0,3,scope="manual")
+        self.assertEqual(d.read(self.path,tid,manual=True),5)
+        self.assertEqual(prepare(self.path,42,tid,"/skip","/skip","/skip",devices="/skip")[2][-1],5)
+        with sqlite3.connect(self.path) as db:
+            d.put(db,1,0)
+        self.assertEqual(prepare(self.path,42,1,"/skip","/skip","/skip",devices="/skip")[2][-1],0)
