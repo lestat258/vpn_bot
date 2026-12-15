@@ -30,8 +30,12 @@ class RolloutApplyTests(unittest.TestCase):
                 if wanted=="review":
                     factory=Mock()
                     with self.assertRaises(ValueError):
-                        r.apply_one(path,2,11,read=Mock(return_value=record()),api_factory=factory)
+                        r.apply_one(path,1,11,read=Mock(return_value=record()),api_factory=factory)
                     factory.assert_not_called()
+                    # A review for one subscription must not block other keys.
+                    other=lambda row: ({"id":2},*row[1:])
+                    self.assertEqual(r.apply_one(path,2,11,read=Mock(side_effect=[
+                        other(record()),other(record()),other(record(5))]),api_factory=Mock(return_value=Mock())),("done",1))
 
     def test_rollout_invalidates_obsolete_snapshot_before_remote_write(self):
         with tempfile.TemporaryDirectory() as tmp:
