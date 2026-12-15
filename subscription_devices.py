@@ -163,7 +163,7 @@ def device_label(device):
 
 
 def device_button(device, number):
-    return f"Освободить место {number}: {device_label(device)[:24]}"
+    return f"Освободить {number}: {device_label(device)[:22]} · {app_label(device['app']).split(chr(32),1)[0][:18]}"
 
 
 def date_label(value):
