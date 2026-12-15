@@ -236,19 +236,33 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.one()
         self.assertFalse(self.posts())
 
-    def test_hwid_registry_retained_without_delete(self):
+    def test_expired_limited_key_is_archived_and_restored_with_same_limit(self):
+        self.client["limitHwid"]=1
+        self.test_archive_and_paid_restore_roundtrip()
+        self.assertEqual(self.client["limitHwid"],1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(json.loads(db.execute("SELECT client_json FROM expired_key_archives").fetchone()[0])["limitHwid"],1)
+
+    def test_five_device_key_archived_and_renewed(self):
         self.client["limitHwid"]=5
-        report=run_cycle(self.path,self.factory,apply=True,clock=lambda:NOW)
-        self.assertEqual(report["counts"],{"HWID_REGISTRY_RETAINED":1})
-        self.assertFalse(self.posts())
-        self.assertIsNone(state_for(self.path,1))
+        self.test_archive_and_paid_restore_roundtrip()
         self.assertEqual(self.client["limitHwid"],5)
-        self.assertFalse(self.client["enable"])
+
+    def test_active_limited_key_not_captured_as_restorable_snapshot(self):
+        from expired_key_archive import read_snapshot
+        from admin_key_removal import target
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            key,ids=target(db,1,10)
+        self.client.update(limitHwid=5,enable=True)
+        with self.assertRaises(ValueError):
+            read_snapshot(self.api,key,ids,(0,0),0,self.old,enabled=True)
+        self.assertFalse(self.posts())
 
     def test_conflict_or_special_settings_protected(self):
-        self.client["limitHwid"]=1
+        self.client["reset"]=1
         with self.assertRaises(ValueError):self.one()
-        self.client["limitHwid"]=0
+        self.client["reset"]=0
         self.client["enable"]=True
         with self.assertRaises(ValueError):self.one()
         self.client["enable"]=False
