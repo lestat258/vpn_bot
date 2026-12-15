@@ -24,7 +24,6 @@ class AdminAddKey(StatesGroup):
     tariff_id = State()
     days = State()
     traffic = State()
-    ip_limit = State()
     device_limit = State()
     confirm = State()
 
