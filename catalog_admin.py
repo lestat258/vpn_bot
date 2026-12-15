@@ -92,7 +92,7 @@ def tariff_values(name, price, days, traffic, ip):
     return name, price, days, traffic, ip
 
 
-def create_tariff(path, name, price, days, traffic, ip, *, scope="public"):
+def create_tariff(path, name, price, days, traffic, ip, *, scope="public", device_limit=None):
     values = tariff_values(name, price, days, traffic, ip)
     visibility.validate(scope,values[1])
     with catalog_transaction(path) as db:
@@ -100,10 +100,13 @@ def create_tariff(path, name, price, days, traffic, ip, *, scope="public"):
             VALUES(?,?,?,?,?,?)""", (*values,int(scope=="public"))).lastrowid
         if scope!="public":
             visibility.save_special(db,tariff_id,scope,True)
+        if device_limit is not None:
+            from tariff_device_limits import put
+            put(db,tariff_id,device_limit)
         return tariff_id
 
 
-def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None, scope=None):
+def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None, scope=None, device_limit=None, expected_device_limit=None):
     if type(tariff_id) is not int or tariff_id <= 0 or not isinstance(expected, (list, tuple)) or len(expected) not in (7,8):
         raise CatalogConflict("Откройте тариф заново.")
     if type(expected[0]) is not int or expected[0] != tariff_id:
@@ -120,6 +123,11 @@ def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, 
         old_scope, old_active = visibility.state(db,tariff_id,row[6])
         if len(expected)==7 and (old_scope!="public" or scope is not None):
             raise CatalogConflict("Настройте доступность тарифа в веб-админке.")
+        if device_limit is not None:
+            from tariff_device_limits import get,put,validate
+            if validate(expected_device_limit)!=get(db,tariff_id,manual=old_scope=="manual"):
+                raise CatalogConflict("Лимит устройств изменён. Откройте тариф заново.")
+            put(db,tariff_id,device_limit)
         scope=old_scope if scope is None else scope
         visibility.validate(scope,values[1])
         visibility.check_scope_change(db,tariff_id,old_scope,scope)
