@@ -90,12 +90,12 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         nav._save((100,42),7,"text")
         self.set_buttons("admin_add_tariff","admin_edit_tariff","edittext_text_faq")
         self.env=load_functions("handlers/admin.py",{
-            "admin_add_tariff_start","tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip",
+            "admin_add_tariff_start","tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip","tariff_devices",
             "tariff_number","admin_edit_tariff_select","admin_edit_tariff_start","edit_tariff_field",
-            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_skip",
+            "edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_devices","edit_tariff_skip",
             "edit_text_start","edit_text_save","edit_text_skip","admin_add_server_start","server_name","panel_url","server_url","server_token",
             "send_message_from_user_card","send_message_process","admin_issue_tariff","admin_issue_owner",
-            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip","admin_key_skip",
+            "admin_add_key_for_user","admin_add_key_tariff","admin_add_key_days","admin_add_key_traffic","admin_add_key_ip","admin_add_key_devices","admin_key_skip",
             "admin_edit_key_terms_start","admin_edit_key_terms_days","admin_edit_key_terms_traffic","admin_edit_key_terms_ip",
             "admin_renew_target","admin_extend_key_start","admin_extend_key_process","admin_apply_key_operation"},
             dict(types=SimpleNamespace(CallbackQuery=object,Message=object,
@@ -255,8 +255,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_create_tariff_full_flow(self):
         await self.start()
-        for value,name in zip(("New","1.50","3","0","2"),
-            ("tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip")):
+        for value,name in zip(("New","1.50","3","0","2","5"),
+            ("tariff_name","tariff_price","tariff_days","tariff_traffic","tariff_ip","tariff_devices")):
             await self.enter(value,name)
         self.assertIsNone(self.state.current)
         self.assertEqual(self.rows()[1],(2,"New",1.5,3,0.0,2,1))
@@ -278,7 +278,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
         self.assertEqual(self.state.current,EditTariff.price.state)
         await self.enter("90","edit_tariff_price")
-        for _ in range(3):
+        for _ in range(4):
             self.callback.data=self.state.data[form.SKIP_TOKEN]
             await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
         self.assertIsNone(self.state.current)
@@ -289,6 +289,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         for name in ("edit_tariff_name","edit_tariff_price","edit_tariff_days","edit_tariff_traffic"):
             await self.enter("/skip",name)
         await self.enter("7","edit_tariff_ip_limit")
+        await self.enter("/skip","edit_tariff_devices")
         self.assertEqual(self.rows(),[(1,"Existing",150.0,30,0.0,7,1)])
         self.assertIsNone(self.state.current)
 
@@ -299,6 +300,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.db)) as db,db:
             db.execute("UPDATE tariffs SET price_rub=200 WHERE id=1")
         await self.enter("7","edit_tariff_ip_limit")
+        await self.enter("/skip","edit_tariff_devices")
         self.assertEqual(self.rows()[0][2],200.0)
         self.assertEqual(self.rows()[0][5],3)
         self.assertIsNone(self.state.current)
@@ -528,7 +530,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_edit_tariff_card_accumulates_input_skip_retry_and_back(self):
         await self.edit()
         card=form.render_screen.await_args.args[1]
-        self.assertIn("Шаг 1 из 5",card)
+        self.assertIn("Шаг 1 из 6",card)
         self.assertIn("Название: —",card)
         self.assertIn("Текущее значение: Existing",card)
         await self.enter("Новый <тариф>","edit_tariff_name")
@@ -539,7 +541,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
         card=form.render_screen.await_args.args[1]
         self.assertIn("Цена: 150.00 ₽",card)
-        self.assertIn("Шаг 3 из 5",card)
+        self.assertIn("Шаг 3 из 6",card)
         await self.enter("bad","edit_tariff_days")
         card=form.render_command.await_args.args[1]
         self.assertIn("Цена: 150.00 ₽",card)
@@ -554,7 +556,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.enter("45","edit_tariff_days")
         self.assertIn("Дней: 45",form.render_command.await_args.args[1])
         self.assertEqual(self.rows()[0][3],30)
-        for _ in range(2):
+        for _ in range(3):
             self.callback.data=self.state.data[form.SKIP_TOKEN]
             await self.call(self.callback,lambda event,data:self.env["edit_tariff_skip"](event,self.state))
         self.assertEqual(self.rows()[0],(1,"Новый <тариф>",150.0,45,0.0,3,1))
@@ -562,7 +564,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_add_tariff_card_accumulates_values_without_writing_until_end(self):
         await self.start()
-        self.assertIn("Шаг 1 из 5",form.render_screen.await_args.args[1])
+        self.assertIn("Шаг 1 из 6",form.render_screen.await_args.args[1])
         await self.enter("New","tariff_name")
         self.assertIn("Название: New",form.render_command.await_args.args[1])
         await self.enter("25.5","tariff_price")
@@ -572,8 +574,10 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Трафик: ∞ ГБ",form.render_command.await_args.args[1])
         self.assertEqual(len(self.rows()),1)
         await self.enter("0","tariff_ip")
+        self.assertEqual(len(self.rows()),1)
+        await self.enter("5","tariff_devices")
         self.assertEqual(self.rows()[1],(2,"New",25.5,3,0.0,0,1))
-        self.assertIn("IP: Без ограничений",form.render_command.await_args.args[1])
+        self.assertIn("Устройства: 5",form.render_command.await_args.args[1])
 
     async def test_add_tariff_back_revises_price(self):
         await self.start()
@@ -583,7 +587,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.current,AddTariff.price.state)
         self.assertEqual(self.state.data["name"],"New")
         await self.enter("20","tariff_price")
-        for value,name in (("3","tariff_days"),("0","tariff_traffic"),("2","tariff_ip")):
+        for value,name in (("3","tariff_days"),("0","tariff_traffic"),("2","tariff_ip"),("5","tariff_devices")):
             await self.enter(value,name)
         self.assertEqual(self.rows()[1],(2,"New",20.0,3,0.0,2,1))
 
@@ -605,7 +609,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.press_previous()
         self.assertEqual(self.state.current,EditTariff.price.state)
         await self.enter("90","edit_tariff_price")
-        for name in ("edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit"):
+        for name in ("edit_tariff_days","edit_tariff_traffic","edit_tariff_ip_limit","edit_tariff_devices"):
             await self.enter("/skip",name)
         self.assertEqual(self.rows()[0][2],90.0)
 
@@ -628,6 +632,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         await self.enter("/skip","admin_add_key_days")
         await self.enter("/skip","admin_add_key_traffic")
         await self.enter("/skip","admin_add_key_ip")
+        await self.enter("/skip","admin_add_key_devices")
 
     async def apply_key(self):
         await self.key_callback(self.state.data[form.CONFIRM_TOKEN],"admin_apply_key_operation")
@@ -686,7 +691,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
     async def test_key_card_and_skip_buttons_preserve_tariff_values(self):
         await self.choose_issue()
         card=form.render_screen.await_args.args[1]
-        self.assertIn("Шаг 1 из 3",card)
+        self.assertIn("Шаг 1 из 4",card)
         self.assertIn("Срок: —",card)
         self.assertIn("Значение тарифа: 30 дн.",card)
         old=self.state.data[form.SKIP_TOKEN]
@@ -702,6 +707,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ранее введено: 20 ГБ",form.render_screen.await_args.args[1])
         await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
         self.assertEqual(self.state.data["traffic_gb"],0)
+        await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
+        self.assertEqual(self.state.current,AdminAddKey.device_limit.state)
         await self.key_callback(self.state.data[form.SKIP_TOKEN],"admin_key_skip")
         self.assertEqual(self.state.current,AdminAddKey.confirm.state)
         self.assertNotIn("/skip",form.render_screen.await_args.args[1])
@@ -745,7 +752,7 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
         token=self.state.data[form.CONFIRM_TOKEN]
         await self.apply_key()
         self.vpn.create_subscription.assert_awaited_once_with(telegram_id=43,tariff_id=1,days=30,
-            traffic_gb=0.0,ip_limit=3,allow_additional_key=True,manual_issue=True)
+            traffic_gb=0.0,ip_limit=3,allow_additional_key=True,manual_issue=True,device_limit=0)
         self.bot.send_message.assert_awaited_once()
         self.assertEqual(self.bot.send_message.await_args.kwargs["chat_id"],43)
         self.assertIsNone(self.state.current)
@@ -754,6 +761,8 @@ class AdminFormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_issue_back_to_days_then_tariff_selection(self):
         await self.issue_confirmation()
+        await self.press_previous()
+        self.assertEqual(self.state.current,AdminAddKey.device_limit.state)
         await self.press_previous()
         self.assertEqual(self.state.current,AdminAddKey.ip_limit.state)
         await self.press_previous()
