@@ -1,8 +1,8 @@
 """Tariff device defaults, independent of the existing IP enforcement.
 
 Explicit tariff values are effective for newly issued keys only. Legacy
-customer tariffs inherit the staged five-device policy; manual tariffs
-inherit unlimited. Existing keys are always read from the panel.
+ordinary tariffs inherit the same default regardless of issuance method;
+only Admin Tariff inherits unlimited. Existing keys are always read from the panel.
 """
 import sqlite3
 from contextlib import closing
@@ -39,7 +39,11 @@ def get(db,tid,*,manual=False):
         row=db.execute("SELECT device_limit FROM tariff_device_limits WHERE tariff_id=?",(tid,)).fetchone()
         if row:
             return validate(row[0])
-    return default_limit(db,manual=manual)
+    from manual_key_terms import is_admin_tariff
+    row=db.execute("SELECT name FROM tariffs WHERE id=?",(tid,)).fetchone()
+    if row is None:
+        raise ValueError("Тариф не найден.")
+    return default_limit(db,manual=is_admin_tariff(row[0]))
 
 
 def put(db,tid,value):
