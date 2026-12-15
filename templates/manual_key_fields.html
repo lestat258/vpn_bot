@@ -11,7 +11,12 @@
 </div>
 {{ term_field("days","Срок действия, дней","0 — бессрочно; Пропустить — срок тарифа",20,values|default({}),"col-md-6","По тарифу") }}
 {{ term_field("traffic_gb","Трафик, ГБ","0 — безлимит; Пропустить — лимит тарифа",30,values|default({}),"col-md-6","По тарифу") }}
-{{ term_field("ip_limit","Лимит IP","0 — без ограничений; Пропустить — лимит тарифа",20,values|default({}),"col-md-6","По тарифу") }}
+{% if device_fields|default(false) %}
+{{ term_field("device_limit","Лимит устройств","0 — без ограничения; Пропустить — лимит тарифа (0–100)",20,values|default({}),"col-md-6","По тарифу") }}
+<details class="col-12"><summary>Дополнительные сетевые настройки</summary>
+{{ term_field("ip_limit","Технический лимит IP","0 — без ограничения; По тарифу — прежнее сетевое правило",20,{"ip_limit":(values|default({})).get("ip_limit") or "/skip"},"col-md-6","По тарифу") }}
+</details>
+{% else %}{{ term_field("ip_limit","Технический лимит IP","0 — без ограничений; Пропустить — лимит тарифа",20,values|default({}),"col-md-6","По тарифу") }}{% endif %}
 <div class="col-12">
     <button type="submit" class="btn btn-primary w-100">Проверить и подтвердить выдачу</button>
 </div>
