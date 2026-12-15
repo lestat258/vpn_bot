@@ -121,8 +121,8 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     for field in ("totalGB","limitIp","reset","limitHwid"):
         if type(client[field]) is not int or client[field]<0:
             raise ValueError("Archived limits invalid")
-    if client["reset"]!=0 or client["limitHwid"]!=0:
-        raise ValueError("Custom quota requires review")
+    if client["reset"]!=0 or (enabled and client["limitHwid"]!=0):
+        raise ValueError("Custom quota or active HWID recovery requires review")
     client_options(client)
     for field in ("flow","security","comment"):
         if not isinstance(client[field],str):
