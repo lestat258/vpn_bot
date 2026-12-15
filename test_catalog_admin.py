@@ -35,6 +35,18 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(list_tariffs(self.path,editable=True,active_only=True))
         self.assertEqual(tariff_snapshot(self.path,1)[6],0)
 
+    def test_same_field_rules_and_decimal_comma(self):
+        from catalog_admin import tariff_field
+        self.assertEqual(tariff_field("price","120,25"),120.25)
+        self.assertEqual(tariff_field("traffic","1,5"),1.5)
+        for field,value in (("price","1.001"),("price","100001"),("days","36501"),
+                            ("days","0"),("ip","100001"),("traffic","0.000000000001"),
+                            ("name","Admin Tariff")):
+            with self.subTest(field=field,value=value),self.assertRaises(ValueError):
+                tariff_field(field,value)
+        tid=create_tariff(self.path,"Week","120,25","7","1,5","3")
+        self.assertEqual(self.row(tid),(tid,"Week",120.25,7,1.5,3,1))
+
     def test_create_and_update(self):
         tid=create_tariff(self.path," Week ",120.25,7,0,0)
         self.assertEqual(self.row(tid),(tid,"Week",120.25,7,0,0,1))
