@@ -46,7 +46,7 @@ HISTORY = "admin_form_history"
 BACK_TOKEN = "admin_form_back"
 SKIP_TOKEN = "admin_form_skip_token"
 TARIFF_SKIP_STATES = {s.state for s in EditTariff.__all_states__ if s.state != SELECT}
-KEY_ISSUE_STATES = {AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state}
+KEY_ISSUE_STATES = {AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.device_limit.state}
 KEY_EDIT_STATES = {AdminEditKeyTerms.days.state,AdminEditKeyTerms.traffic.state,AdminEditKeyTerms.ip_limit.state}
 KEY_SKIP_STATES = KEY_ISSUE_STATES | KEY_EDIT_STATES
 SERVER_INPUT_STATES = {s.state for s in AddServer.__all_states__}
@@ -57,10 +57,10 @@ STATES = {s.state:s for group in (AddTariff,EditTariff,EditText,AddServer,SendMe
           for s in group.__all_states__}
 INPUT_FIELDS = {
     s.state:k for group,keys in (
-        (AddTariff,("name","price","days","traffic","ip_limit")),
-        (EditTariff,("tariff_id","name","price","days","traffic","ip_limit")),
+        (AddTariff,("name","price","days","traffic","ip_limit","device_limit")),
+        (EditTariff,("tariff_id","name","price","days","traffic","ip_limit","device_limit")),
         (AddServer,("name","url")),
-        (AdminAddKey,("user_id","tariff_id","days","traffic_gb","ip_limit")),
+        (AdminAddKey,("user_id","tariff_id","days","traffic_gb","device_limit")),
         (AdminExtendKey,("days",)),
         (AdminEditKeyTerms,("days","traffic_gb","ip_limit")),
         (AdminDeposit,("amount",)),
@@ -74,7 +74,8 @@ TARIFF_FIELDS = (
     ("price","💰 Цена"),
     ("days","📅 Дней"),
     ("traffic","📊 Трафик"),
-    ("ip_limit","📱 IP"),
+    ("ip_limit","Технический IP"),
+    ("device_limit","📱 Устройства"),
 )
 TARIFF_INPUT_STATES={s.state for s in AddTariff.__all_states__}|TARIFF_SKIP_STATES
 
@@ -89,12 +90,13 @@ def tariff_field_display(field,value):
         return str(value)
     if field=="traffic":
         return f"{value:g} ГБ" if value else "∞ ГБ"
-    if field=="ip_limit":
+    if field in ("ip_limit","device_limit"):
         return str(value) if value else "Без ограничений"
     raise ValueError("Unknown tariff field")
 
 
-KEY_FIELDS=(("days","Срок"),("traffic_gb","Трафик"),("ip_limit","Лимит IP"))
+KEY_FIELDS=(("days","Срок"),("traffic_gb","Трафик"),("ip_limit","Технический IP"))
+ISSUE_FIELDS=KEY_FIELDS[:2]+(("device_limit","Лимит устройств"),)
 
 
 def key_field_display(field,value,*,editing=False,original_date=None):
@@ -111,7 +113,8 @@ def key_form_text(current,fields,prompt,error=None):
     from date_display import display_date
     editing=current in KEY_EDIT_STATES
     active=INPUT_FIELDS[current]
-    index=next(i for i,(key,_) in enumerate(KEY_FIELDS) if key==active)
+    field_defs=KEY_FIELDS if editing else ISSUE_FIELDS
+    index=next(i for i,(key,_) in enumerate(field_defs) if key==active)
     if editing:
         snap=fields["snapshot"]
         date="Бессрочно" if not snap["end"] else display_date(snap["end"],with_time=True)
@@ -121,12 +124,12 @@ def key_form_text(current,fields,prompt,error=None):
     else:
         date=None
         tariff=fields["tariff"]
-        defaults=tariff[3:6]
+        defaults=(tariff[3],tariff[4],tariff[6])
         lines=["<b>Выдача нового ключа</b>",f"Шаг {index+1} из 3","",
                f"Пользователь: {fields['user_id']}","Тариф: "+escape(str(tariff[1]))]
     def shown(key,value):
         return key_field_display(key,value,editing=editing,original_date=date)
-    for i,(key,label) in enumerate(KEY_FIELDS):
+    for i,(key,label) in enumerate(field_defs):
         lines.append(f"{label}: "+(shown(key,fields[key]) if i<index and key in fields else "—"))
     lines.append("")
     if error:
@@ -176,7 +179,8 @@ def form_text(current,fields,prompt,*,error=None):
     if active in fields:
         lines.append(f"Ранее введено: {tariff_field_display(active,fields[active])}")
     if old is not None:
-        lines.append(f"Текущее значение: {tariff_field_display(active,old[index+1])}")
+        previous = fields["old_device_limit"] if active=="device_limit" else old[index+1]
+        lines.append(f"Текущее значение: {tariff_field_display(active,previous)}")
     lines.append(prompt)
     return "\n".join(lines)
 
@@ -420,7 +424,7 @@ class AdminFormNavigation(BaseMiddleware):
             await retry(event, state, "❌ Отправьте текст.")
             await clean_form_input(event)
             return
-        if text.startswith("/") and not (text == "/skip" and (current.startswith(("EditTariff:","AdminEditKeyTerms:")) or current in (AdminAddKey.days.state,AdminAddKey.traffic.state,AdminAddKey.ip_limit.state))):
+        if text.startswith("/") and not (text == "/skip" and (current.startswith(("EditTariff:","AdminEditKeyTerms:")) or current in KEY_ISSUE_STATES)):
             await retry(event, state, "❌ Команда не относится к этой форме.")
             await clean_form_input(event)
             return

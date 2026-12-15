@@ -4,6 +4,7 @@ Only dedicated monitor and retention-observation tables are written. No retries 
 delivery. CPU uses counters over the interval, not a momentary sample.
 """
 import asyncio
+from notification_manager import deliver_once
 import logging
 import math
 import time
@@ -170,13 +171,8 @@ async def deliver(path, *, sender=None, max_events=10):
         recipient,event=claimed
         from monitoring_view import notice_message
         message=notice_message(event)
-        try:
-            await asyncio.wait_for((sender or send)(recipient,message),20)
-        except Exception as exc:
-            LOG.warning("Monitor notification not confirmed: %s",type(exc).__name__)
-            state="unconfirmed"
-        else:
-            state="sent"
+        state=await deliver_once(lambda: (sender or send)(recipient,message),
+                                 timeout=20,logger=LOG,label="Monitor notification")
         await asyncio.to_thread(finish_event,path,event["id"],state)
 
 

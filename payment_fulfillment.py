@@ -37,7 +37,14 @@ def _load_payment(db_path, payment_id):
                 AND t.telegram_id=p.telegram_id AND t.tariff_id=p.tariff_id
              WHERE p.payment_id=? AND p.tariff_id>0
         ''', (payment_id,)).fetchone()
-        return dict(row) if row else None
+        result=dict(row) if row else None
+        if result is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkout_device_limits'").fetchone():
+            cap=db.execute("SELECT d.device_limit FROM checkout_device_limits d JOIN checkout_terms t USING(checkout_id) WHERE t.payment_id=? AND t.telegram_id=? AND t.tariff_id=?",
+                (payment_id,result["telegram_id"],result["tariff_id"])).fetchone()
+            if cap and cap[0] is not None:
+                from tariff_device_limits import validate
+                result["device_limit"]=validate(cap[0])
+        return result
 
 
 def _owned_subscription(db_path, sub_id, telegram_id):
@@ -203,7 +210,8 @@ async def _execute_order(db_path, vpn_api, payment_id, owner, tariff_id, terms, 
     if sid is None:
         result = await vpn_api.create_subscription(
             telegram_id=owner, tariff_id=tariff_id, days=days, traffic_gb=terms["traffic_gb"],
-            ip_limit=terms["ip_limit"], allow_additional_key=metadata.get("action")=="new_key")
+            ip_limit=terms["ip_limit"], allow_additional_key=metadata.get("action")=="new_key",
+            **({"device_limit":terms["device_limit"]} if "device_limit" in terms else {}))
     else:
         from expired_key_restore import state_for
         if await asyncio.to_thread(state_for, db_path, sid) == "archived":

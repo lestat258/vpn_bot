@@ -409,75 +409,26 @@ async def admin_broadcast_promo_menu(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("broadcast_promo_"))
-async def broadcast_promo_confirm(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
+async def broadcast_promo_confirm(callback: types.CallbackQuery, state: FSMContext):
+    if not private_admin(callback, ADMIN_ID) or not callback_is_current(callback):
+        await callback.answer("Откройте актуальное меню", show_alert=True)
         return
-
-    code = callback.data.replace("broadcast_promo_", "")
-
-    logging.info(f"🔍 Выбран промокод: {code}")
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    from promo_broadcast_menu import ELIGIBLE
-    c.execute("SELECT code, discount_percent, valid_until FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
-    promo = c.fetchone()
-    conn.close()
-
+    if await state.get_state() is not None:
+        await callback.answer("Сначала завершите текущую форму.", show_alert=True)
+        return
+    from promo_broadcast_menu import available_promos
+    from admin_broadcast_flow import select
+    import time
+    code = callback.data.removeprefix("broadcast_promo_")
+    promos = await asyncio.to_thread(available_promos, DB_PATH)
+    promo = next((p for p in promos if p[0].casefold() == code.casefold()), None)
     if not promo:
-        await callback.answer("❌ Промокод не найден", show_alert=True)
+        await callback.answer("Промокод недоступен", show_alert=True)
         return
-
-    code, discount, valid_until = promo
-    valid_text = display_date(valid_until, "бессрочно")
-
-    text = f"📢 <b>Отправить промокод?</b>\n\n"
-    text += f"🏷️ {code} ({discount}%)\n"
-    text += f"📅 Действует до: {valid_text}\n\n"
-    text += "Сообщение будет отправлено всем пользователям."
-
-    kb = types.InlineKeyboardMarkup(inline_keyboard=[
-        [types.InlineKeyboardButton(text="✅ Отправить", callback_data=f"confirm_send_{code}")],
-        [types.InlineKeyboardButton(text="❌ Отмена", callback_data="admin_broadcast_promo")]
-    ])
-
-    await render_screen(callback.message,text, reply_markup=kb, parse_mode="HTML")
+    code, discount, _ = promo
+    message = (f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{escape(code)}</b> — скидка {discount}%"
+               "\n\n💡 Введите код в разделе «🎫 Промокоды»")
     await callback.answer()
-
-@router.callback_query(F.data.startswith("confirm_send_"))
-async def confirm_send_handler(callback: types.CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("⛔ Доступ запрещён")
-        return
-
-    code = callback.data.replace("confirm_send_", "")
-
-    logging.info(f"✅ Подтверждена отправка: {code}")
-
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    from promo_broadcast_menu import ELIGIBLE
-    c.execute("SELECT code, discount_percent FROM promocodes WHERE upper(code) = upper(?) AND "+ELIGIBLE, (code,))
-    promo = c.fetchone()
-    conn.close()
-
-    if not promo:
-        await callback.answer("❌ Промокод не найден", show_alert=True)
-        return
-
-    code, discount = promo
-
-    message = f"🎉 <b>Новый промокод!</b>\n\n🏷️ <b>{code}</b> — скидка {discount}%\n\n💡 Введите код в разделе «🎫 Промокоды»"
-
-    await render_screen(callback.message,"⏳ Отправка...", parse_mode="HTML")
-
-    from broadcast import send_broadcast_with_text
-    sent = await send_broadcast_with_text(message)
-
-    await render_screen(callback.message,
-        f"✅ <b>Готово!</b>\n\n📨 Отправлено: {sent} пользователям\n🏷️ Промокод: {code}",
-        reply_markup=get_back_keyboard("admin_broadcast_promo"),
-        parse_mode="HTML"
-    )
-    await callback.answer()
+    await state.set_data({"message":message,"photo":None,"button":None,
+                          "started":time.monotonic(),"due_at":None})
+    await select(callback,state,"all")

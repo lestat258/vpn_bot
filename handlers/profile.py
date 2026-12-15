@@ -189,14 +189,11 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     ip_limit = tariff[5] if tariff else 3
     from manual_key_terms import effective_limits
     traffic_limit, ip_limit = effective_limits(DB_PATH, sub_id, traffic_limit, ip_limit)
-    if admin_view:
-        traffic_text = usage_label(await live_subscription_usage(DB_PATH, sub_id, user_id))
-        device_data = None
-    else:
-        traffic, device_data = await asyncio.gather(
-            live_subscription_usage(DB_PATH, sub_id, user_id),
-            subscription_devices.registry(DB_PATH, sub_id, user_id))
-        traffic_text = usage_label(traffic)
+    traffic, device_data = await asyncio.gather(
+        live_subscription_usage(DB_PATH, sub_id, user_id),
+        subscription_devices.registry(DB_PATH, sub_id, user_id))
+    traffic_text = usage_label(traffic)
+    from tariff_device_limits import label as device_limit_label
     traffic_limit_str = f"{traffic_limit:.0f} ГБ" if traffic_limit > 0 else "∞"
 
     # Never query the shared panel or invent a link from an unrelated server.
@@ -246,10 +243,10 @@ async def render_key_detail(callback: types.CallbackQuery, sub_id: int, *, admin
     text=render(DB_PATH,"text_key_card",tariff=tariff_name,key_name_line=Fragment(key_name_line),
         created_date=display_date(start_date,"Неизвестно"),status_label=status_label,
         end_date=expiry_label,remaining=remaining_label,traffic_used=traffic_text,
-        traffic_limit=traffic_limit_str,ip_limit="∞" if ip_limit == 0 else ip_limit,balance=f"{user_balance:.2f}",
+        traffic_limit=traffic_limit_str,device_limit=device_limit_label(device_data[0] if device_data is not None else None),balance=f"{user_balance:.2f}",
         auto_renew=auto_renew_text,subscription_url=link)
     if available and not admin_view:
-        text += "\n📱 Устройства: <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
+        text += "\n📱 Устройства (занято мест): <b>" + escape(subscription_devices.summary(device_data)) + "</b>"
 
     message = callback.message
     if has_link:
@@ -337,12 +334,12 @@ async def confirm_device_release(callback: types.CallbackQuery):
     data=await subscription_devices.registry(DB_PATH,sid,callback.from_user.id)
     device=subscription_devices.selected_device(data,did,stamp)
     if device is None:
-        await render_device_list(callback,sid,notice="Запись изменилась или недоступна.")
+        await render_device_list(callback,sid,notice="Устройство не найдено. Проверьте список.")
         return
     name=escape(subscription_devices.device_label(device)+" · "+subscription_devices.app_label(device["app"]))
     text=("Освободить место для нового устройства?\n\n<b>"+name+"</b>\n\n"
-          "Запись будет удалена из реестра. Уже сохранённый ключ не отзывается, "
-          "а при повторном обновлении подписки устройство может зарегистрироваться снова.")
+          "Сначала удалите подписку из VPN-приложения на этом устройстве. "
+          "Затем подтвердите освобождение места.")
     buttons=[
         [types.InlineKeyboardButton(text="Подтвердить",callback_data=f"hwconfirm_{sid}_{did}_{stamp}")],
         [types.InlineKeyboardButton(text="Отмена",callback_data=f"hwdevices_{sid}_0")]
@@ -360,7 +357,7 @@ async def release_device(callback: types.CallbackQuery):
     sid,did=int(raw_sid),int(raw_id)
     await callback.answer()
     result=await subscription_devices.remove(DB_PATH,sid,callback.from_user.id,did,stamp)
-    notice={"removed":"Место освобождено.",
+    notice={"removed":"Место освобождено. Можно добавить новое устройство.",
             "stale":"Запись изменилась или недоступна.",
             "unknown":"Результат не подтверждён. Проверьте обновлённый список."}[result]
     await render_device_list(callback,sid,notice=notice)

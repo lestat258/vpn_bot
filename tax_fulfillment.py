@@ -288,13 +288,16 @@ def auto_receipt_enabled(path):
     return not (row and row[0] == "off")
 
 
-async def notify(user_id, url):
+def receipt_text(path,url):
     from html import escape
-    from payment_fulfillment import _telegram_notify
     from customer_texts import render, Fragment
-    await _telegram_notify(user_id,render(DB_PATH,"text_receipt",
-                           receipt_link=Fragment('<a href="'+escape(url,quote=True)+'">Открыть чек</a>')),
-                           None,include_guide=False)
+    return render(path,"text_receipt",
+                  receipt_link=Fragment('<a href="'+escape(url,quote=True)+'">Открыть чек</a>'))
+
+
+async def notify(user_id, url):
+    from payment_fulfillment import _telegram_notify
+    await _telegram_notify(user_id,receipt_text(DB_PATH,url),None,include_guide=False)
 
 
 async def process_tax_receipt(payment_id, *, db_path=DB_PATH,

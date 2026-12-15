@@ -11,9 +11,10 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
+from admin_key_removal import target, configured_servers, absent_on_panel, absent_everywhere, verify_memberships
 from subscription_renewal import renewal_lock, DAY_MS, client_state
 from admin_key_edit import assert_supported
+from archive_hwid_policy import restored_limit
 from inbound_policy import select_for_restore, dynamic_enabled, select_for_server, NoVisibleRoutes, RenewalDeferred
 
 
@@ -120,8 +121,8 @@ def snapshot_payload(key,archive,ids,expiry,*,enabled=False):
     for field in ("totalGB","limitIp","reset","limitHwid"):
         if type(client[field]) is not int or client[field]<0:
             raise ValueError("Archived limits invalid")
-    if client["reset"]!=0 or client["limitHwid"]!=0:
-        raise ValueError("Custom quota requires review")
+    if client["reset"]!=0 or (enabled and client["limitHwid"]!=0):
+        raise ValueError("Custom quota or active HWID recovery requires review")
     client_options(client)
     for field in ("flow","security","comment"):
         if not isinstance(client[field],str):
@@ -155,12 +156,6 @@ def archive_facts(db,sid,owner,now):
     return key,ids,dict(archive),client,configured_servers(db)
 
 
-def load(db,sid,owner,payment_id,tariff_id,days,now):
-    facts=archive_facts(db,sid,owner,now)
-    paid_claim(db,payment_id,owner,tariff_id,days)
-    return facts
-
-
 def verify_restored(api,key,ids,expected,used_bytes):
     client,actual,used=client_state(api,key["xui_email"],key["xui_client_uid"],key["xui_subid"])
     if actual!=ids or type(used) is not int or used<used_bytes:
@@ -187,6 +182,15 @@ def verify_restored(api,key,ids,expected,used_bytes):
                 raise ValueError("Restored inbound settings differ")
         if not options_match(item,expected,inbound=True):
             raise ValueError("Restored inbound options differ")
+    return rows
+
+
+def restore_on_panel(api,key,destination,client,used_bytes):
+    """One add request and the same verification for paid and missing-key restores."""
+    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
+    if not isinstance(reply,dict) or reply.get("success") is not True:
+        raise ValueError("Restore outcome unconfirmed")
+    return verify_restored(api,key,destination,client,used_bytes)
 
 
 def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
@@ -196,10 +200,11 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
     with renewal_lock(path,sid):
         from subscription_renewal import paid_limits,store_paid_limits
         with tx(path) as db:
-            key,ids,archive,client,servers=load(db,sid,owner,payment_id,tariff_id,days,now)
+            key,ids,archive,client,servers=archive_facts(db,sid,owner,now)
             from marketing_checkout import verify_renewal_target
             verify_renewal_target(db,payment_id,owner,sid)
             paid=paid_limits(db,payment_id,owner,tariff_id,days)
+            hwid=restored_limit(db,key,tariff_id,client['limitHwid'],payment_id=payment_id)
             if paid[2] and archive["used_bytes"]>=paid[2]:
                 raise ValueError("Purchased traffic cap depleted")
         api=api_factory(url=key["url"],api_token=key["api_token"])
@@ -222,31 +227,24 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             # All configured panels must be readable, including inactive ones.
             if not any((i,u,t,a)==(key["server_id"],key["url"],key["api_token"],1) for i,u,t,a in servers):
                 raise ValueError("Server configuration changed")
-            for server_id,url,token,_ in servers:
-                if not url or not token:
-                    raise ValueError("Panel unavailable")
-                if server_id==key["server_id"]:
-                    absent_on_panel(api,key,destination)
-                else:
-                    other=api_factory(url=url,api_token=token)
-                    try:
-                        absent_on_panel(other,key,())
-                    finally:
-                        other.session.close()
+            checked_rows=absent_everywhere(api,key,destination,servers,api_factory)
             if dynamic:
-                if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed")
-            elif tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
+            elif tuple(sorted(select_for_restore(path,key["server_id"],checked_rows,ids)))!=ids:
                 raise ValueError("Inbound policy changed; restore requires review")
             expiry_ms=now+days*DAY_MS
             from subscription_expiry_evidence import next_end,record
             end=next_end(key["end_date"],client["expiryTime"],expiry_ms)
-            client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1])
+            client.update(expiryTime=expiry_ms,enable=True,totalGB=paid[2],limitIp=paid[1],limitHwid=hwid)
             with tx(path) as db:
-                current=load(db,sid,owner,payment_id,tariff_id,days,now)
+                current=archive_facts(db,sid,owner,now)
                 if (current[:3]!=(key,ids,archive) or current[4]!=servers
-                        or paid_limits(db,payment_id,owner,tariff_id,days)!=paid):
+                        or paid_limits(db,payment_id,owner,tariff_id,days)!=paid
+                        or restored_limit(db,key,tariff_id,current[3]['limitHwid'],payment_id=payment_id)!=hwid):
                     raise ValueError("Archive or server changed")
+                from missing_key_restore import invalidate
+                invalidate(db,sid)
                 changed=db.execute("""UPDATE expired_key_archives SET state='restoring',payment_id=?,target_end=?,
                     updated_at=CURRENT_TIMESTAMP WHERE subscription_id=? AND state='archived' AND payment_id IS NULL""",
                     (payment_id,end.isoformat(),sid))
@@ -254,14 +252,11 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                     raise ValueError("Restore already claimed")
             try:
                 if dynamic:
-                    absent_on_panel(api,key,destination)
-                    if tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                    checked_rows=absent_on_panel(api,key,destination)
+                    if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live inbound catalog changed before write")
-                reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
-                if not isinstance(reply,dict) or reply.get("success") is not True:
-                    raise ValueError("Restore outcome unconfirmed")
-                verify_restored(api,key,destination,client,archive["used_bytes"])
-                if dynamic and tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                checked_rows=restore_on_panel(api,key,destination,client,archive["used_bytes"])
+                if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed during restore")
                 with tx(path) as db:
                     from admin_key_removal import blocked as removed

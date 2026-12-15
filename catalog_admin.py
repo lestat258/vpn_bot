@@ -5,7 +5,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from balance_ledger import kopecks, MAX_KOPECKS
-from manual_key_terms import is_admin_tariff, validate_terms
+from manual_key_terms import is_admin_tariff, parse_term
 import tariff_visibility as visibility
 
 TARIFF_COLUMNS = "id,name,price_rub,duration_days,traffic_gb,ip_limit,is_active"
@@ -73,26 +73,39 @@ def tariff_overview(path):
         return rows,*overview(db)
 
 
-def tariff_values(name, price, days, traffic, ip):
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("Укажите название тарифа.")
-    name = name.strip()
-    if is_admin_tariff(name):
-        raise ValueError("Admin Tariff предназначен только для ручной выдачи.")
+def tariff_field(field, value):
+    """Same field rules for the Telegram form and catalog writes."""
+    if field=="name":
+        if not isinstance(value,str) or not value.strip():
+            raise ValueError("Укажите название тарифа.")
+        value=value.strip()
+        if is_admin_tariff(value):
+            raise ValueError("Admin Tariff предназначен только для ручной выдачи.")
+        return value
+    if field=="price":
+        try:
+            if isinstance(value,str):
+                value=value.strip().replace(",",".")
+            return kopecks(value,maximum=MAX_KOPECKS)/100
+        except ValueError:
+            raise ValueError("Укажите цену от 0 до 100 000 ₽ с точностью до копейки.") from None
+    if field not in ("days","traffic","ip"):
+        raise ValueError("Неизвестное поле тарифа.")
     try:
-        price = kopecks(price, maximum=MAX_KOPECKS) / 100
-    except ValueError:
-        raise ValueError("Укажите цену от 0 до 100 000 ₽ с точностью до копейки.") from None
-    try:
-        days, traffic, ip = validate_terms(days, traffic, ip)
-        if days < 1:
+        value=parse_term(value,None,field)
+        if field=="days" and value<1:
             raise ValueError("Days must be positive")
+        return value
     except ValueError:
         raise ValueError("Проверьте срок действия, трафик и лимит IP тарифа.") from None
-    return name, price, days, traffic, ip
 
 
-def create_tariff(path, name, price, days, traffic, ip, *, scope="public"):
+def tariff_values(name, price, days, traffic, ip):
+    return tuple(tariff_field(field,value) for field,value in
+                 zip(("name","price","days","traffic","ip"),(name,price,days,traffic,ip)))
+
+
+def create_tariff(path, name, price, days, traffic, ip, *, scope="public", device_limit=None):
     values = tariff_values(name, price, days, traffic, ip)
     visibility.validate(scope,values[1])
     with catalog_transaction(path) as db:
@@ -100,10 +113,13 @@ def create_tariff(path, name, price, days, traffic, ip, *, scope="public"):
             VALUES(?,?,?,?,?,?)""", (*values,int(scope=="public"))).lastrowid
         if scope!="public":
             visibility.save_special(db,tariff_id,scope,True)
+        if device_limit is not None:
+            from tariff_device_limits import put
+            put(db,tariff_id,device_limit)
         return tariff_id
 
 
-def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None, scope=None):
+def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, is_active=None, scope=None, device_limit=None, expected_device_limit=None):
     if type(tariff_id) is not int or tariff_id <= 0 or not isinstance(expected, (list, tuple)) or len(expected) not in (7,8):
         raise CatalogConflict("Откройте тариф заново.")
     if type(expected[0]) is not int or expected[0] != tariff_id:
@@ -120,6 +136,11 @@ def update_tariff(path, tariff_id, name, price, days, traffic, ip, *, expected, 
         old_scope, old_active = visibility.state(db,tariff_id,row[6])
         if len(expected)==7 and (old_scope!="public" or scope is not None):
             raise CatalogConflict("Настройте доступность тарифа в веб-админке.")
+        if device_limit is not None:
+            from tariff_device_limits import get,put,validate
+            if validate(expected_device_limit)!=get(db,tariff_id,manual=old_scope=="manual"):
+                raise CatalogConflict("Лимит устройств изменён. Откройте тариф заново.")
+            put(db,tariff_id,device_limit)
         scope=old_scope if scope is None else scope
         visibility.validate(scope,values[1])
         visibility.check_scope_change(db,tariff_id,old_scope,scope)

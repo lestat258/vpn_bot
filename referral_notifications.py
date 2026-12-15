@@ -1,5 +1,6 @@
 """Durable at-most-one-attempt referral notifications. No VPN or balance effects."""
 import asyncio
+from notification_manager import deliver_once
 import logging
 import sqlite3
 from contextlib import closing, contextmanager
@@ -104,13 +105,8 @@ async def drain(path, *, sender=None, limit=20):
         pid,recipient,text=item
         if recipient is None:
             continue
-        try:
-            await asyncio.wait_for((sender or send)(recipient,text),30)
-        except Exception as exc:
-            LOG.warning("Referral notification delivery unconfirmed: %s",type(exc).__name__)
-            state="unconfirmed"
-        else:
-            state="sent"
+        state=await deliver_once(lambda: (sender or send)(recipient,text),
+                                 timeout=30,logger=LOG,label="Referral notification delivery")
         # Cancellation or a crash can leave 'attempting'; never replay it.
         await asyncio.to_thread(finish,path,pid,state)
 

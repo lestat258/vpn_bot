@@ -10,6 +10,9 @@ def ensure_schema(db):
         name TEXT NOT NULL, duration_days INTEGER NOT NULL,
         traffic_gb REAL NOT NULL, ip_limit INTEGER NOT NULL
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS checkout_device_limits(
+        checkout_id TEXT PRIMARY KEY REFERENCES checkout_terms(checkout_id) ON DELETE CASCADE,
+        device_limit INTEGER NOT NULL CHECK(device_limit BETWEEN 0 AND 100))""")
     db.execute("CREATE INDEX IF NOT EXISTS idx_terms_tariff ON checkout_terms(tariff_id)")
 
 
@@ -31,13 +34,30 @@ def capture(db, checkout_id, owner, tariff_id, price, *, expected_terms=None):
     if expected_terms is not None and terms != expected_terms:
         raise PriceChanged("Условия тарифа изменились. Оформите новый заказ.")
     ensure_schema(db)
-    db.execute("""INSERT INTO checkout_terms
+    from tariff_device_limits import get
+    devices=get(db,tariff_id)
+    inserted=db.execute("""INSERT INTO checkout_terms
         (checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(checkout_id) DO NOTHING""", (checkout_id, *terms))
     saved = db.execute("""SELECT telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit
         FROM checkout_terms WHERE checkout_id=?""", (checkout_id,)).fetchone()
     if tuple(saved) != terms:
         raise ValueError("Условия заказа изменились. Оформите новый заказ.")
+
+    if inserted.rowcount==1:
+        save_devices(db,checkout_id,devices)
+    else:
+        previous=db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()
+        if previous is not None and previous[0]!=devices:
+            raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
+
+
+def save_devices(db,checkout_id,devices):
+    from tariff_device_limits import validate
+    devices=validate(devices)
+    db.execute("INSERT INTO checkout_device_limits(checkout_id,device_limit) VALUES(?,?) ON CONFLICT(checkout_id) DO NOTHING",(checkout_id,devices))
+    if db.execute("SELECT device_limit FROM checkout_device_limits WHERE checkout_id=?",(checkout_id,)).fetchone()[0]!=devices:
+        raise PriceChanged("Условия заказа изменились. Оформите новый заказ.")
 
 
 def bind(db, checkout_id, payment_id):

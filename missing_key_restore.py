@@ -10,10 +10,11 @@ import sqlite3
 import time
 from contextlib import closing
 
-from admin_key_removal import target,configured_servers,absent_on_panel
+from admin_key_removal import target,configured_servers,absent_everywhere
 from admin_key_edit import assert_supported
 from expired_key_archive import read_snapshot
-from expired_key_restore import snapshot_payload,verify_restored
+from expired_key_restore import snapshot_payload,restore_on_panel
+from archive_hwid_policy import stale_zero_snapshot
 from inbound_policy import select_for_restore, dynamic_enabled, select_for_server
 from subscription_expiry_evidence import require_reference
 from subscription_renewal import renewal_lock
@@ -107,6 +108,8 @@ def capture(db,path,api,key,ids,limits,previous,expiry,now):
 def facts(db,sid,owner,now):
     from lifecycle_sync import eligible
     key,ids,limits,previous=eligible(db,sid,owner)
+    if stale_zero_snapshot(db,sid):
+        raise ValueError("HWID registry cannot be recreated from legacy backup")
     expiry=require_reference(db,sid,key["end_date"])
     if expiry and expiry<=now:
         raise ValueError("Expired client must be renewed, not recovered")
@@ -119,20 +122,6 @@ def facts(db,sid,owner,now):
     if (client["totalGB"],client["limitIp"])!=limits:
         raise ValueError("Backup limits differ")
     return key,ids,limits,previous,expiry,dict(saved),client,configured_servers(db)
-
-
-def absent_everywhere(api,key,ids,servers,api_factory):
-    for server_id,url,token,_ in servers:
-        if not url or not token:
-            raise ValueError("Panel unavailable")
-        if server_id==key["server_id"]:
-            absent_on_panel(api,key,ids)
-        else:
-            other=api_factory(url=url,api_token=token)
-            try:
-                absent_on_panel(other,key,())
-            finally:
-                other.session.close()
 
 
 def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clock=None):
@@ -170,10 +159,10 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
             try:
                 # The durable journal prevents concurrent renewal, removal,
                 # archive or repair. Never issue another add after uncertainty.
-                absent_everywhere(api,key,destination,servers,api_factory)
+                checked_rows=absent_everywhere(api,key,destination,servers,api_factory)
                 if expiry and expiry<=(clock or (lambda:time.time_ns()//1000000))():
                     raise ValueError("Expiry crossed")
-                current_routes=tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False)))) if dynamic else tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))
+                current_routes=tuple(sorted(select_for_server(path,key["server_id"],checked_rows))) if dynamic else tuple(sorted(select_for_restore(path,key["server_id"],checked_rows,ids)))
                 if current_routes!=destination:
                     raise ValueError("Inbound policy changed")
                 with tx(path) as db:
@@ -187,6 +176,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                         or access_refund_hold(db,sid)
                         or require_reference(db,sid,key["end_date"])!=expiry
                         or binding(db,key,ids,limits,expiry)!=saved["digest"]
+                        or stale_zero_snapshot(db,sid)
                         or not activated()):
                         raise ValueError("Entitlement changed")
                     # Re-read limits and usage, not the values from the preview.
@@ -203,11 +193,8 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     row=db.execute("SELECT * FROM active_key_snapshots WHERE subscription_id=?",(sid,)).fetchone()
                     if not row or dict(row)!=saved:
                         raise ValueError("Backup changed")
-                    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
-                    if not isinstance(reply,dict) or reply.get("success") is not True:
-                        raise ValueError("Recovery not confirmed")
-                    verify_restored(api,key,destination,client,saved["used_bytes"])
-                    if dynamic and tuple(sorted(select_for_server(path,key["server_id"],api.get_inbounds(use_cache=False))))!=destination:
+                    checked_rows=restore_on_panel(api,key,destination,client,saved["used_bytes"])
+                    if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live catalog changed during recovery")
                     if destination!=ids:
                         db.execute("DELETE FROM subscription_inbound_memberships WHERE subscription_id=? AND server_id=?",

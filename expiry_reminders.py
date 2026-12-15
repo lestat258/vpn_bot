@@ -1,5 +1,6 @@
 """Calendar-day subscription reminders; no payment or panel mutations."""
 import asyncio
+from notification_manager import deliver_once
 import logging
 import sqlite3
 from contextlib import closing
@@ -90,13 +91,8 @@ async def run_cycle(path, sender, *, clock=lambda: datetime.now(timezone.utc)):
         if kind is None:
             continue
         days=next(d for d,k in KINDS.items() if k==kind)
-        try:
-            await asyncio.wait_for(sender(row[1],message(row,days,path),row[0]),timeout=20)
-        except Exception as exc:
-            LOG.warning("Expiry reminder delivery not confirmed: %s",type(exc).__name__)
-            state="unconfirmed"
-        else:
-            state="sent"
+        state=await deliver_once(lambda: sender(row[1],message(row,days,path),row[0]),
+                                 timeout=20,logger=LOG,label="Expiry reminder delivery")
         finish(path,row,kind,state,clock())
         counts[state]+=1
     with closing(sqlite3.connect(path,timeout=10)) as db, db:

@@ -113,7 +113,7 @@ async def user_detail(request: Request, telegram_id: int):
 def key_form_values(form):
     """Retain bounded, untrusted text for rendering only; never authorize issuance."""
     result={}
-    for name,limit in (("tariff_id",20),("days",20),("traffic_gb",30),("ip_limit",20)):
+    for name,limit in (("tariff_id",20),("days",20),("traffic_gb",30),("ip_limit",20),("device_limit",20)):
         value=form.get(name,"")
         result[name]=value[:limit] if isinstance(value,str) else ""
     return result
@@ -148,7 +148,7 @@ async def add_key_submit(request: Request, telegram_id: int):
         # Empty values are invalid: only explicit zero or /skip means unlimited.
         tariff_id = int(str(form.get("tariff_id", "")))
         plan = prepare(DB_PATH, telegram_id, tariff_id, str(form.get("days", "")),
-                       str(form.get("traffic_gb", "")), str(form.get("ip_limit", "")))
+                       str(form.get("traffic_gb", "")), str(form.get("ip_limit", "/skip")),devices=str(form.get("device_limit", "/skip")))
         token = key_previews.create(session, plan)
     except (ValueError, TypeError, OverflowError):
         return key_issue_page(request, telegram_id,
@@ -195,10 +195,11 @@ async def add_key_confirm(request: Request, telegram_id: int):
                               error="Подтверждение устарело. Создайте новый предпросмотр.",
                               status=409)
     if form.get("revise")=="yes":
-        owner,tariff,(days,traffic,ip)=plan
+        owner,tariff,terms=plan
+        days,traffic,ip=terms[:3]
         return key_issue_page(request,telegram_id,values={
             "tariff_id":str(tariff[0]),"days":str(days),
-            "traffic_gb":str(traffic),"ip_limit":str(ip)})
+            "traffic_gb":str(traffic),"ip_limit":str(ip),**({"device_limit":str(terms[3])} if len(terms)==4 else {})})
     from services import vpn_service
     try:
         result = await issue(DB_PATH, plan, vpn_service)
@@ -496,18 +497,18 @@ async def device_limit_confirm(request:Request,telegram_id:int,sub_id:int):
     session=request.cookies["session_id"]
     if not device_previews.check(session,form.get("csrf","")):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
-    from device_migration import apply_lab_plan,limit_view
+    from device_rollout_apply import apply_plan
     try:
         _,target_id,plan=device_previews.take(session,form.get("confirm_token",""),telegram_id)
         if target_id!=sub_id or plan["sid"]!=sub_id or plan["owner"]!=telegram_id:
             raise ValueError("Wrong target")
         if plan["old"]>0 and plan["desired"]<plan["old"] and form.get("pause_confirm")!="yes":
             raise ValueError("Pause acknowledgement missing")
-        result=await asyncio.to_thread(apply_lab_plan,DB_PATH,plan)
+        result=await asyncio.to_thread(apply_plan,DB_PATH,plan)
         if result!="done":
             return device_limit_page(request,telegram_id,sub_id,error="Результат требует сверки. Повтор заблокирован.",status=409)
     except Exception as exc:
         LOG.warning("Device limit confirmation held: %s",type(exc).__name__)
         return device_limit_page(request,telegram_id,sub_id,error="Не удалось подтвердить изменение. Проверьте текущий лимит и журнал.",status=409)
-    log_admin_action(None,"device_limit_lab",f"TEST: ключ {sub_id}, лимит {plan['old']} → {plan['desired']}")
+    log_admin_action(None,"device_limit",f"Ключ {sub_id}, лимит {plan['old']} → {plan['desired']}")
     return RedirectResponse(f"/users/{telegram_id}/keys/{sub_id}/devices",status_code=303)

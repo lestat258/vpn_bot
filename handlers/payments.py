@@ -234,9 +234,12 @@ async def create_free_subscription(callback, tariff_id, name, days, traffic_gb, 
     except Exception:
         logging.warning("Trial callback acknowledgement failed")
     try:
+        from vpn_issue_journal import trial_device_limit
+        devices=await asyncio.to_thread(trial_device_limit,DB_PATH,owner,tariff_id)
         result=await vpn_service.create_subscription(
             telegram_id=owner,tariff_id=tariff_id,days=TRIAL_TERMS[1],
-            traffic_gb=TRIAL_TERMS[2],ip_limit=TRIAL_TERMS[3],allow_additional_key=True)
+            traffic_gb=TRIAL_TERMS[2],ip_limit=TRIAL_TERMS[3],allow_additional_key=True,
+            **({"device_limit":devices} if devices is not None else {}))
         if result.get("success") is not True:
             raise ValueError("Trial issue unconfirmed")
         sid=result["subscription_id"]
@@ -269,9 +272,10 @@ async def send_trial_card(message,result):
         [types.InlineKeyboardButton(text="📥 Установить ключ",callback_data=f"notice_install_key_{result['subscription_id']}" if type(result.get("subscription_id")) is int and result["subscription_id"]>0 else "paid_key_guide")],
         [types.InlineKeyboardButton(text="🔑 Мои ключи",callback_data="my_keys")]])
     from date_display import display_subscription_expiry
+    from tariff_device_limits import label as device_limit_label
     text="✅ <b>Пробная подписка создана!</b>\n\n"+render(
         DB_PATH,"text_trial_key",tariff=TRIAL_NAME,end_date=display_subscription_expiry(DB_PATH,result.get("subscription_id"),result["end_date"]),
-        subscription_url=link)
+        subscription_url=link,device_limit=device_limit_label(result.get("device_limit")))
     try:
         png=_subscription_qr(link)
     except Exception:
@@ -545,7 +549,8 @@ async def show_campaign_offer(message,code,*,callback=None):
     owner=callback.from_user.id if callback is not None else message.from_user.id
     from marketing_checkout import visit
     from screen_navigation import render_command
-    from manual_key_terms import limit_label,ip_limit_label
+    from manual_key_terms import limit_label
+    from tariff_device_limits import label as device_limit_label
     try:
         offer=await asyncio.to_thread(visit,DB_PATH,code,owner)
         if offer["available"]:
@@ -562,7 +567,7 @@ async def show_campaign_offer(message,code,*,callback=None):
                   f"{terms}"
                   f"<b>Итого: {offer['paid_days']+offer['bonus_days']} дней за {display_money(rubles(offer['price_kopecks']))} ₽</b>\n"
                   f"Трафик: {limit_label(offer['traffic_gb'],' ГБ')}\n"
-                  f"Лимит IP: {ip_limit_label(offer['ip_limit'])}\n\n"
+                  f"Лимит устройств: {device_limit_label(offer.get('device_limit'))}\n\n"
                   +("Акция на покупку или продление ключа. " if offer.get("allow_renewals") else "Акция на новый отдельный ключ. ")
                   +"Одно участие. Промокоды не суммируются; ваши сохранённые промокоды не расходуются.\n\n"
                   "Для покупки по акции нажмите кнопку именно под этим сообщением. Кнопка «Купить ключ» в главном меню открывает обычные тарифы.")
