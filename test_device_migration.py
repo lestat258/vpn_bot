@@ -1,4 +1,7 @@
 import unittest
+import sqlite3
+import tempfile
+from pathlib import Path
 from unittest.mock import patch,AsyncMock,Mock
 from contextlib import nullcontext
 import device_migration as m
@@ -37,18 +40,24 @@ class MigrationTests(unittest.TestCase):
         for after in (good,changed,lost):
             api=Mock()
             api._request.return_value=None
-            with patch("device_migration.lab_guard"),patch("device_migration.renewal_lock",return_value=nullcontext()),patch("device_migration.snapshot",side_effect=[old,after]),patch("device_migration.XUIClient",return_value=api):
-                if after is good:
-                    self.assertEqual(m.migrate_lab(m.LAB_PATH,1,1)["preserved"],2)
-                else:
-                    with self.assertRaises(ValueError):
-                        m.migrate_lab(m.LAB_PATH,1,1)
-                api._request.assert_called_once_with("POST","/panel/api/clients/bulkAdjust",{"emails":["lab-email"],"limitHwid":5},retries=1)
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/"test.db"
+                sqlite3.connect(path).close()
+                with patch("device_migration.lab_guard"),patch("device_migration.snapshot",side_effect=[old,old,old,after]),patch("device_migration.XUIClient",return_value=api):
+                    if after is good:
+                        self.assertEqual(m.migrate_lab(path,1,1),{"old_limit":0,"new_limit":5,"preserved":2,"registered":2})
+                    else:
+                        with self.assertRaises(ValueError):
+                            m.migrate_lab(path,1,1)
+                    api._request.assert_called_once_with("POST","/panel/api/clients/bulkAdjust",{"emails":["lab-email"],"limitHwid":5},retries=1)
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute("SELECT state FROM device_rollout_journal").fetchone()[0],
+                                     "done" if after is good else "review")
 
     def test_full_registry_never_written(self):
         ident=("lab-email","uuid","subid",m.LAB_PANEL,"token")
         old=({"id":1},(1,),ident,{"limitHwid":0},100,records(6))
-        with patch("device_migration.lab_guard"),patch("device_migration.renewal_lock",return_value=nullcontext()),patch("device_migration.snapshot",return_value=old),patch("device_migration.XUIClient") as api:
+        with patch("device_migration.lab_guard"),patch("device_migration.snapshot",return_value=old),patch("device_migration.XUIClient") as api:
             with self.assertRaises(ValueError):
                 m.migrate_lab(m.LAB_PATH,1,1)
             api.assert_not_called()
