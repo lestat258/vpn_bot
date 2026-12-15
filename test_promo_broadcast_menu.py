@@ -49,3 +49,30 @@ class PromoBroadcastMenuTests(unittest.IsolatedAsyncioTestCase):
         self.callback.from_user.id=43
         await self.menu(self.callback)
         self.renderer.assert_not_awaited()
+
+
+    async def test_promo_opens_shared_composer(self):
+        import asyncio
+        from html import escape
+        from unittest.mock import patch
+        env=load_functions("handlers/admin.py",{"broadcast_promo_confirm"},
+            dict(DB_PATH=self.path,types=types,ADMIN_ID=42,asyncio=asyncio,escape=escape,
+                 FSMContext=object,private_admin=lambda callback,owner:callback.from_user.id==owner,
+                 callback_is_current=lambda callback:True))
+        self.callback.data="broadcast_promo_ACTIVE"
+        state=SimpleNamespace(get_state=AsyncMock(return_value=None),set_data=AsyncMock())
+        with patch("admin_broadcast_flow.select",new_callable=AsyncMock) as select, \
+             patch("admin_broadcast_flow.enqueue_broadcast") as enqueue:
+            await env["broadcast_promo_confirm"](self.callback,state)
+            fields=state.set_data.await_args.args[0]
+            self.assertIn("ACTIVE",fields["message"])
+            self.assertIn("10%",fields["message"])
+            self.assertIsNone(fields["photo"])
+            select.assert_awaited_once_with(self.callback,state,"all")
+            enqueue.assert_not_called()
+            self.callback.data="broadcast_promo_EXPIRED"
+            state.set_data.reset_mock()
+            select.reset_mock()
+            await env["broadcast_promo_confirm"](self.callback,state)
+            state.set_data.assert_not_awaited()
+            select.assert_not_awaited()
