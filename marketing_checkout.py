@@ -145,10 +145,12 @@ def _quote(db,row,owner,now=None):
     result["previous_count"]=len(previous)
     result["promo_open"]=has_open(db,owner)
     reason=_eligibility(db,row,owner,previous)
-    tag=hashlib.sha256(json.dumps([revision(row),name,days,traffic,ip,
+    from tariff_device_limits import get
+    devices=get(db,row["tariff_id"])
+    tag=hashlib.sha256(json.dumps([revision(row),name,days,traffic,ip,devices,
          [p["payment_id"] for p in previous]],
          ensure_ascii=False,separators=(",",":")).encode()).hexdigest()[:16]
-    return {**result,"name":name,"traffic_gb":traffic,"ip_limit":ip,
+    return {**result,"name":name,"traffic_gb":traffic,"ip_limit":ip,"device_limit":devices,
             "tag":tag,"available":reason is None,"reason":reason}
 
 
@@ -187,9 +189,9 @@ def reserve(path,checkout_id,owner,code,tag,*,now=None,subscription_id=None,expe
         ensure_schema(db)
         from order_terms import ensure_schema as ensure_terms
         ensure_terms(db)
-        db.execute("""INSERT INTO checkout_terms(checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit)
-            VALUES(?,?,?,?,?,?,?)""",(checkout_id,owner,row["tariff_id"],q["name"],
-            row["paid_days"]+row["bonus_days"],q["traffic_gb"],q["ip_limit"]))
+        db.execute("""INSERT INTO checkout_terms(checkout_id,telegram_id,tariff_id,name,duration_days,traffic_gb,ip_limit,device_limit)
+            VALUES(?,?,?,?,?,?,?,?)""",(checkout_id,owner,row["tariff_id"],q["name"],
+            row["paid_days"]+row["bonus_days"],q["traffic_gb"],q["ip_limit"],q["device_limit"]))
         db.execute("""INSERT INTO marketing_claims(checkout_id,campaign_id,source_code,telegram_id,tariff_id,
             price_kopecks,paid_days,bonus_days,discount_percent,list_price_kopecks,state) VALUES(?,?,?,?,?,?,?,?,?,?,'reserved')""",
             (checkout_id,row["id"],code,owner,row["tariff_id"],row["price_kopecks"],row["paid_days"],row["bonus_days"],percent(row),list_price(row) if percent(row) else None))
