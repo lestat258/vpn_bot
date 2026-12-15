@@ -65,3 +65,8 @@ def label(value):
     if type(value) is not int or value<0:
         return "Не удалось получить"
     return "Без ограничений" if value==0 else str(value)
+
+
+def issued_unlimited(db,sid):
+    return exists(db,"issued_device_limits") and bool(db.execute(
+        "SELECT 1 FROM issued_device_limits WHERE subscription_id=? AND device_limit=0",(sid,)).fetchone())
