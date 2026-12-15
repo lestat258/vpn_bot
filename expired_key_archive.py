@@ -31,10 +31,6 @@ INTERVAL_SECONDS=86400
 MAX_DELETIONS=25
 
 
-class HwidRegistryRetained(ValueError):
-    """Keep the expired client disabled in the panel: deleting it loses HWIDs."""
-
-
 def ensure_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS expired_archive_history(
         id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL,
@@ -109,10 +105,10 @@ def read_snapshot(api,key,ids,limits,previous,expiry,*,enabled=False,validate_ca
         raise ValueError("Custom client options require review")
     if raw.get("trafficReset") not in ("never","",None) or raw.get("trafficResetDay") not in (0,1,None):
         raise ValueError("Traffic reset policy requires review")
-    if type(raw.get("limitHwid")) is int and raw["limitHwid"]>0:
-        raise HwidRegistryRetained("Retain expired HWID client and its device registrations")
-    if raw.get("reset")!=0 or raw.get("limitHwid")!=0:
-        raise ValueError("Custom renewal or HWID settings")
+    # Expired subscriptions retain their device limit, not the native registry.
+    # Active-key recovery still cannot reconstruct registered devices.
+    if raw.get("reset")!=0 or (enabled and raw.get("limitHwid")!=0):
+        raise ValueError("Custom renewal or active HWID settings")
     if not all(field in raw for field in FIELDS if field!="id"):
         raise ValueError("Missing client settings")
     identity=raw.get("uuid") or raw.get("id")
@@ -179,9 +175,6 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
         api=api_factory(url=key["url"],api_token=key["api_token"])
         try:
             assert_supported(api)
-            saved=read_snapshot(api,key,ids,limits,previous,expiry)
-            if tuple(sorted(select_for_restore(path,key["server_id"],api.get_inbounds(use_cache=False),ids)))!=ids:
-                raise ValueError("Restoration policy differs")
             for server_id,url,token,_ in servers:
                 if not url or not token:
                     raise ValueError("Panel configuration incomplete")
@@ -192,9 +185,10 @@ def archive_one(path,sid,owner,api_factory,*,apply=False,clock=None,preview=Fals
                     absent_on_panel(other,key,())
                 finally:
                     other.session.close()
-            # Fresh independent sample immediately before registering deletion.
-            if read_snapshot(api,key,ids,limits,previous,expiry)!=saved:
-                raise ValueError("Client changed during preview")
+            def validate_catalog(rows):
+                if tuple(sorted(select_for_restore(path,key["server_id"],rows,ids)))!=ids:
+                    raise ValueError("Restoration policy differs")
+            saved=read_snapshot(api,key,ids,limits,previous,expiry,validate_catalog=validate_catalog)
             with tx(path) as db:
                 if facts(db,sid,owner,now)!=original:
                     raise ValueError("Subscription changed")
@@ -282,8 +276,6 @@ def run_cycle(path,api_factory=None,*,apply=False,clock=None):
             else:
                 try:
                     status=archive_one(path,sid,owner,api_factory,apply=enabled,clock=clock)
-                except HwidRegistryRetained:
-                    status="HWID_REGISTRY_RETAINED"
                 except Exception:
                     status="HELD_OR_UNVERIFIED"
                 if status in ("ARCHIVED","ARCHIVE_REVIEW"):
