@@ -497,25 +497,18 @@ async def device_limit_confirm(request:Request,telegram_id:int,sub_id:int):
     session=request.cookies["session_id"]
     if not device_previews.check(session,form.get("csrf","")):
         return PlainTextResponse("Invalid CSRF token",status_code=403)
-    from device_migration import apply_lab_plan,limit_view
+    from device_rollout_apply import apply_plan
     try:
         _,target_id,plan=device_previews.take(session,form.get("confirm_token",""),telegram_id)
         if target_id!=sub_id or plan["sid"]!=sub_id or plan["owner"]!=telegram_id:
             raise ValueError("Wrong target")
         if plan["old"]>0 and plan["desired"]<plan["old"] and form.get("pause_confirm")!="yes":
             raise ValueError("Pause acknowledgement missing")
-        view=await asyncio.to_thread(limit_view,DB_PATH,sub_id,telegram_id)
-        if view.get("production"):
-            from device_rollout_apply import apply_stable_plan
-            result=await asyncio.to_thread(apply_stable_plan,DB_PATH,plan)
-        elif view["lab"]:
-            result=await asyncio.to_thread(apply_lab_plan,DB_PATH,plan)
-        else:
-            raise ValueError("Edit unavailable")
+        result=await asyncio.to_thread(apply_plan,DB_PATH,plan)
         if result!="done":
             return device_limit_page(request,telegram_id,sub_id,error="Результат требует сверки. Повтор заблокирован.",status=409)
     except Exception as exc:
         LOG.warning("Device limit confirmation held: %s",type(exc).__name__)
         return device_limit_page(request,telegram_id,sub_id,error="Не удалось подтвердить изменение. Проверьте текущий лимит и журнал.",status=409)
-    log_admin_action(None,"device_limit" if view.get("production") else "device_limit_lab",f"Ключ {sub_id}, лимит {plan['old']} → {plan['desired']}")
+    log_admin_action(None,"device_limit",f"Ключ {sub_id}, лимит {plan['old']} → {plan['desired']}")
     return RedirectResponse(f"/users/{telegram_id}/keys/{sub_id}/devices",status_code=303)
