@@ -24,12 +24,14 @@ async def admin_tariffs(callback: types.CallbackQuery):
         await callback.answer("⛔ Доступ запрещён")
         return
     tariffs=await asyncio.to_thread(list_tariffs,DB_PATH,include_visibility=True)
+    from tariff_device_limits import catalog_map,label
+    limits=await asyncio.to_thread(catalog_map,DB_PATH,tariffs)
     text = "📦 <b>Тарифы:</b>\n\n"
     for t in tariffs:
         status = "✅" if t[6] else "❌"
         tr = f"{t[4]:.0f} ГБ" if t[4] else "∞"
         scope_label={"campaign":" · только акции","manual":" · ручная выдача"}.get(t[7],"")
-        text += f"{status} <b>{escape(t[1])}</b>{scope_label} — {t[2]:.2f}₽ / {t[3]}дн / {tr} / IP:{t[5]}\n"
+        text += f"{status} <b>{escape(t[1])}</b>{scope_label} — {t[2]:.2f}₽ / {t[3]}дн / {tr} / Устройства: {label(limits[t[0]])}\n"
     kb = types.InlineKeyboardMarkup(inline_keyboard=[
         [types.InlineKeyboardButton(text="➕ Добавить тариф", callback_data="admin_add_tariff")],
         [types.InlineKeyboardButton(text="✏️ Редактировать тариф", callback_data="admin_edit_tariff")],
@@ -98,9 +100,21 @@ async def tariff_ip(message: types.Message, state: FSMContext):
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите неотрицательное целое число.")
         return
-    data=await state.get_data()
+    await form_step(message,state,AddTariff.device_limit,"Лимит устройств (0–100, 0 — без ограничения):",ip_limit=ip_limit)
+
+
+@router.message(AddTariff.device_limit)
+async def tariff_devices(message: types.Message,state: FSMContext):
+    from tariff_device_limits import validate,label
     try:
-        await asyncio.to_thread(create_tariff,DB_PATH,data['name'],data['price'],data['days'],data['traffic'],ip_limit)
+        devices=validate(message.text)
+    except ValueError:
+        await form_retry(message,state,"Введите целое число от 0 до 100.")
+        return
+    data=await state.get_data()
+    ip_limit=data["ip_limit"]
+    try:
+        await asyncio.to_thread(create_tariff,DB_PATH,data['name'],data['price'],data['days'],data['traffic'],ip_limit,device_limit=devices)
     except ValueError as exc:
         await form_finish(message,state,str(exc))
         return
@@ -110,7 +124,7 @@ async def tariff_ip(message: types.Message, state: FSMContext):
         return
     await form_finish(message,state,
         f"✅ Тариф создан!\n\n📛 Название: {escape(data['name'])}\n💰 Цена: {data['price']:.2f} ₽\n"
-        f"📅 Дней: {data['days']}\n📊 Трафик: {data['traffic'] or '∞'} ГБ\n📱 IP: {ip_limit or 'Без ограничений'}")
+        f"📅 Дней: {data['days']}\n📊 Трафик: {data['traffic'] or '∞'} ГБ\n📱 Устройства: {label(devices)}")
 
 
 @router.callback_query(F.data == "admin_edit_tariff")
@@ -148,7 +162,9 @@ async def admin_edit_tariff_start(callback: types.CallbackQuery, state: FSMConte
     if is_admin_tariff(tariff[1]):
         await callback.answer("Admin Tariff предназначен только для ручной выдачи.",show_alert=True)
         return
-    await form_begin(callback,state,EditTariff.name,"Введите новое название:",fields={"tariff_id":tariff_id,"tariff":tariff})
+    from tariff_device_limits import read
+    old_devices=await asyncio.to_thread(read,DB_PATH,tariff_id)
+    await form_begin(callback,state,EditTariff.name,"Введите новое название:",fields={"tariff_id":tariff_id,"tariff":tariff,"old_device_limit":old_devices})
 
 
 async def edit_tariff_field(message,state,target,prompt,field,index,*,integer=False,minimum=0,callback=None):
@@ -195,10 +211,24 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, cal
     except (ValueError,TypeError,OverflowError):
         await form_retry(message,state,"❌ Введите допустимое целое число.")
         return
+    await form_step(message,state,EditTariff.device_limit,"Введите новый лимит устройств (0–100):",callback=callback,ip_limit=ip_limit)
+
+
+@router.message(EditTariff.device_limit)
+async def edit_tariff_devices(message: types.Message,state: FSMContext,*,callback=None):
+    from tariff_device_limits import validate,label
+    data=await state.get_data()
+    old=data["tariff"]
+    ip_limit=data["ip_limit"]
+    try:
+        devices=validate("/skip" if callback is not None else message.text,data["old_device_limit"])
+    except (ValueError,KeyError):
+        await form_retry(message,state,"Введите целое число от 0 до 100.")
+        return
     name,price,days,traffic=(data.get(k,old[i]) for k,i in (("name",1),("price",2),("days",3),("traffic",4)))
     try:
         name,price,days,traffic,ip_limit,_=await asyncio.to_thread(update_tariff,
-            DB_PATH,data['tariff_id'],name,price,days,traffic,ip_limit,expected=old)
+            DB_PATH,data['tariff_id'],name,price,days,traffic,ip_limit,expected=old,device_limit=devices,expected_device_limit=data["old_device_limit"])
     except ValueError as exc:
         await form_finish(message,state,str(exc),callback=callback)
         return
@@ -208,7 +238,7 @@ async def edit_tariff_ip_limit(message: types.Message, state: FSMContext, *, cal
         return
     await form_finish(message,state,
         f"✅ Тариф обновлён!\n\n📛 Название: {escape(name)}\n💰 Цена: {price:.2f} ₽\n"
-        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 IP: {ip_limit or 'Без ограничений'}",callback=callback)
+        f"📅 Дней: {days}\n📊 Трафик: {traffic or '∞'} ГБ\n📱 Устройства: {label(devices)}",callback=callback)
 
 
 @router.callback_query(F.data.startswith("admin_form_skip_"))
@@ -221,6 +251,7 @@ async def edit_tariff_skip(callback: types.CallbackQuery, state: FSMContext):
         EditTariff.days.state:edit_tariff_days,
         EditTariff.traffic.state:edit_tariff_traffic,
         EditTariff.ip_limit.state:edit_tariff_ip_limit,
+        EditTariff.device_limit.state:edit_tariff_devices,
     }.get(current)
     if (handler is None or not private_admin(callback,ADMIN_ID)
             or not callback_is_current(callback) or callback.data!=fields.get(SKIP_TOKEN)):
