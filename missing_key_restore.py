@@ -10,10 +10,10 @@ import sqlite3
 import time
 from contextlib import closing
 
-from admin_key_removal import target,configured_servers,absent_on_panel
+from admin_key_removal import target,configured_servers,absent_everywhere
 from admin_key_edit import assert_supported
 from expired_key_archive import read_snapshot
-from expired_key_restore import snapshot_payload,verify_restored
+from expired_key_restore import snapshot_payload,restore_on_panel
 from archive_hwid_policy import stale_zero_snapshot
 from inbound_policy import select_for_restore, dynamic_enabled, select_for_server
 from subscription_expiry_evidence import require_reference
@@ -124,21 +124,6 @@ def facts(db,sid,owner,now):
     return key,ids,limits,previous,expiry,dict(saved),client,configured_servers(db)
 
 
-def absent_everywhere(api,key,ids,servers,api_factory):
-    for server_id,url,token,_ in servers:
-        if not url or not token:
-            raise ValueError("Panel unavailable")
-        if server_id==key["server_id"]:
-            checked_rows=absent_on_panel(api,key,ids)
-        else:
-            other=api_factory(url=url,api_token=token)
-            try:
-                absent_on_panel(other,key,())
-            finally:
-                other.session.close()
-    return checked_rows
-
-
 def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clock=None):
     from lifecycle_sync import tx
     now=(clock or (lambda:time.time_ns()//1000000))()
@@ -208,10 +193,7 @@ def recover(path,sid,owner,api_factory,*,preview=False,expected_preview=None,clo
                     row=db.execute("SELECT * FROM active_key_snapshots WHERE subscription_id=?",(sid,)).fetchone()
                     if not row or dict(row)!=saved:
                         raise ValueError("Backup changed")
-                    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
-                    if not isinstance(reply,dict) or reply.get("success") is not True:
-                        raise ValueError("Recovery not confirmed")
-                    checked_rows=verify_restored(api,key,destination,client,saved["used_bytes"])
+                    checked_rows=restore_on_panel(api,key,destination,client,saved["used_bytes"])
                     if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live catalog changed during recovery")
                     if destination!=ids:
