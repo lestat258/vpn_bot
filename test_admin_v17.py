@@ -64,14 +64,12 @@ class AdminV17(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_message(value)
     def test_analytics_current_and_period(self):
-        from marketing_analytics import acquisition
-        env=load_functions("admin_modules/analytics.py",{"analytics_data"},
-            dict(sqlite3=sqlite3,closing=closing,datetime=datetime,timezone=timezone,timedelta=timedelta,PERIODS={"7":7,"30":30,"90":90},acquisition=acquisition))
+        from business_reports import analytics_data
         with sqlite3.connect(self.path) as db:
             db.execute("ALTER TABLE payments ADD COLUMN payment_id TEXT")
             db.execute("UPDATE payments SET payment_id=CAST(rowid AS TEXT)")
             db.execute("CREATE TABLE payment_processing(payment_id TEXT PRIMARY KEY,refund_state TEXT)")
-        data=env["analytics_data"](self.path,"30")
+        data=analytics_data(self.path,"30")
         self.assertEqual(data["active_users"],2)
         self.assertEqual(data["unblocked_users"],5)
         self.assertEqual(data["total_users"],6)
@@ -83,10 +81,10 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["marketing"]["first_buyers"],3)
         self.assertIsNone(data["marketing"]["trials"])
         today=datetime.now(timezone(timedelta(hours=3))).date()
-        self.assertEqual(len(env["analytics_data"](self.path,"bad",today=today)["payments_daily"]),today.day)
+        self.assertEqual(len(analytics_data(self.path,"bad",today=today)["payments_daily"]),today.day)
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO payment_processing VALUES('1','full_done'),('2','partial_review')")
-        data=env["analytics_data"](self.path,today=today)
+        data=analytics_data(self.path,today=today)
         self.assertEqual(data["period"],"month")
         self.assertEqual(data["total_revenue"],240)
         self.assertEqual(data["total_refunds"],120)
@@ -95,13 +93,15 @@ class AdminV17(unittest.TestCase):
         self.assertEqual(data["active_keys"],3)
         self.assertEqual(data["payments_daily"][-1][0],today.isoformat())
     def test_delivery_counters(self):
-        env=load_functions("broadcast_delivery.py",{"create_broadcast","record_delivery"},
-            dict(sqlite3=sqlite3,closing=closing,DB_PATH=self.path))
-        load_functions("admin_modules/broadcast.py",{"history"},env)
-        bid=env["create_broadcast"]("Hi","active",(1,6))
-        env["record_delivery"](bid,True)
-        env["record_delivery"](bid,False)
-        row=env["history"]()[0]
+        import broadcast_queue as q
+        bid=q.enqueue(self.path,"Hi","active","",(1,6),now=100)
+        self.assertEqual(q.next_job(self.path,100)[0],bid)
+        for expected,status,reason in ((1,"sent",None),(6,"failed","telegram_rejected")):
+            uid=q.claim_recipient(self.path,bid,101)
+            self.assertEqual(uid,expected)
+            q.record(self.path,bid,uid,status,reason,102)
+        q.finish(self.path,bid,103)
+        row=q.recent_history(self.path)[0]
         self.assertEqual((row[4],row[6],row[7]),(1,2,1))
     def test_mobile_templates_and_escaped_preview(self):
         env=Environment(loader=FileSystemLoader("templates"),autoescape=select_autoescape())
