@@ -28,10 +28,13 @@ def customer_tariff(db,tid):
                 and not is_admin_tariff(row[0]) and not (scope and scope[0]=="manual"))
 
 
-def restored_limit(db,key,renewal_tariff,old_limit):
+def restored_limit(db,key,renewal_tariff,old_limit,*,payment_id=None):
     if type(old_limit) is not int or old_limit<0:
         raise ValueError("Invalid archived HWID limit")
     if old_limit:
+        return old_limit
+    if table(db,"issued_device_limits") and db.execute("SELECT 1 FROM issued_device_limits WHERE subscription_id=?",(key["id"],)).fetchone():
+        # The limit was deliberately set at issuance; do not silently replace zero.
         return old_limit
     if not table(db,"settings"):
         return old_limit
@@ -60,7 +63,15 @@ def restored_limit(db,key,renewal_tariff,old_limit):
                 AND p.status='paid' AND p.amount_rub>0 AND j.payment_state='verified'
                 AND j.vpn_state='done' AND j.refund_state='none' AND j.is_legacy=0 LIMIT 1""",
               (sid,owner)).fetchone())
-    return 5 if trial or paid else old_limit
+    if not (trial or paid):
+        return old_limit
+    if payment_id is not None and table(db,"checkout_device_limits"):
+        cap=db.execute("""SELECT d.device_limit FROM checkout_device_limits d JOIN checkout_terms t USING(checkout_id)
+            WHERE t.payment_id=? AND t.telegram_id=? AND t.tariff_id=?""",(payment_id,owner,renewal_tariff)).fetchone()
+        if cap is not None:
+            from tariff_device_limits import validate
+            return validate(cap[0])
+    return 5
 
 
 def stale_zero_snapshot(db,sid):
