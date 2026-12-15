@@ -358,7 +358,7 @@ class TrialCardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["photo"].data,b"PNG")
         self.assertIn("https://example.invalid/sub?a=1&amp;b=2",kwargs["caption"])
         self.assertIn("20 ГБ",kwargs["caption"])
-        self.assertIn("Лимит IP: 10",kwargs["caption"])
+        self.assertIn("Лимит устройств: Не удалось получить",kwargs["caption"])
         self.assertEqual(kwargs["reply_markup"]["inline_keyboard"][0][0],
             {"text":"📥 Установить ключ","callback_data":"notice_install_key_42"})
         msg.answer_photo.side_effect=TelegramBadRequest(method=None,message="photo invalid")
