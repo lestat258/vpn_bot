@@ -84,6 +84,17 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Happ",buttons[1])
         self.assertEqual(d.app_label("Unknown/42"),"Unknown")
 
+    def test_customer_rules_follow_actual_limit(self):
+        for limit in (5,10):
+            text,_,_=d.screen((limit,[]))
+            self.assertIn(f"до {limit} устройств",text)
+            self.assertIn(f"Свободно: {limit}",text)
+            self.assertIn("Пока нет устройств",text)
+        text,_,_=d.screen((0,[]))
+        self.assertIn("нет ограничения",text)
+        self.assertNotIn("до 5 устройств",text)
+        self.assertNotIn("Свободно:",text)
+
     def test_pagination_and_blocked_slots(self):
         data=(5,d.parse_devices({"success":True,"obj":[item(i,i>5) for i in range(1,11)]}))
         self.assertEqual(d.summary(data),"5 из 5")
