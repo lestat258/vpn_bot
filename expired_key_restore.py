@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-from admin_key_removal import target, configured_servers, absent_on_panel, verify_memberships
+from admin_key_removal import target, configured_servers, absent_on_panel, absent_everywhere, verify_memberships
 from subscription_renewal import renewal_lock, DAY_MS, client_state
 from admin_key_edit import assert_supported
 from archive_hwid_policy import restored_limit
@@ -191,6 +191,14 @@ def verify_restored(api,key,ids,expected,used_bytes):
     return rows
 
 
+def restore_on_panel(api,key,destination,client,used_bytes):
+    """One add request and the same verification for paid and missing-key restores."""
+    reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
+    if not isinstance(reply,dict) or reply.get("success") is not True:
+        raise ValueError("Restore outcome unconfirmed")
+    return verify_restored(api,key,destination,client,used_bytes)
+
+
 def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
     if type(days) is not int or not 1<=days<=36500 or not isinstance(payment_id,str) or not payment_id:
         raise ValueError("Invalid renewal request")
@@ -225,17 +233,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
             # All configured panels must be readable, including inactive ones.
             if not any((i,u,t,a)==(key["server_id"],key["url"],key["api_token"],1) for i,u,t,a in servers):
                 raise ValueError("Server configuration changed")
-            for server_id,url,token,_ in servers:
-                if not url or not token:
-                    raise ValueError("Panel unavailable")
-                if server_id==key["server_id"]:
-                    checked_rows=absent_on_panel(api,key,destination)
-                else:
-                    other=api_factory(url=url,api_token=token)
-                    try:
-                        absent_on_panel(other,key,())
-                    finally:
-                        other.session.close()
+            checked_rows=absent_everywhere(api,key,destination,servers,api_factory)
             if dynamic:
                 if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed")
@@ -263,10 +261,7 @@ def restore(path,sid,owner,payment_id,tariff_id,days,api_factory,*,clock=None):
                     checked_rows=absent_on_panel(api,key,destination)
                     if tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                         raise ValueError("Live inbound catalog changed before write")
-                reply=api._request("POST","/panel/api/clients/add",{"client":client,"inboundIds":list(destination)},retries=1)
-                if not isinstance(reply,dict) or reply.get("success") is not True:
-                    raise ValueError("Restore outcome unconfirmed")
-                checked_rows=verify_restored(api,key,destination,client,archive["used_bytes"])
+                checked_rows=restore_on_panel(api,key,destination,client,archive["used_bytes"])
                 if dynamic and tuple(sorted(select_for_server(path,key["server_id"],checked_rows)))!=destination:
                     raise ValueError("Live inbound catalog changed during restore")
                 with tx(path) as db:
