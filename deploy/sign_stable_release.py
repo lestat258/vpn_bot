@@ -34,6 +34,22 @@ def tree_file(ref, path, dest, required=True):
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_bytes(git("cat-file","blob",oid))
 
+def require_release_notes(raw,base):
+    """Validate metadata as data only, before reading any signing secret."""
+    import re
+    import unicodedata
+    require(isinstance(raw,bytes) and len(raw)<=8192,"Missing or oversized release notes")
+    data=json.loads(raw)
+    require(isinstance(data,dict) and set(data)=={"base","version","changes"},"Invalid release notes fields")
+    require(data["base"]==base,"Release notes base mismatch")
+    require(isinstance(data["version"],str) and re.fullmatch(r"V[1-9][0-9]{0,5}",data["version"]),"Invalid release notes version")
+    changes=data["changes"]
+    require(isinstance(changes,list) and 1<=len(changes)<=12,"Invalid release notes count")
+    for item in changes:
+        require(isinstance(item,str) and 1<=len(item)<=180 and item==item.strip()
+                and not any(unicodedata.category(c).startswith("C") or c in "<>\u2028\u2029" for c in item),"Invalid release note")
+
+
 def main():
     require(os.environ.get("GITHUB_REF")=="refs/heads/automation/release-signing-stable","Wrong signing branch")
     request=json.loads((ROOT/"deploy/release-request-stable.json").read_text())
@@ -70,6 +86,7 @@ def main():
         source_path(path)
         files.append(path)
     require(0<len(files)<=128,"No eligible source changes")
+    require("release_notes_data.py" in files,"Release notes must be updated for every release")
     with tempfile.TemporaryDirectory(prefix="vpn4us-sign-") as tmp:
         tmp=Path(tmp)
         old,new=tmp/"base",tmp/"target"
@@ -79,6 +96,7 @@ def main():
             tree_file(target,path,new)
             if path.endswith(".py"):
                 compile((new/path).read_bytes(),path,"exec")
+        require_release_notes((new/"release_notes_data.py").read_bytes(),base)
         secret=os.environ.pop("RELEASE_SIGNING_KEY","")
         require(secret.startswith("-----BEGIN PRIVATE KEY-----"),"Missing signing secret")
         key=tmp/"private.pem"
